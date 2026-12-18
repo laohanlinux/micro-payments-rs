@@ -1,0 +1,1399 @@
+//! Wallet service coverage: config, ledger rules, holds, FX, reports, and HTTP.
+
+use std::{
+    collections::BTreeMap,
+    str::FromStr as _,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use base64::Engine as _;
+use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, TimeZone as _, Utc};
+use http_body_util::BodyExt;
+use micro_payments_rs::{
+    auth::tokens::Signer,
+    db::migrations,
+    money::provider::Static,
+    platform::{authn::Verifier, config::Env, idempotency::Store as KeyStore},
+    wallet::{
+        self, MAX_AMOUNT, Money, Service, Store,
+        config::{self, LogFormat},
+        model::{
+            HoldStatus, NewTransaction, PostedTransaction, Posting, STATEMENT_HEADER, StatementLine,
+        },
+        service::{QuoteRequest, SETTLEMENT_ACCOUNT},
+    },
+};
+use serde_json::{Value, json};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
+const RATES: &str = r#"{"USD/EUR":"0.9215","EUR/USD":"1.0852","USD/GBP":"0.7893","GBP/USD":"1.2669","USD/JPY":"151.37","JPY/USD":"0.0066063","JPY/EUR":"0.0060879","EUR/JPY":"164.26"}"#;
+
+fn key_pem(seed: u8) -> Vec<u8> {
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend(std::iter::repeat_n(seed, 32));
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n").into_bytes()
+}
+
+fn service(pool: &PgPool) -> Service {
+    Service::new(Store::new(pool.clone())).with_fx(
+        Arc::new(Static::from_json(RATES).unwrap()),
+        Duration::from_secs(60),
+        50,
+    )
+}
+
+fn plain_service(pool: &PgPool) -> Service {
+    Service::new(Store::new(pool.clone()))
+}
+
+async fn open_wallet(service: &Service, owner: Uuid, currency: &str) -> Uuid {
+    service
+        .create_wallet(&owner.to_string(), currency)
+        .await
+        .unwrap()
+        .id
+}
+
+fn usd_money(amount: i64) -> Money {
+    Money {
+        amount,
+        currency: "USD".to_owned(),
+    }
+}
+
+fn price_quote(from: &str, to: &str, sell: i64, buy: i64) -> QuoteRequest {
+    QuoteRequest {
+        from: from.to_owned(),
+        to: to.to_owned(),
+        sell_amount: sell,
+        buy_amount: buy,
+    }
+}
+
+struct TestSchema {
+    pool: PgPool,
+    admin: PgPool,
+    name: String,
+}
+
+impl TestSchema {
+    async fn new(prefix: &str) -> Option<Self> {
+        let url = std::env::var("MICRO_PAYMENTS_TEST_DATABASE_URL").ok()?;
+        let admin = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&url)
+            .await
+            .unwrap_or_else(|error| panic!("connect to the test database: {error}"));
+
+        let mut connection = admin.acquire().await.expect("acquire an admin connection");
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(ADMIN_SETUP_LOCK)
+            .execute(&mut *connection)
+            .await
+            .expect("lock shared setup");
+        sqlx::raw_sql(
+            r#"
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wallet_app') THEN
+                    CREATE ROLE wallet_app;
+                END IF;
+            END
+            $$;
+            "#,
+        )
+        .execute(&mut *connection)
+        .await
+        .expect("install wallet_app role");
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(ADMIN_SETUP_LOCK)
+            .execute(&mut *connection)
+            .await
+            .expect("unlock shared setup");
+        drop(connection);
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is after the epoch")
+            .as_nanos();
+        let name = format!(
+            "micro_payments_wallet_{prefix}_{}_{}",
+            std::process::id(),
+            nanos
+        );
+        let create = format!(r#"CREATE SCHEMA "{name}""#);
+        sqlx::query(&create)
+            .execute(&admin)
+            .await
+            .unwrap_or_else(|error| panic!("create schema {name}: {error}"));
+
+        let options = PgConnectOptions::from_str(&url)
+            .expect("the test database URL parses")
+            .options([("search_path", format!("{name},public"))]);
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(options)
+            .await
+            .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
+        migrations::run(&pool, migrations::WALLET)
+            .await
+            .expect("apply wallet migrations");
+        Some(Self { pool, admin, name })
+    }
+
+    async fn cleanup(self) {
+        self.pool.close().await;
+        let drop = format!(r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#, self.name);
+        let _ = sqlx::query(&drop).execute(&self.admin).await;
+        self.admin.close().await;
+    }
+}
+
+// ---------- config ----------
+
+#[test]
+fn config_has_the_go_defaults() {
+    let vars = BTreeMap::from([
+        (
+            "WALLET_DATABASE_URL".to_owned(),
+            "postgres://localhost/wallet".to_owned(),
+        ),
+        (
+            "WALLET_AUTH_PUBLIC_KEY_FILE".to_owned(),
+            "key.pem".to_owned(),
+        ),
+    ]);
+    let mut env = Env::new(|key: &str| vars.get(key).cloned());
+    let config = config::load(&mut env).unwrap();
+
+    assert_eq!(config.http_addr, ":8081");
+    assert_eq!(config.grpc_addr, ":9081");
+    assert_eq!(config.internal_addr, ":9091");
+    assert_eq!(config.db_max_conns, 10);
+    assert_eq!(config.db_report_conns, 2);
+    assert_eq!(config.nats_replicas, 1);
+    assert_eq!(config.fx_quote_ttl, Duration::from_secs(30));
+    assert_eq!(config.fx_fee_bps, 50);
+    assert_eq!(config.reconcile_every, Duration::from_secs(24 * 60 * 60));
+    assert_eq!(config.reconcile_at, Duration::from_secs(2 * 60 * 60));
+    assert_eq!(config.redis_url, "redis://localhost:6379/0");
+    assert_eq!(config.log_format, LogFormat::Text);
+}
+
+#[test]
+fn config_reports_every_invalid_value() {
+    let vars = BTreeMap::from([
+        (
+            "WALLET_DATABASE_URL".to_owned(),
+            "postgres://localhost/wallet".to_owned(),
+        ),
+        (
+            "WALLET_AUTH_PUBLIC_KEY_FILE".to_owned(),
+            "key.pem".to_owned(),
+        ),
+        ("WALLET_DB_MAX_CONNS".to_owned(), "500".to_owned()),
+        ("WALLET_NATS_REPLICAS".to_owned(), "9".to_owned()),
+        ("WALLET_FX_FEE_BPS".to_owned(), "2000".to_owned()),
+        ("WALLET_RECONCILE_EVERY".to_owned(), "0s".to_owned()),
+        ("LOG_LEVEL".to_owned(), "verbose".to_owned()),
+    ]);
+    let mut env = Env::new(|key: &str| vars.get(key).cloned());
+    let error = match config::load(&mut env) {
+        Ok(_) => panic!("the configuration should be refused"),
+        Err(error) => error,
+    };
+    let message = error.to_string();
+    for key in [
+        "WALLET_DB_MAX_CONNS:",
+        "WALLET_NATS_REPLICAS:",
+        "WALLET_FX_FEE_BPS:",
+        "WALLET_RECONCILE_EVERY:",
+        "LOG_LEVEL:",
+    ] {
+        assert!(message.contains(key), "{message:?} does not mention {key}");
+    }
+}
+
+// ---------- statement formatting ----------
+
+#[test]
+fn statement_records_format_like_go() {
+    assert_eq!(
+        STATEMENT_HEADER,
+        [
+            "date",
+            "description",
+            "amount",
+            "balance",
+            "currency",
+            "transaction_id"
+        ]
+    );
+
+    let cases = [
+        ("deposit", 1500, "USD", "deposit | 15.00 | 25.00"),
+        ("hold", -5, "USD", "hold | -0.05 | 9.95"),
+        ("deposit", 1500, "JPY", "deposit | 1500 | 2500"),
+        ("deposit", 1500, "KWD", "deposit | 1.500 | 2.500"),
+        (
+            r#"=HYPERLINK("https://evil.example","Refund")"#,
+            100,
+            "USD",
+            r#"'=HYPERLINK("https://evil.example","Refund") | 1.00 | 11.00"#,
+        ),
+        ("+1 555 0100", 100, "USD", "'+1 555 0100 | 1.00 | 11.00"),
+        ("-2+3", 100, "USD", "'-2+3 | 1.00 | 11.00"),
+        ("@SUM(A1:A9)", 100, "USD", "'@SUM(A1:A9) | 1.00 | 11.00"),
+        ("\t=1+1", 100, "USD", "'\t=1+1 | 1.00 | 11.00"),
+        ("rent = 500", 100, "USD", "rent = 500 | 1.00 | 11.00"),
+    ];
+    for (description, amount, currency, want) in cases {
+        let line = StatementLine {
+            posted_at: Utc.timestamp_opt(0, 0).unwrap(),
+            transaction_id: Uuid::nil(),
+            description: description.to_owned(),
+            amount,
+            balance: 1000 + amount,
+            currency: currency.to_owned(),
+        };
+        let record = line.record().unwrap();
+        assert_eq!(record.len(), 6);
+        assert_eq!(record[1..4].join(" | "), want, "{description:?}");
+    }
+
+    let unknown = StatementLine {
+        posted_at: Utc.timestamp_opt(0, 0).unwrap(),
+        transaction_id: Uuid::nil(),
+        description: "deposit".to_owned(),
+        amount: 1,
+        balance: 1,
+        currency: "XYZ".to_owned(),
+    };
+    assert!(unknown.record().is_err());
+}
+
+// ---------- service rules ----------
+
+#[tokio::test]
+async fn create_wallet_validates_and_enforces_one_per_currency() {
+    let Some(database) = TestSchema::new("create").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let owner = Uuid::new_v4();
+
+    let account = service
+        .create_wallet(&owner.to_string(), "USD")
+        .await
+        .unwrap();
+    assert_eq!(account.currency, "USD");
+    assert_eq!(account.owner_id, Some(owner));
+    assert!(!account.frozen);
+
+    let duplicate = service
+        .create_wallet(&owner.to_string(), "USD")
+        .await
+        .unwrap_err();
+    assert_eq!(duplicate.status(), 409);
+    assert_eq!(
+        duplicate.message(),
+        "conflict: owner already has a wallet in USD"
+    );
+
+    let unsupported = service
+        .create_wallet(&owner.to_string(), "CHF")
+        .await
+        .unwrap_err();
+    assert_eq!(unsupported.status(), 422);
+    assert_eq!(
+        unsupported.fields().unwrap()["currency"],
+        "unsupported currency"
+    );
+
+    let invalid = service
+        .create_wallet("not-a-uuid", "usd")
+        .await
+        .unwrap_err();
+    assert_eq!(invalid.status(), 422);
+    assert!(invalid.fields().unwrap().contains_key("owner_id"));
+    assert!(invalid.fields().unwrap().contains_key("currency"));
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn deposits_are_balanced_and_emit_an_event() {
+    let Some(database) = TestSchema::new("deposit").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let owner = Uuid::new_v4();
+    let wallet = open_wallet(&service, owner, "USD").await;
+    assert_eq!(service.balance(wallet).await.unwrap().balance, 0);
+
+    let posted = service.deposit(wallet, usd_money(1050)).await.unwrap();
+    assert_eq!(posted.entries.len(), 2);
+    assert_eq!(service.balance(wallet).await.unwrap().balance, 1050);
+
+    let types: Vec<String> = sqlx::query_scalar("SELECT payload->>'type' FROM outbox ORDER BY seq")
+        .fetch_all(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        types,
+        ["wallet.wallet.created.v1", "wallet.deposit.completed.v1"]
+    );
+    let amount: i64 = sqlx::query_scalar(
+        "SELECT (payload->'data'->>'amount')::bigint FROM outbox WHERE payload->>'type' = 'wallet.deposit.completed.v1'",
+    )
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(amount, 1050);
+
+    let error = service.deposit(wallet, usd_money(0)).await.unwrap_err();
+    assert_eq!(error.code(), "invalid_input");
+    let error = service
+        .deposit(
+            wallet,
+            Money {
+                amount: MAX_AMOUNT + 1,
+                currency: "USD".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.fields().unwrap()["amount"],
+        format!("must be at most {MAX_AMOUNT}")
+    );
+    let error = service
+        .deposit(
+            wallet,
+            Money {
+                amount: 100,
+                currency: "EUR".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.fields().unwrap().contains_key("currency"));
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn transfers_move_money_between_wallets_in_the_same_currency() {
+    let Some(database) = TestSchema::new("transfer").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let alice = Uuid::new_v4();
+    let bob = Uuid::new_v4();
+    let from = open_wallet(&service, alice, "USD").await;
+    let to = open_wallet(&service, bob, "USD").await;
+    service.deposit(from, usd_money(1000)).await.unwrap();
+
+    let transfer = service
+        .transfer(&from.to_string(), &to.to_string(), usd_money(300))
+        .await
+        .unwrap();
+    assert_eq!(transfer.from, from);
+    assert_eq!(transfer.to, to);
+    assert_eq!(service.balance(from).await.unwrap().balance, 700);
+    assert_eq!(service.balance(to).await.unwrap().balance, 300);
+
+    let broke = service
+        .transfer(&from.to_string(), &to.to_string(), usd_money(5000))
+        .await
+        .unwrap_err();
+    assert_eq!(broke.code(), "insufficient_funds");
+    assert_eq!(broke.status(), 422);
+
+    let same = service
+        .transfer(&from.to_string(), &from.to_string(), usd_money(1))
+        .await
+        .unwrap_err();
+    assert_eq!(same.fields().unwrap()["to"], "must be a different wallet");
+
+    let eur_owner = Uuid::new_v4();
+    let eur = open_wallet(&service, eur_owner, "EUR").await;
+    let mismatch = service
+        .transfer(&from.to_string(), &eur.to_string(), usd_money(1))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        mismatch.fields().unwrap()["to"],
+        "must be a USD wallet, like from"
+    );
+
+    let missing = service
+        .transfer(&from.to_string(), &Uuid::new_v4().to_string(), usd_money(1))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.fields().unwrap()["to"], "no such wallet");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_frozen_wallet_cannot_send_or_receive() {
+    let Some(database) = TestSchema::new("frozen").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let alice = Uuid::new_v4();
+    let from = open_wallet(&service, alice, "USD").await;
+    let to = open_wallet(&service, Uuid::new_v4(), "USD").await;
+    service.deposit(from, usd_money(1000)).await.unwrap();
+    sqlx::query("UPDATE accounts SET frozen = true WHERE id = $1")
+        .bind(from)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    let error = service.deposit(from, usd_money(10)).await.unwrap_err();
+    assert_eq!(error.code(), "wallet_frozen");
+    let error = service
+        .transfer(&from.to_string(), &to.to_string(), usd_money(10))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "wallet_frozen");
+
+    sqlx::query("UPDATE accounts SET frozen = true WHERE id = $1")
+        .bind(to)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE accounts SET frozen = false WHERE id = $1")
+        .bind(from)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let error = service
+        .transfer(&from.to_string(), &to.to_string(), usd_money(10))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "wallet_frozen");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn holds_are_idempotent_and_settle_once() {
+    let Some(database) = TestSchema::new("holds").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let alice = Uuid::new_v4();
+    let bob = Uuid::new_v4();
+    let alice_wallet = open_wallet(&service, alice, "USD").await;
+    let destination = open_wallet(&service, bob, "USD").await;
+    service
+        .deposit(alice_wallet, usd_money(1000))
+        .await
+        .unwrap();
+
+    let hold_id = Uuid::new_v4();
+    let hold = service
+        .hold(hold_id, alice_wallet, usd_money(300))
+        .await
+        .unwrap();
+    assert_eq!(hold.status, HoldStatus::Held);
+    assert_eq!(service.balance(alice_wallet).await.unwrap().balance, 700);
+
+    let again = service
+        .hold(hold_id, alice_wallet, usd_money(300))
+        .await
+        .unwrap();
+    assert_eq!(again.id, hold.id);
+    let different = service
+        .hold(hold_id, alice_wallet, usd_money(400))
+        .await
+        .unwrap_err();
+    assert_eq!(different.status(), 409);
+
+    let captured = service.capture(hold_id, destination).await.unwrap();
+    assert_eq!(captured.status, HoldStatus::Captured);
+    assert_eq!(service.balance(destination).await.unwrap().balance, 300);
+    let repeat = service.capture(hold_id, destination).await.unwrap();
+    assert_eq!(repeat.status, HoldStatus::Captured);
+
+    let released = service.release(Uuid::new_v4()).await.unwrap_err();
+    assert_eq!(released.code(), "not_found");
+    let settled = service.release(hold_id).await.unwrap_err();
+    assert_eq!(settled.code(), "hold_settled");
+
+    let second = Uuid::new_v4();
+    service
+        .hold(second, alice_wallet, usd_money(200))
+        .await
+        .unwrap();
+    assert_eq!(service.balance(alice_wallet).await.unwrap().balance, 500);
+    let released = service.release(second).await.unwrap();
+    assert_eq!(released.status, HoldStatus::Released);
+    assert_eq!(service.balance(alice_wallet).await.unwrap().balance, 700);
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn overdrawing_a_hold_is_refused() {
+    let Some(database) = TestSchema::new("hold-overdraw").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let wallet = open_wallet(&service, Uuid::new_v4(), "USD").await;
+    service.deposit(wallet, usd_money(100)).await.unwrap();
+
+    let error = service
+        .hold(Uuid::new_v4(), wallet, usd_money(500))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "insufficient_funds");
+    assert_eq!(service.balance(wallet).await.unwrap().balance, 100);
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn entries_page_newest_first_with_a_cursor() {
+    let Some(database) = TestSchema::new("entries").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let wallet = open_wallet(&service, Uuid::new_v4(), "USD").await;
+    for amount in [10, 20, 30, 40, 50] {
+        service.deposit(wallet, usd_money(amount)).await.unwrap();
+    }
+
+    let first = service.entries(wallet, "", 2).await.unwrap();
+    assert_eq!(first.entries.len(), 2);
+    assert_eq!(first.entries[0].amount, 50);
+    assert_eq!(first.entries[1].amount, 40);
+    assert!(!first.next_cursor.is_empty());
+
+    let second = service
+        .entries(wallet, &first.next_cursor, 2)
+        .await
+        .unwrap();
+    assert_eq!(second.entries.len(), 2);
+    assert_eq!(second.entries[0].amount, 30);
+    assert_eq!(second.entries[1].amount, 20);
+
+    let third = service
+        .entries(wallet, &second.next_cursor, 2)
+        .await
+        .unwrap();
+    assert_eq!(third.entries.len(), 1);
+    assert!(third.next_cursor.is_empty());
+
+    let bad = service
+        .entries(wallet, "not a cursor", 2)
+        .await
+        .unwrap_err();
+    assert_eq!(bad.fields().unwrap()["cursor"], "invalid cursor");
+    let bad = service.entries(wallet, "", 0).await.unwrap_err();
+    assert_eq!(bad.fields().unwrap()["limit"], "must be between 1 and 100");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn owners_only_see_their_own_wallets() {
+    let Some(database) = TestSchema::new("owners").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let alice = Uuid::new_v4();
+    let bob = Uuid::new_v4();
+    let alice_wallet = open_wallet(&service, alice, "USD").await;
+    let bob_wallet = open_wallet(&service, bob, "USD").await;
+
+    assert!(service.as_user(alice).wallet(alice_wallet).await.is_ok());
+    let hidden = service.as_user(alice).wallet(bob_wallet).await.unwrap_err();
+    assert_eq!(hidden.code(), "not_found");
+    assert_eq!(hidden.message(), "wallet not found");
+
+    let settlement = service
+        .store()
+        .system_account(SETTLEMENT_ACCOUNT, "USD")
+        .await
+        .unwrap();
+    let system_hidden = service
+        .as_user(alice)
+        .wallet(settlement.id)
+        .await
+        .unwrap_err();
+    assert_eq!(system_hidden.code(), "not_found");
+
+    service.deposit(alice_wallet, usd_money(100)).await.unwrap();
+    let error = service
+        .as_user(bob)
+        .transfer(
+            &alice_wallet.to_string(),
+            &bob_wallet.to_string(),
+            usd_money(10),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.fields().unwrap()["from"], "no such wallet");
+    service
+        .as_user(alice)
+        .transfer(
+            &alice_wallet.to_string(),
+            &bob_wallet.to_string(),
+            usd_money(10),
+        )
+        .await
+        .unwrap();
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_ledger_rejects_an_unbalanced_transaction() {
+    let Some(database) = TestSchema::new("unbalanced").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let wallet = open_wallet(&service, Uuid::new_v4(), "USD").await;
+
+    let result = service
+        .store()
+        .post_transaction(NewTransaction {
+            description: "unbalanced".to_owned(),
+            postings: vec![Posting {
+                account_id: wallet,
+                direction: wallet::model::Direction::Debit,
+                amount: 100,
+                currency: "USD".to_owned(),
+            }],
+        })
+        .await;
+    let error = result.unwrap_err();
+    assert_eq!(error.status(), 500);
+
+    let transactions: i64 = sqlx::query_scalar("SELECT count(*) FROM transactions")
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(transactions, 0);
+
+    database.cleanup().await;
+}
+
+// ---------- FX ----------
+
+#[tokio::test]
+async fn a_quote_prices_a_sale_and_converts_both_currencies() {
+    let Some(database) = TestSchema::new("fx-sale").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = service(&database.pool);
+    let owner = Uuid::new_v4();
+    let usd = open_wallet(&service, owner, "USD").await;
+    let eur = open_wallet(&service, owner, "EUR").await;
+    service.deposit(usd, usd_money(20_000)).await.unwrap();
+
+    let quote = service
+        .quote(owner, price_quote("USD", "EUR", 10_000, 0))
+        .await
+        .unwrap();
+    assert_eq!(quote.sell_amount, 10_000);
+    assert_eq!(quote.buy_amount, 9_215);
+    assert_eq!(quote.fee, 50);
+    assert_eq!(quote.rate.to_string(), "0.9215");
+    assert!(quote.transaction_id.is_none());
+    let json = serde_json::to_value(&quote).unwrap();
+    assert_eq!(json["rate"], "0.9215");
+
+    let used = service.convert(owner, quote.id).await.unwrap();
+    assert!(used.transaction_id.is_some());
+    assert_eq!(service.balance(usd).await.unwrap().balance, 9_950);
+    assert_eq!(service.balance(eur).await.unwrap().balance, 9_215);
+
+    let reused = service.convert(owner, quote.id).await.unwrap_err();
+    assert_eq!(reused.code(), "quote_used");
+
+    let types: Vec<String> = sqlx::query_scalar("SELECT payload->>'type' FROM outbox ORDER BY seq")
+        .fetch_all(&database.pool)
+        .await
+        .unwrap();
+    assert!(types.contains(&"wallet.conversion.completed.v1".to_owned()));
+    let data: Value = sqlx::query_scalar(
+        "SELECT payload->'data' FROM outbox WHERE payload->>'type' = 'wallet.conversion.completed.v1'",
+    )
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(data["sold"], 10_000);
+    assert_eq!(data["fee"], 50);
+    assert_eq!(data["bought"], 9_215);
+    assert_eq!(data["rate"], "0.9215");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_quote_prices_a_purchase_with_the_cost_rounded_up() {
+    let Some(database) = TestSchema::new("fx-buy").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = service(&database.pool);
+    let owner = Uuid::new_v4();
+    let usd = open_wallet(&service, owner, "USD").await;
+    let _ = open_wallet(&service, owner, "EUR").await;
+
+    let quote = service
+        .quote(owner, price_quote("USD", "EUR", 0, 5_000))
+        .await
+        .unwrap();
+    assert_eq!(quote.sell_amount, 5_426);
+    assert_eq!(quote.buy_amount, 5_000);
+    assert_eq!(quote.fee, 28);
+    assert_eq!(service.balance(usd).await.unwrap().balance, 0);
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn quote_validation_matches_the_go_rules() {
+    let Some(database) = TestSchema::new("fx-rules").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = service(&database.pool);
+    let owner = Uuid::new_v4();
+
+    let same = service
+        .quote(owner, price_quote("USD", "USD", 100, 0))
+        .await
+        .unwrap_err();
+    assert_eq!(same.fields().unwrap()["to"], "must be a different currency");
+
+    let unsupported = service
+        .quote(owner, price_quote("USD", "CHF", 100, 0))
+        .await
+        .unwrap_err();
+    assert_eq!(unsupported.fields().unwrap()["to"], "unsupported currency");
+
+    let neither = service
+        .quote(owner, price_quote("USD", "EUR", 0, 0))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        neither.fields().unwrap()["sell_amount"],
+        "set either sell_amount or buy_amount"
+    );
+
+    let both = service
+        .quote(owner, price_quote("USD", "EUR", 100, 100))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        both.fields().unwrap()["sell_amount"],
+        "set either sell_amount or buy_amount"
+    );
+
+    let negative = service
+        .quote(owner, price_quote("USD", "EUR", -1, 0))
+        .await
+        .unwrap_err();
+    assert!(negative.fields().unwrap().contains_key("sell_amount"));
+
+    let too_large = service
+        .quote(owner, price_quote("USD", "EUR", 100_000_001, 0))
+        .await
+        .unwrap_err();
+    assert!(too_large.fields().unwrap().contains_key("sell_amount"));
+
+    let tiny = service
+        .quote(owner, price_quote("JPY", "USD", 1, 0))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        tiny.fields().unwrap()["sell_amount"],
+        "too small to buy anything"
+    );
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn conversion_needs_both_wallets_and_the_fee() {
+    let Some(database) = TestSchema::new("fx-wallets").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = service(&database.pool);
+    let owner = Uuid::new_v4();
+    let usd = open_wallet(&service, owner, "USD").await;
+
+    let quote = service
+        .quote(owner, price_quote("USD", "EUR", 10_000, 0))
+        .await
+        .unwrap();
+    let missing = service.convert(owner, quote.id).await.unwrap_err();
+    assert_eq!(missing.code(), "wallet_required");
+
+    let _ = open_wallet(&service, owner, "EUR").await;
+    let quote = service
+        .quote(owner, price_quote("USD", "EUR", 10_000, 0))
+        .await
+        .unwrap();
+    let poor = service.convert(owner, quote.id).await.unwrap_err();
+    assert_eq!(poor.code(), "insufficient_funds");
+
+    service.deposit(usd, usd_money(10_049)).await.unwrap();
+    let still_poor = service.convert(owner, quote.id).await.unwrap_err();
+    assert_eq!(still_poor.code(), "insufficient_funds");
+
+    service.deposit(usd, usd_money(1)).await.unwrap();
+    service.convert(owner, quote.id).await.unwrap();
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_expired_quote_is_refused() {
+    let Some(database) = TestSchema::new("fx-expired").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = service(&database.pool);
+    let owner = Uuid::new_v4();
+    let usd = open_wallet(&service, owner, "USD").await;
+    let _ = open_wallet(&service, owner, "EUR").await;
+    service.deposit(usd, usd_money(20_000)).await.unwrap();
+
+    let quote = service
+        .quote(owner, price_quote("USD", "EUR", 10_000, 0))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE fx_quotes SET expires_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(quote.id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    let expired = service.convert(owner, quote.id).await.unwrap_err();
+    assert_eq!(expired.code(), "quote_expired");
+
+    database.cleanup().await;
+}
+
+// ---------- reports ----------
+
+#[tokio::test]
+async fn statements_page_in_order_with_a_running_balance() {
+    let Some(database) = TestSchema::new("statement").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let owner = Uuid::new_v4();
+    let wallet = open_wallet(&service, owner, "USD").await;
+    let settlement = service
+        .store()
+        .system_account(SETTLEMENT_ACCOUNT, "USD")
+        .await
+        .unwrap();
+
+    sqlx::query(
+        r#"
+        WITH txs AS (
+            INSERT INTO transactions (description)
+            SELECT 'deposit' FROM generate_series(1, 1001) RETURNING id)
+        INSERT INTO entries (transaction_id, account_id, direction, amount, currency)
+        SELECT id, account, direction::entry_direction, 1, 'USD'
+        FROM txs, (VALUES ($1::uuid, 'credit'), ($2::uuid, 'debit')) AS e (account, direction)
+        "#,
+    )
+    .bind(wallet)
+    .bind(settlement.id)
+    .execute(&database.pool)
+    .await
+    .unwrap();
+
+    let day = Utc::now().date_naive();
+    let midnight = Utc.from_utc_datetime(&day.and_hms_opt(0, 0, 0).unwrap());
+    let lines = service.statement(wallet, midnight, midnight).await.unwrap();
+    assert_eq!(lines.len(), 1001);
+    for (index, line) in lines.iter().enumerate() {
+        assert_eq!(line.balance, index as i64 + 1);
+        assert_eq!(line.amount, 1);
+    }
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_trial_balance_balances_each_currency() {
+    let Some(database) = TestSchema::new("trial").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let owner = Uuid::new_v4();
+    let usd = open_wallet(&service, owner, "USD").await;
+    service.deposit(usd, usd_money(5_000)).await.unwrap();
+
+    let rows = service
+        .trial_balance(Utc::now() + ChronoDuration::seconds(5))
+        .await
+        .unwrap();
+    let totals: Vec<_> = rows.iter().filter(|row| row.account == "total").collect();
+    assert!(!totals.is_empty());
+    for total in totals {
+        assert_eq!(total.debits, total.credits, "{}", total.currency);
+    }
+    let wallets = rows
+        .iter()
+        .find(|row| row.account == "customer wallets")
+        .unwrap();
+    assert_eq!(wallets.credits, 5_000);
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn reconcile_finds_a_hand_edited_ledger() {
+    let Some(database) = TestSchema::new("reconcile").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = plain_service(&database.pool);
+    let owner = Uuid::new_v4();
+    let wallet = open_wallet(&service, owner, "USD").await;
+    let posted: PostedTransaction = service.deposit(wallet, usd_money(5_000)).await.unwrap();
+
+    let before = service.reconcile().await.unwrap();
+    assert_eq!(before.checks, 5);
+    assert!(before.discrepancies.is_empty(), "{before:?}");
+
+    let mut transaction = database.pool.begin().await.unwrap();
+    let replica = sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *transaction)
+        .await;
+    if replica.is_err() {
+        eprintln!("skipping tampering: this role cannot disable triggers");
+        database.cleanup().await;
+        return;
+    }
+    sqlx::query(
+        "UPDATE entries SET amount = amount + 1000
+         WHERE transaction_id = $1 AND direction = 'credit'",
+    )
+    .bind(posted.transaction.id)
+    .execute(&mut *transaction)
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+
+    let after = service.reconcile().await.unwrap();
+    let found: Vec<_> = after
+        .discrepancies
+        .iter()
+        .map(|d| {
+            format!(
+                "{} {} {} {} {}",
+                d.check, d.reference, d.currency, d.expected, d.actual
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "trial_balance all entries USD 0 -1000".to_owned(),
+            format!(
+                "unbalanced_transaction {} USD 0 -1000",
+                posted.transaction.id
+            ),
+        ]
+    );
+
+    database.cleanup().await;
+}
+
+// ---------- HTTP ----------
+
+fn app(pool: &PgPool) -> (Router, String, Uuid) {
+    let signer = Signer::from_pem(&key_pem(9), Duration::from_secs(900)).unwrap();
+    let verifier = Verifier::from_public_key(signer.public_key()).unwrap();
+    let user = Uuid::new_v4();
+    let token = signer.issue(user, Utc::now(), &[]).unwrap();
+    let keys = KeyStore::new(pool.clone());
+    (
+        wallet::http::router(service(pool), keys, verifier),
+        token,
+        user,
+    )
+}
+
+fn request(
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    idempotency_key: Option<&str>,
+    body: Value,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(token) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(key) = idempotency_key {
+        builder = builder.header("Idempotency-Key", key);
+    }
+    builder
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap()
+}
+
+async fn read_body(response: axum::response::Response) -> Value {
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn routes_require_a_bearer_token_and_create_wallets() {
+    let Some(database) = TestSchema::new("http-create").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (app, token, user) = app(&database.pool);
+
+    let anonymous = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/wallets",
+            None,
+            None,
+            json!({"currency": "USD"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        anonymous.headers().get(header::WWW_AUTHENTICATE).unwrap(),
+        "Bearer"
+    );
+
+    let created = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/wallets",
+            Some(&token),
+            None,
+            json!({"currency": "USD"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let location = created
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(location.starts_with("/v1/wallets/"));
+    let body = read_body(created).await;
+    assert_eq!(body["currency"], "USD");
+    assert_eq!(body["owner_id"], user.to_string());
+
+    let balance = app
+        .oneshot(request(
+            "GET",
+            &format!("{location}/balance"),
+            Some(&token),
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(balance.status(), StatusCode::OK);
+    let body = read_body(balance).await;
+    assert_eq!(
+        body["wallet_id"],
+        location.trim_start_matches("/v1/wallets/")
+    );
+    assert_eq!(body["balance"]["amount"], 0);
+    assert_eq!(body["balance"]["currency"], "USD");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn deposits_and_transfers_run_once_per_idempotency_key() {
+    let Some(database) = TestSchema::new("http-idem").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (app, token, user) = app(&database.pool);
+    let service = service(&database.pool);
+    let from = service
+        .create_wallet(&user.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    let to = service
+        .create_wallet(&Uuid::new_v4().to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+
+    let deposit = request(
+        "POST",
+        &format!("/v1/wallets/{from}/deposits"),
+        Some(&token),
+        Some("deposit-1"),
+        json!({"amount": 1050, "currency": "USD"}),
+    );
+    let first = app.clone().oneshot(deposit).await.unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_body = read_body(first).await;
+    assert_eq!(first_body["amount"]["amount"], 1050);
+
+    let replay = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/v1/wallets/{from}/deposits"),
+            Some(&token),
+            Some("deposit-1"),
+            json!({"amount": 1050, "currency": "USD"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
+    assert_eq!(read_body(replay).await, first_body);
+    assert_eq!(service.balance(from).await.unwrap().balance, 1050);
+
+    let missing = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/v1/wallets/{from}/deposits"),
+            Some(&token),
+            None,
+            json!({"amount": 100, "currency": "USD"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        read_body(missing).await["error"]["code"],
+        "idempotency_key_required"
+    );
+
+    let transfer = request(
+        "POST",
+        "/v1/transfers",
+        Some(&token),
+        Some("transfer-1"),
+        json!({"from": from, "to": to, "amount": 300, "currency": "USD"}),
+    );
+    let first = app.clone().oneshot(transfer).await.unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_body = read_body(first).await;
+    let replay = app
+        .oneshot(request(
+            "POST",
+            "/v1/transfers",
+            Some(&token),
+            Some("transfer-1"),
+            json!({"from": from, "to": to, "amount": 300, "currency": "USD"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
+    assert_eq!(read_body(replay).await, first_body);
+    assert_eq!(service.balance(from).await.unwrap().balance, 750);
+    assert_eq!(service.balance(to).await.unwrap().balance, 300);
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn owners_cannot_read_each_others_wallets() {
+    let Some(database) = TestSchema::new("http-owners").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (app, _, _) = app(&database.pool);
+    let service = service(&database.pool);
+    let owner = Uuid::new_v4();
+    let wallet = service
+        .create_wallet(&owner.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+
+    let stranger = Signer::from_pem(&key_pem(9), Duration::from_secs(900)).unwrap();
+    let token = stranger.issue(Uuid::new_v4(), Utc::now(), &[]).unwrap();
+    let response = app
+        .oneshot(request(
+            "GET",
+            &format!("/v1/wallets/{wallet}"),
+            Some(&token),
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        read_body(response).await["error"]["message"],
+        "wallet not found"
+    );
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn quotes_and_conversions_work_over_http() {
+    let Some(database) = TestSchema::new("http-fx").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (app, token, user) = app(&database.pool);
+    let service = service(&database.pool);
+    let usd = service
+        .create_wallet(&user.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    let _eur = service
+        .create_wallet(&user.to_string(), "EUR")
+        .await
+        .unwrap()
+        .id;
+    service.deposit(usd, usd_money(20_000)).await.unwrap();
+
+    let quoted = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/fx/quotes",
+            Some(&token),
+            None,
+            json!({"from": "USD", "to": "EUR", "sell_amount": 10000, "buy_amount": 0}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(quoted.status(), StatusCode::CREATED);
+    let quoted = read_body(quoted).await;
+    assert_eq!(quoted["rate"], "0.9215");
+    assert_eq!(quoted["buy"]["amount"], 9215);
+    let quote_id = quoted["id"].as_str().unwrap();
+
+    let converted = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/fx/conversions",
+            Some(&token),
+            Some("convert-1"),
+            json!({"quote_id": quote_id}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(converted.status(), StatusCode::CREATED);
+    let converted_body = read_body(converted).await;
+    assert!(converted_body["transaction_id"].is_string());
+
+    let replay = app
+        .oneshot(request(
+            "POST",
+            "/v1/fx/conversions",
+            Some(&token),
+            Some("convert-1"),
+            json!({"quote_id": quote_id}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
+    assert_eq!(read_body(replay).await, converted_body);
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn statements_download_as_csv() {
+    let Some(database) = TestSchema::new("http-csv").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (app, token, user) = app(&database.pool);
+    let service = service(&database.pool);
+    let wallet = service
+        .create_wallet(&user.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    service.deposit(wallet, usd_money(1500)).await.unwrap();
+
+    let today: NaiveDate = Utc::now().date_naive();
+    let response = app
+        .oneshot(request(
+            "GET",
+            &format!("/v1/wallets/{wallet}/statement.csv?from={today}&to={today}"),
+            Some(&token),
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/csv; charset=utf-8"
+    );
+    assert_eq!(
+        response.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.starts_with("date,description,amount,balance,currency,transaction_id\n"));
+    assert!(text.contains("deposit,15.00,15.00,USD,"));
+
+    database.cleanup().await;
+}
+
+#[allow(dead_code)]
+fn _assert_types(_: DateTime<Utc>) {}

@@ -1,0 +1,60 @@
+[package]
+name = "micro-payments-rs"
+version = "0.1.0"
+edition = "2024"
+default-run = "gateway"
+
+[dependencies]
+rust-micro = { path = "vendor/rust-micro", features = ["grpc"] }
+tokio = { version = "1", features = ["full", "tracing"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+sqlx = { version = "0.8", default-features = false, features = ["derive", "runtime-tokio", "postgres", "uuid", "json", "chrono"] }
+uuid = { version = "1", features = ["serde", "v4", "v7"] }
+num-bigint = "0.4"
+rand = "0.9"
+thiserror = "2"
+argon2 = "0.6"
+axum = "0.8"
+base64 = "0.22"
+ed25519-dalek = { version = "3", features = ["alloc", "pkcs8"] }
+getrandom = "0.4"
+http = "1"
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+serde_path_to_error = "0.1"
+sha2 = "0.11"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+console-subscriber = "0.5"
+console-api = { version = "0.9", features = ["transport"] }
+pprof = { version = "0.15", features = ["prost-codec"] }
+flate2 = "1"
+prost = "0.14"
+prost-types = "0.14"
+async-nats = "0.53"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+redis = { version = "1.8", features = ["tokio-comp", "connection-manager"] }
+hmac = "0.13"
+url = "2"
+tower = "0.5"
+hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
+subtle = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pemfile = "2"
+rcgen = "0.14"
+x509-parser = "0.18"
+time = "0.3"
+
+[build-dependencies]
+micro-build = { path = "vendor/rust-micro/crates/micro-build" }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[patch.crates-io]
+sqlx-core = { path = "vendor/sqlx-core" }

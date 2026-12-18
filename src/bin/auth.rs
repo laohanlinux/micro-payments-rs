@@ -1,0 +1,121 @@
+//! The auth service binary.
+
+use std::{collections::BTreeMap, error::Error};
+
+use micro_payments_rs::{
+    auth,
+    db::migrations,
+    platform::{
+        authn::Verifier,
+        config::Env,
+        health::{self, Probes},
+        http, metrics, mtls, postgres, runtime,
+        telemetry::{self, Options},
+    },
+};
+use tokio::sync::watch;
+
+const SERVICE: &str = "auth";
+
+#[tokio::main]
+async fn main() {
+    if let Err(error) = run().await {
+        eprintln!("auth: {error}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
+    let mut env = Env::from_env();
+    let config = match auth::config::load(&mut env) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("auth: {error}");
+            std::process::exit(2);
+        }
+    };
+
+    if runtime::flag_enabled("--healthcheck") {
+        if let Err(error) = health::probe(&config.http_addr).await {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    runtime::init_logging(config.log_level, config.log_format);
+    tracing::info!(env = %config.env, "starting");
+    let telemetry = telemetry::setup(Options {
+        service: SERVICE.to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        env: config.env.clone(),
+    })?;
+
+    let pool = postgres::connect(&config.database_url, config.db_max_conns).await?;
+    tracing::info!(max_conns = config.db_max_conns, "connected to postgres");
+    metrics::register_postgres_metrics("main", pool.clone());
+
+    if runtime::flag_enabled("--migrate") {
+        let version = migrations::run(&pool, auth::MIGRATIONS).await?;
+        tracing::info!(schema_version = version, "database migrated");
+        pool.close().await;
+        telemetry.shutdown().await;
+        return Ok(());
+    }
+
+    let pem = std::fs::read(&config.private_key_file)?;
+    let signer = auth::Signer::from_pem(&pem, config.access_ttl)?;
+    let verifier = Verifier::from_public_key(signer.public_key())?;
+    tracing::info!(kid = verifier.key_id(), "signing key loaded");
+
+    let credentials = mtls::Config::load(&config.tls_dir)?;
+    let server_config = credentials.server_config()?;
+
+    let service = auth::Service::new(pool.clone(), signer, config.refresh_ttl).await?;
+    let probes = Probes::new(BTreeMap::from([(
+        "postgres".to_owned(),
+        health::postgres_check(pool.clone()),
+    )]));
+    let router = metrics::instrument(http::observability(
+        auth::http::router(service, verifier)
+            .merge(probes.clone().router())
+            .merge(metrics::router()),
+    ));
+
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let internal_addr = config.internal_addr.clone();
+    let internal_router = router.clone();
+    let shutdown_timeout = config.shutdown_timeout;
+    let internal_task = tokio::spawn(async move {
+        if let Err(error) = runtime::serve_tls(
+            &internal_addr,
+            internal_router,
+            server_config,
+            shutdown_timeout,
+            runtime::wait_for_shutdown(stop_rx),
+        )
+        .await
+        {
+            tracing::error!(%error, "internal server failed");
+        }
+    });
+
+    let http_addr = config.http_addr.clone();
+    let drain_delay = config.drain_delay;
+    let drain_probes = probes.clone();
+    let serve_result = runtime::serve(&http_addr, router, shutdown_timeout, async move {
+        runtime::shutdown_signal().await;
+        tracing::info!("shutting down gracefully");
+        drain_probes.drain(drain_delay).await;
+        let _ = stop_tx.send(true);
+    })
+    .await;
+    let _ = internal_task.await;
+    tracing::info!("server stopped");
+
+    pool.close().await;
+    tracing::info!("database pool closed");
+    telemetry.shutdown().await;
+    serve_result?;
+    Ok(())
+}

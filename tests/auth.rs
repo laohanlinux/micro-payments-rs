@@ -1,0 +1,586 @@
+//! Auth service coverage: config, Argon2id, token signing, and (when a
+//! database is configured) registration, login, refresh rotation, and HTTP.
+
+use std::{
+    collections::BTreeMap,
+    str::FromStr as _,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use base64::Engine as _;
+use chrono::{TimeDelta, Utc};
+use http_body_util::BodyExt;
+use micro_payments_rs::{
+    auth::{
+        self,
+        config::{self, LogFormat},
+        http as auth_http, password,
+        service::{Service, invalid_credentials, invalid_refresh_token},
+        tokens::Signer,
+    },
+    db::{self, migrations},
+    platform::{authn::Verifier, config::Env, mtls, postgres::connect},
+};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use tower::ServiceExt as _;
+use tracing::Level;
+use uuid::Uuid;
+
+const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
+const PASSWORD: &str = "correct horse battery staple";
+const GO_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$Qwu3p2elzYjqDJLK7QXM6A$n3JHF2CBQ1emV4H2qj/IN84f1PcMc7tzn1N1iirTIW8";
+
+fn key_pem() -> Vec<u8> {
+    // PKCS #8 DER for an Ed25519 private key: a fixed prefix and the 32-byte seed.
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend(std::iter::repeat_n(7_u8, 32));
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n").into_bytes()
+}
+
+fn other_key_pem() -> Vec<u8> {
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend(std::iter::repeat_n(9_u8, 32));
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n").into_bytes()
+}
+
+async fn service(pool: PgPool) -> (Service, Verifier) {
+    let signer = Signer::from_pem(&key_pem(), Duration::from_secs(15 * 60)).unwrap();
+    let verifier = Verifier::from_public_key(signer.public_key()).unwrap();
+    let service = Service::new(pool, signer, Duration::from_secs(24 * 60 * 60))
+        .await
+        .unwrap();
+    (service, verifier)
+}
+
+struct TestSchema {
+    pool: PgPool,
+    admin: PgPool,
+    name: String,
+}
+
+impl TestSchema {
+    async fn new(prefix: &str) -> Option<Self> {
+        let url = std::env::var("MICRO_PAYMENTS_TEST_DATABASE_URL").ok()?;
+        let admin = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&url)
+            .await
+            .unwrap_or_else(|error| panic!("connect to the test database: {error}"));
+        let mut connection = admin.acquire().await.expect("acquire an admin connection");
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(ADMIN_SETUP_LOCK)
+            .execute(&mut *connection)
+            .await
+            .expect("lock shared setup");
+        sqlx::query("CREATE EXTENSION IF NOT EXISTS citext SCHEMA public")
+            .execute(&mut *connection)
+            .await
+            .expect("install citext");
+        sqlx::raw_sql(
+            r#"
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'auth_app') THEN
+                    CREATE ROLE auth_app;
+                END IF;
+            END
+            $$;
+            "#,
+        )
+        .execute(&mut *connection)
+        .await
+        .expect("install auth_app role");
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(ADMIN_SETUP_LOCK)
+            .execute(&mut *connection)
+            .await
+            .expect("unlock shared setup");
+        drop(connection);
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is after the epoch")
+            .as_nanos();
+        let name = format!(
+            "micro_payments_auth_{prefix}_{}_{}",
+            std::process::id(),
+            nanos
+        );
+        let create = format!(r#"CREATE SCHEMA "{name}""#);
+        sqlx::query(&create)
+            .execute(&admin)
+            .await
+            .unwrap_or_else(|error| panic!("create schema {name}: {error}"));
+
+        let options = PgConnectOptions::from_str(&url)
+            .expect("the test database URL parses")
+            .options([("search_path", format!("{name},public"))]);
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(options)
+            .await
+            .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
+        migrations::run(&pool, migrations::AUTH)
+            .await
+            .expect("apply auth migrations");
+        Some(Self { pool, admin, name })
+    }
+
+    async fn cleanup(self) {
+        self.pool.close().await;
+        let drop = format!(r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#, self.name);
+        let _ = sqlx::query(&drop).execute(&self.admin).await;
+        self.admin.close().await;
+    }
+}
+
+#[test]
+fn config_has_the_go_defaults() {
+    let vars = BTreeMap::from([
+        (
+            "AUTH_DATABASE_URL".to_owned(),
+            "postgres://localhost/auth".to_owned(),
+        ),
+        ("AUTH_PRIVATE_KEY_FILE".to_owned(), "key.pem".to_owned()),
+    ]);
+    let mut env = Env::new(|key: &str| vars.get(key).cloned());
+    let config = config::load(&mut env).unwrap();
+
+    assert_eq!(config.env, "development");
+    assert_eq!(config.http_addr, ":8082");
+    assert_eq!(config.internal_addr, ":9082");
+    assert_eq!(config.access_ttl, Duration::from_secs(15 * 60));
+    assert_eq!(config.refresh_ttl, Duration::from_secs(30 * 24 * 60 * 60));
+    assert_eq!(config.db_max_conns, 10);
+    assert_eq!(config.tls_dir, "secrets/tls/auth");
+    assert_eq!(config.log_level, Level::INFO);
+    assert_eq!(config.log_format, LogFormat::Text);
+}
+
+#[test]
+fn config_reports_every_invalid_value() {
+    let vars = BTreeMap::from([
+        (
+            "AUTH_DATABASE_URL".to_owned(),
+            "postgres://localhost/auth".to_owned(),
+        ),
+        ("AUTH_PRIVATE_KEY_FILE".to_owned(), "key.pem".to_owned()),
+        ("AUTH_DB_MAX_CONNS".to_owned(), "500".to_owned()),
+        ("AUTH_ACCESS_TOKEN_TTL".to_owned(), "5s".to_owned()),
+        ("AUTH_REFRESH_TOKEN_TTL".to_owned(), "1s".to_owned()),
+        ("LOG_LEVEL".to_owned(), "verbose".to_owned()),
+    ]);
+    let mut env = Env::new(|key: &str| vars.get(key).cloned());
+    let error = match config::load(&mut env) {
+        Ok(_) => panic!("the configuration should be refused"),
+        Err(error) => error,
+    };
+    let message = error.to_string();
+    for key in [
+        "AUTH_DB_MAX_CONNS:",
+        "AUTH_ACCESS_TOKEN_TTL:",
+        "AUTH_REFRESH_TOKEN_TTL:",
+        "LOG_LEVEL:",
+    ] {
+        assert!(message.contains(key), "{message:?} does not mention {key}");
+    }
+}
+
+#[test]
+fn production_defaults_to_json_logs() {
+    let vars = BTreeMap::from([
+        ("APP_ENV".to_owned(), "production".to_owned()),
+        (
+            "AUTH_DATABASE_URL".to_owned(),
+            "postgres://localhost/auth".to_owned(),
+        ),
+        ("AUTH_PRIVATE_KEY_FILE".to_owned(), "key.pem".to_owned()),
+    ]);
+    let mut env = Env::new(|key: &str| vars.get(key).cloned());
+    let config = config::load(&mut env).unwrap();
+    assert_eq!(config.log_format, LogFormat::Json);
+}
+
+#[tokio::test]
+async fn argon2_hashes_verify_across_languages() {
+    assert!(password::verify(PASSWORD, GO_HASH).await.unwrap());
+    assert!(
+        !password::verify("wrong horse battery staple", GO_HASH)
+            .await
+            .unwrap()
+    );
+
+    let hash = password::hash(PASSWORD).await.unwrap();
+    assert!(
+        hash.starts_with("$argon2id$v=19$m=65536,t=3,p=4$"),
+        "{hash}"
+    );
+    assert!(password::verify(PASSWORD, &hash).await.unwrap());
+    assert!(!password::verify("not it", &hash).await.unwrap());
+}
+
+#[test]
+fn signer_tokens_verify_and_expired_tokens_are_refused() {
+    let signer = Signer::from_pem(&key_pem(), Duration::from_secs(15 * 60)).unwrap();
+    let verifier = Verifier::from_public_key(signer.public_key()).unwrap();
+    let user = Uuid::new_v4();
+    let now = Utc::now();
+
+    let token = signer.issue(user, now, &["reviewer".to_owned()]).unwrap();
+    let verified = verifier.verify(&token).unwrap();
+    assert_eq!(verified.id, user);
+    assert_eq!(verified.roles, ["reviewer"]);
+
+    let expired = signer
+        .issue(user, now - TimeDelta::minutes(20), &[])
+        .unwrap();
+    assert_eq!(verifier.verify(&expired).unwrap_err().status(), 401);
+
+    let other_signer = Signer::from_pem(&other_key_pem(), Duration::from_secs(15 * 60)).unwrap();
+    let foreign = other_signer.issue(user, now, &[]).unwrap();
+    assert_eq!(verifier.verify(&foreign).unwrap_err().status(), 401);
+}
+
+#[test]
+fn refresh_tokens_are_random_and_hashed() {
+    let first = auth::tokens::new_refresh_token();
+    let second = auth::tokens::new_refresh_token();
+    assert_ne!(first, second);
+    assert_eq!(first.len(), 43);
+    assert_eq!(auth::tokens::hash_token(&first).len(), 32);
+    assert_ne!(
+        auth::tokens::hash_token(&first),
+        auth::tokens::hash_token(&second)
+    );
+}
+
+#[tokio::test]
+async fn register_validates_the_email_and_password_length() {
+    let Some(database) = TestSchema::new("validate").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, _) = service(database.pool.clone()).await;
+
+    let error = service
+        .register("not an email", "long enough password")
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert_eq!(error.code(), "invalid_input");
+    assert_eq!(
+        error.fields().unwrap()["email"],
+        "must be an email address, like alice@example.com"
+    );
+
+    let error = service
+        .register("alice@example.com", "short")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.fields().unwrap()["password"],
+        "must be 12 to 128 characters long"
+    );
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn register_keeps_emails_unique_without_regard_to_case() {
+    let Some(database) = TestSchema::new("unique").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, _) = service(database.pool.clone()).await;
+
+    let user = service
+        .register("Alice@Example.com", PASSWORD)
+        .await
+        .unwrap();
+    assert_eq!(user.email, "Alice@Example.com");
+
+    let error = service
+        .register("alice@example.com", PASSWORD)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), 409);
+    assert_eq!(error.code(), "conflict");
+    assert_eq!(error.message(), "conflict: email already registered");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn login_issues_a_verifiable_access_token() {
+    let Some(database) = TestSchema::new("login").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, verifier) = service(database.pool.clone()).await;
+    let user = service
+        .register("alice@example.com", PASSWORD)
+        .await
+        .unwrap();
+
+    let tokens = service.login("ALICE@example.com", PASSWORD).await.unwrap();
+    assert_eq!(tokens.expires_in, Duration::from_secs(15 * 60));
+    let verified = verifier.verify(&tokens.access).unwrap();
+    assert_eq!(verified.id, user.id);
+    assert!(verified.roles.is_empty());
+
+    for (email, password) in [
+        ("alice@example.com", "wrong horse battery staple"),
+        ("nobody@example.com", PASSWORD),
+    ] {
+        let error = service.login(email, password).await.unwrap_err();
+        assert_eq!(error.code(), invalid_credentials().code());
+        assert_eq!(error.status(), 401);
+    }
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn refresh_rotates_tokens_and_logout_ends_the_family() {
+    let Some(database) = TestSchema::new("refresh").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, _) = service(database.pool.clone()).await;
+    service
+        .register("alice@example.com", PASSWORD)
+        .await
+        .unwrap();
+
+    let first = service.login("alice@example.com", PASSWORD).await.unwrap();
+    let second = service.refresh(&first.refresh).await.unwrap();
+    assert_ne!(second.refresh, first.refresh);
+    let third = service.refresh(&second.refresh).await.unwrap();
+
+    let reused = service.refresh(&first.refresh).await.unwrap_err();
+    assert_eq!(reused.code(), invalid_refresh_token().code());
+
+    service.logout(&third.refresh).await.unwrap();
+    let after_logout = service.refresh(&third.refresh).await.unwrap_err();
+    assert_eq!(after_logout.code(), invalid_refresh_token().code());
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn reusing_a_retired_token_revokes_only_its_family() {
+    let Some(database) = TestSchema::new("reuse").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, _) = service(database.pool.clone()).await;
+    service
+        .register("alice@example.com", PASSWORD)
+        .await
+        .unwrap();
+
+    let stolen = service.login("alice@example.com", PASSWORD).await.unwrap();
+    let laptop = service.login("alice@example.com", PASSWORD).await.unwrap();
+    let current = service.refresh(&stolen.refresh).await.unwrap();
+
+    let reused = service.refresh(&stolen.refresh).await.unwrap_err();
+    assert_eq!(reused.code(), invalid_refresh_token().code());
+
+    let current_after = service.refresh(&current.refresh).await.unwrap_err();
+    assert_eq!(current_after.code(), invalid_refresh_token().code());
+
+    assert!(service.refresh(&laptop.refresh).await.is_ok());
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn roles_are_read_again_for_every_access_token() {
+    let Some(database) = TestSchema::new("roles").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, verifier) = service(database.pool.clone()).await;
+    let user = service
+        .register("alice@example.com", PASSWORD)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET roles = ARRAY['reviewer'] WHERE id = $1")
+        .bind(user.id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    let tokens = service.login("alice@example.com", PASSWORD).await.unwrap();
+    assert_eq!(verifier.verify(&tokens.access).unwrap().roles, ["reviewer"]);
+
+    let refreshed = service.refresh(&tokens.refresh).await.unwrap();
+    assert_eq!(
+        verifier.verify(&refreshed.access).unwrap().roles,
+        ["reviewer"]
+    );
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_http_api_matches_the_go_shapes() {
+    let Some(database) = TestSchema::new("http").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, verifier) = service(database.pool.clone()).await;
+    let app: Router = auth_http::router(service, verifier).layer(mtls::mock_peer("notification"));
+
+    let register = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"email": "alice@example.com", "password": PASSWORD})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(register.status(), StatusCode::CREATED);
+    let body = register.into_body().collect().await.unwrap().to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["email"], "alice@example.com");
+    assert!(body["id"].is_string());
+    assert!(body["created_at"].is_string());
+    let user_id = body["id"].as_str().unwrap().to_owned();
+
+    let login = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"email": "alice@example.com", "password": PASSWORD})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    assert_eq!(
+        login.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    let body = login.into_body().collect().await.unwrap().to_bytes();
+    let tokens: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(tokens["token_type"], "Bearer");
+    assert_eq!(tokens["expires_in"], 900);
+    let access = tokens["access_token"].as_str().unwrap().to_owned();
+    let refresh_token = tokens["refresh_token"].as_str().unwrap().to_owned();
+
+    let me = app
+        .clone()
+        .oneshot(
+            Request::get("/v1/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+
+    let anonymous = app
+        .clone()
+        .oneshot(Request::get("/v1/auth/me").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        anonymous.headers().get(header::WWW_AUTHENTICATE).unwrap(),
+        "Bearer"
+    );
+
+    let refresh = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/refresh")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"refresh_token": refresh_token}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refresh.status(), StatusCode::OK);
+    let body = refresh.into_body().collect().await.unwrap().to_bytes();
+    let rotated: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let rotated_refresh = rotated["refresh_token"].as_str().unwrap().to_owned();
+
+    let logout = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/logout")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"refresh_token": rotated_refresh}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+
+    let unknown = app
+        .clone()
+        .oneshot(
+            Request::get("/internal/users/not-a-uuid")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    let found = app
+        .oneshot(
+            Request::get(format!("/internal/users/{user_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found.status(), StatusCode::OK);
+    let body = found.into_body().collect().await.unwrap().to_bytes();
+    let found: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(found["email"], "alice@example.com");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn connect_rejects_zero_connections() {
+    assert!(connect("postgres://localhost/auth", 0).await.is_err());
+}
+
+#[allow(dead_code)]
+fn _assert_db_exports() {
+    let _ = db::Service::Auth;
+}
