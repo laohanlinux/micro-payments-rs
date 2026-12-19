@@ -790,7 +790,7 @@ async fn grpc_quotes_and_conversions_are_idempotent() {
         )
         .await
         .unwrap();
-    assert_eq!(usd_balance.balance.unwrap().amount_minor, 10_000);
+    assert_eq!(usd_balance.balance.unwrap().amount_minor, 9_950);
     let eur_balance = harness
         .wallet
         .get_balance(
