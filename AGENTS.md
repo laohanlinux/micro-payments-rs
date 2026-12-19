@@ -16,38 +16,41 @@ cargo run -p gateway
 - `crates/micro-payments-rs`: shared domain, platform, DB migrations, proto
   contracts, and integration tests.
 - `services/<name>`: one crate and binary per service (`auth`, `gateway`,
-  `notification`, `transfer`, `wallet`, `webhook`).
+  `notification`, `transfer`, `wallet`, `webhook`), each scaffolded as a
+  `micro-cli` rust-micro project with its own `AGENTS.md`,
+  `.claude/skills/rust-micro/SKILL.md`, and rust-micro service definitions.
 - `tools/micro-payments-tools`: development and operations binaries (`devca`,
   `eventlog`, `webhook-receiver`, `chaos`).
 
 If the `micro` CLI is installed, call the generated endpoint with:
 
 ```bash
-micro call micro-payments-rs Greeter.Hello '{"name":"rust"}'
+micro call auth Auth.GetUser '{"id":"<user-id>"}'
 ```
 
 Inspect a running service's versions, endpoints, schemas, and nodes:
 
 ```bash
-micro describe micro-payments-rs --json
-micro describe micro-payments-rs --latest --json
-micro describe micro-payments-rs --version <version> --json
+micro describe auth --json
+micro describe wallet --json
+micro describe gateway --json
 ```
 
 ## Golden path
 
+- Each service crate is a complete rust-micro service: `src/service.rs` builds
+  its `rust_micro::service::Service` and/or `rust_micro::web::Service`, and
+  `src/main.rs` runs the lifecycle. See the service-local `AGENTS.md` and
+  `.claude/skills/rust-micro/SKILL.md` before changing it.
 - Keep request and response types `serde`-friendly:
   `#[derive(Debug, Serialize, Deserialize)]`.
-- Add endpoints as public `async fn` methods inside the
-  `#[rust_micro::service(name = "micro-payments-rs")]` impl block.
-- Each public method becomes `<Type>.<method>` (for example `Greeter.Hello`).
-- Handlers may take `(req)` or `(ctx, req)` and return
-  `rust_micro::Result<Response>`.
-- The receiver type must implement `Default`.
-- Response types must implement both `Serialize` and `Deserialize`; the handler
-  macro infers endpoint schemas from both directions.
-- Prefer `#[rust_micro::service]`; use `#[rust_micro::handler]` only when you
-  need to register handlers manually.
+- Stateless endpoints may be public `async fn` methods inside a
+  `#[rust_micro::service(name = "...")]` impl block; each becomes
+  `<Type>.<method>`, and the receiver type must implement `Default`.
+- Stateful handlers (PostgreSQL pools, stores, clients, caches) implement
+  `rust_micro::server::Handler` and own an `Arc`; register them with
+  `rust_micro::service::Service::builder().handle(...)`.
+- Use `rust_micro::web::Service` for HTTP listeners.
 - For external drivers, enable the matching `rust-micro` feature and call
   `rust_micro::register_plugins()` before building `cmd::Config`.
 

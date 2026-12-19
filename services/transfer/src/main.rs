@@ -1,6 +1,8 @@
 //! The transfer service binary: HTTP API, the saga orchestrator, and the
 //! outbox relay.
 
+mod service;
+
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use micro_payments_rs::{
@@ -25,8 +27,6 @@ use micro_payments_rs::{
     wallet::grpc::HoldServiceClient,
 };
 use tokio::sync::watch;
-
-const SERVICE: &str = "transfer";
 
 #[tokio::main]
 async fn main() {
@@ -57,7 +57,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: SERVICE.to_owned(),
+        service: service::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -75,7 +75,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let nats_client = nats::connect(&config.nats_url, SERVICE).await?;
+    let nats_client = nats::connect(&config.nats_url, service::NAME).await?;
     let jetstream = async_nats::jetstream::new(nats_client.clone());
     nats::ensure_stream(
         &jetstream,
@@ -142,7 +142,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             .merge(probes.clone().router())
             .merge(metrics::router())
             .merge(mtls::allow_router(
-                debug::router(SERVICE, env!("CARGO_PKG_VERSION")),
+                debug::router(service::NAME, env!("CARGO_PKG_VERSION")),
                 &["ops"],
             )),
     ));
@@ -184,14 +184,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = micro::web_service(
-        "transfer-web",
-        env!("CARGO_PKG_VERSION"),
-        &config.http_addr,
-        router,
-        registry,
-    )
-    .with_shutdown_timeout(shutdown_timeout);
+    let web = service::web(&config.http_addr, router, registry, shutdown_timeout);
     web.start()
         .await
         .map_err(|error| AppError::internal(error).context("transfer web start"))?;

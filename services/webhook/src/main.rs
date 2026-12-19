@@ -1,6 +1,8 @@
 //! The webhook service binary: fans transfer events out into deliveries and
 //! sends them, with retries and signatures.
 
+mod service;
+
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 
 use micro_payments_rs::{
@@ -16,8 +18,6 @@ use micro_payments_rs::{
     webhook::{self, API, FanOut, Worker, new_client},
 };
 use tokio::sync::watch;
-
-const SERVICE: &str = "webhook";
 
 #[tokio::main]
 async fn main() {
@@ -48,7 +48,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: SERVICE.to_owned(),
+        service: service::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -78,7 +78,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let worker = Arc::new(worker);
     let wake = worker.wake_callback();
 
-    let nats_client = nats::connect(&config.nats_url, SERVICE).await?;
+    let nats_client = nats::connect(&config.nats_url, service::NAME).await?;
     let jetstream = async_nats::jetstream::new(nats_client.clone());
 
     let fanout = FanOut::new(queries.clone(), wake.clone());
@@ -111,14 +111,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = micro::web_service(
-        "webhook-web",
-        env!("CARGO_PKG_VERSION"),
-        &config.http_addr,
-        router,
-        registry,
-    )
-    .with_shutdown_timeout(config.shutdown_timeout);
+    let web = service::web(&config.http_addr, router, registry, config.shutdown_timeout);
     web.start()
         .await
         .map_err(|error| AppError::internal(error).context("webhook web start"))?;

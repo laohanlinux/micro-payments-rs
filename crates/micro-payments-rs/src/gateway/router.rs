@@ -127,13 +127,13 @@ pub fn new(config: GatewayConfig) -> Router {
     ));
     let transfer_proxy = Arc::new(proxy_for(
         &config.registry,
-        "transfer-web",
+        "transfer",
         config.transfers,
         Duration::from_secs(10),
     ));
     let webhook_proxy = Arc::new(proxy_for(
         &config.registry,
-        "webhook-web",
+        "webhook",
         config.webhooks,
         Duration::from_secs(10),
     ));

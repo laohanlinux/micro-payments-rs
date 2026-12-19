@@ -1,6 +1,8 @@
 //! The wallet service binary: HTTP, rust-micro gRPC, the outbox relay, and
 //! the leader-elected reconciliation job.
 
+mod service;
+
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use micro_payments_rs::{
@@ -24,8 +26,6 @@ use micro_payments_rs::{
     wallet::{self, Service, Store},
 };
 use tokio::sync::watch;
-
-const SERVICE: &str = "wallet";
 
 #[tokio::main]
 async fn main() {
@@ -56,7 +56,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: SERVICE.to_owned(),
+        service: service::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -82,7 +82,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     metrics::register_postgres_metrics("reports", reports.clone());
     metrics::register_reconcile_metrics(pool.clone());
 
-    let nats_client = nats::connect(&config.nats_url, SERVICE).await?;
+    let nats_client = nats::connect(&config.nats_url, service::NAME).await?;
     let jetstream = async_nats::jetstream::new(nats_client.clone());
     nats::ensure_stream(
         &jetstream,
@@ -101,7 +101,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let rates = Arc::new(dev_rates(&config.env)?);
     let store = Store::new(pool.clone()).reports_on(reports.clone());
-    let service =
+    let wallet_service =
         Service::new(store.clone()).with_fx(rates, config.fx_quote_ttl, config.fx_fee_bps);
     // Redis is only a cache in front of Postgres for idempotency responses.
     // If it is down, we start anyway, and use it as soon as it is back.
@@ -126,33 +126,23 @@ async fn run() -> Result<(), Box<dyn Error>> {
         health::postgres_check(pool.clone()),
     )]));
     let router = metrics::instrument(http::observability(
-        wallet::http::router(service.clone(), keys.clone(), verifier.clone())
+        wallet::http::router(wallet_service.clone(), keys.clone(), verifier.clone())
             .merge(probes.clone().router())
             .merge(metrics::router())
             .merge(mtls::allow_router(
-                debug::router(SERVICE, env!("CARGO_PKG_VERSION")),
+                debug::router(service::NAME, env!("CARGO_PKG_VERSION")),
                 &["ops"],
             )),
     ));
 
     // rust-micro gRPC server for the gateway and transfer services, over mTLS.
     // Only the gateway may call WalletService, and only transfer may hold money.
-    let authorizer = mtls::grpc_authorizer(&[
-        ("WalletService", &["gateway"]),
-        ("HoldService", &["transfer"]),
-    ]);
-    let rpc = micro::grpc_service(
+    let rpc = service::rpc(
         &micro_config,
-        SERVICE,
-        env!("CARGO_PKG_VERSION"),
         &config.grpc_addr,
         registry.clone(),
         micro::grpc_server_transport(Some(&credentials)),
-        vec![authorizer],
-    )?;
-    wallet::grpc::register(
-        rpc.server(),
-        service.clone(),
+        wallet_service,
         keys.clone(),
         verifier.clone(),
     )?;
@@ -225,14 +215,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = micro::web_service(
-        "wallet-web",
-        env!("CARGO_PKG_VERSION"),
-        &config.http_addr,
-        router,
-        registry,
-    )
-    .with_shutdown_timeout(shutdown_timeout);
+    let web = service::web(&config.http_addr, router, registry, shutdown_timeout);
     web.start()
         .await
         .map_err(|error| AppError::internal(error).context("wallet web start"))?;

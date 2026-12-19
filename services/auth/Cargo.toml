@@ -3,11 +3,9 @@ name = "auth"
 version.workspace = true
 edition.workspace = true
 
-[[bin]]
-name = "auth"
-path = "src/main.rs"
-
 [dependencies]
+axum.workspace = true
 micro-payments-rs.workspace = true
+rust-micro.workspace = true
 tokio.workspace = true
 tracing.workspace = true

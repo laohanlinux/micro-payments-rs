@@ -147,7 +147,9 @@ pub fn web_service(
     service
 }
 
-fn listen_address(address: &str) -> (String, Option<String>) {
+/// Splits a listen address into a bind address and an optional advertised
+/// address for wildcard sockets.
+pub fn listen_address(address: &str) -> (String, Option<String>) {
     if let Some(port) = address.strip_prefix(':') {
         let bind = format!("0.0.0.0:{port}");
         let advertise = (port != "0").then(|| advertised_port(port));

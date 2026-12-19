@@ -1,5 +1,7 @@
 //! The auth service binary.
 
+mod service;
+
 use std::{collections::BTreeMap, error::Error};
 
 use micro_payments_rs::{
@@ -14,8 +16,6 @@ use micro_payments_rs::{
     },
 };
 use tokio::sync::watch;
-
-const SERVICE: &str = "auth";
 
 #[tokio::main]
 async fn main() {
@@ -46,7 +46,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: SERVICE.to_owned(),
+        service: service::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -85,19 +85,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     ));
 
     // rust-micro gRPC server for internal callers, over mTLS.
-    let rpc = micro::grpc_service(
+    let rpc = service::rpc(
         &micro_config,
-        SERVICE,
-        env!("CARGO_PKG_VERSION"),
-        &micro_config.server_address,
         registry.clone(),
         micro::grpc_server_transport(Some(&credentials)),
-        vec![
-            micro::context_wrapper(),
-            mtls::grpc_authorizer(&[("Auth", &["notification"])]),
-        ],
+        service,
     )?;
-    auth::rpc::register(rpc.server(), service)?;
     rpc.start().await.map_err(|error| {
         micro_payments_rs::platform::errors::AppError::internal(error).context("auth rpc start")
     })?;
@@ -124,14 +117,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = micro::web_service(
-        "auth-web",
-        env!("CARGO_PKG_VERSION"),
-        &config.http_addr,
-        router,
-        registry,
-    )
-    .with_shutdown_timeout(shutdown_timeout);
+    let web = service::web(&config.http_addr, router, registry, shutdown_timeout);
     web.start().await.map_err(|error| {
         micro_payments_rs::platform::errors::AppError::internal(error).context("auth web start")
     })?;

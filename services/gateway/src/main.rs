@@ -1,6 +1,8 @@
 //! The gateway binary: the public HTTP API, with auth, rate limits, CORS, and
 //! the ops listener for probes, metrics, and debug endpoints.
 
+mod service;
+
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use micro_payments_rs::{
@@ -17,8 +19,6 @@ use micro_payments_rs::{
     wallet::grpc::WalletServiceClient,
 };
 use tokio::sync::watch;
-
-const SERVICE: &str = "gateway";
 
 #[tokio::main]
 async fn main() {
@@ -49,7 +49,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: SERVICE.to_owned(),
+        service: service::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -101,20 +101,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .router()
         .merge(metrics::router())
         .merge(mtls::allow_router(
-            debug::router(SERVICE, env!("CARGO_PKG_VERSION")),
+            debug::router(service::NAME, env!("CARGO_PKG_VERSION")),
             &["ops"],
         ));
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let shutdown_timeout = config.shutdown_timeout;
-    let ops_web = micro::web_service(
-        "gateway-ops",
-        env!("CARGO_PKG_VERSION"),
+    let ops_web = service::web(
+        service::OPS_NAME,
         &config.metrics_addr,
         ops_router.clone(),
         registry.clone(),
-    )
-    .with_shutdown_timeout(shutdown_timeout);
+        shutdown_timeout,
+    );
     ops_web
         .start()
         .await
@@ -138,14 +137,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = micro::web_service(
-        SERVICE,
-        env!("CARGO_PKG_VERSION"),
+    let web = service::web(
+        service::NAME,
         &config.http_addr,
         router,
         registry,
-    )
-    .with_shutdown_timeout(shutdown_timeout);
+        shutdown_timeout,
+    );
     web.start()
         .await
         .map_err(|error| AppError::internal(error).context("gateway web start"))?;
