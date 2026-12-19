@@ -149,4 +149,17 @@ impl AuthServiceService for AuthServiceHandler {
             user: Some(user_pb(user)),
         })
     }
+
+    async fn get_user(
+        &self,
+        _ctx: Context,
+        request: pb::GetUserRequest,
+    ) -> rust_micro::Result<pb::GetUserResponse> {
+        let id =
+            Uuid::parse_str(&request.id).map_err(|_| micro(crate::domain::user_not_found()))?;
+        let user = self.service.user(id).await.map_err(micro)?;
+        Ok(pb::GetUserResponse {
+            user: Some(user_pb(user)),
+        })
+    }
 }

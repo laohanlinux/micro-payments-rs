@@ -581,6 +581,23 @@ impl AuthServiceService for FakeAuth {
             user: Some(fake_user(header)),
         })
     }
+
+    async fn get_user(
+        &self,
+        _ctx: rust_micro::Context,
+        request: pb::GetUserRequest,
+    ) -> rust_micro::Result<pb::GetUserResponse> {
+        Ok(pb::GetUserResponse {
+            user: Some(pb::User {
+                id: request.id,
+                email: "alice@example.com".to_owned(),
+                created_at: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_000,
+                    nanos: 0,
+                }),
+            }),
+        })
+    }
 }
 
 #[tokio::test]

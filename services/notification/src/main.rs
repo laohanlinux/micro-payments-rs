@@ -16,6 +16,7 @@ use micro_payments_rs::{
         http, metrics, micro, mtls, nats, postgres, runtime,
         telemetry::{self, Options},
     },
+    proto::generated::services::AuthServiceClient,
 };
 
 #[tokio::main]
@@ -69,11 +70,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     // Auth is called over rust-micro gRPC with our mTLS certificate.
     let credentials = mtls::Config::load(&config.tls_dir)?;
-    let auth_client = micro::grpc_client(
-        &micro_config,
-        registry.clone(),
-        micro::grpc_client_transport(Some(&credentials), Some("auth")),
-        Duration::from_secs(5),
+    let auth_client = AuthServiceClient::new(
+        micro::grpc_client(
+            &micro_config,
+            registry.clone(),
+            micro::grpc_client_transport(Some(&credentials), Some("auth")),
+            Duration::from_secs(5),
+        ),
+        "auth",
     );
     let users: Arc<dyn Users> = Arc::new(CachedUsers::new(
         Arc::new(AuthRpcUsers::new(auth_client)),

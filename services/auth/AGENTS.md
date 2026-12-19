@@ -12,25 +12,22 @@ cargo test -p auth
 cargo run -p auth
 ```
 
-The service exposes `AuthService.*` to the gateway and `Auth.GetUser` to
-notification over mTLS gRPC, and serves probes and metrics as `auth-ops`. With
-the `micro` CLI:
+The service exposes `AuthService` over mTLS gRPC to the gateway and
+notification, and serves probes and metrics as `auth-ops`. With the `micro`
+CLI:
 
 ```bash
-micro call auth Auth.GetUser '{"id":"<user-id>"}' --transport grpc \
-  --tls_ca <tls>/ca.pem --tls_cert <tls>/cert.pem --tls_key <tls>/key.pem
 micro describe auth --json
 micro describe auth-ops --json
 ```
 
-Over mTLS, `AuthService.*` accepts client certificates from the `gateway` only,
-and `Auth.GetUser` from the `notification` service only.
+Over mTLS, the gateway may call every `AuthService` method except `GetUser`,
+and only the `notification` service may call `AuthService.GetUser`.
 
 ## Structure
 
-- `src/handler` maps rust-micro RPCs to the domain: `auth_service.rs`
-  implements `AuthService` and registers its generated handlers, and
-  `get_user.rs` holds `Auth.GetUser`.
+- `src/handler/auth_service.rs` implements `AuthService` and registers its
+  generated handlers.
 - `src/domain` holds users, token signing and rotation (`tokens`), and
   password hashing.
 - `src/dao` holds the SQL access for users and refresh tokens.

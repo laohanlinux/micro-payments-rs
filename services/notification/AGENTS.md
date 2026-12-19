@@ -24,7 +24,7 @@ micro describe notification --json
 - `src/service.rs` builds the `notification` listener with
   `rust_micro::web::Service`.
 - `src/main.rs` wires configuration, PostgreSQL, JetStream consumers, the
-  `Auth.GetUser` RPC client, and graceful shutdown.
+  `AuthService.GetUser` gRPC client, and graceful shutdown.
 
 ## Rules
 

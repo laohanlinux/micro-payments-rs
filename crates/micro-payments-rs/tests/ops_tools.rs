@@ -606,6 +606,61 @@ async fn grpc_authorizer_checks_verified_peer_names() {
 }
 
 #[tokio::test]
+async fn grpc_authorizer_prefers_full_endpoint_rules_over_service_rules() {
+    let authorizer = mtls::grpc_authorizer(&[
+        ("AuthService.GetUser", &["notification"]),
+        ("AuthService", &["gateway"]),
+    ]);
+    let get_user = authorizer(Arc::new(HandlerFunc::new(
+        "AuthService.GetUser",
+        |_ctx: rust_micro::Context, _body: rust_micro::bytes::Bytes| async move {
+            Ok::<_, rust_micro::Error>(rust_micro::bytes::Bytes::new())
+        },
+    )));
+    let register = authorizer(Arc::new(HandlerFunc::new(
+        "AuthService.Register",
+        |_ctx: rust_micro::Context, _body: rust_micro::bytes::Bytes| async move {
+            Ok::<_, rust_micro::Error>(rust_micro::bytes::Bytes::new())
+        },
+    )));
+
+    let peer = |name: &str| {
+        let mut ctx = rust_micro::Context::new("1");
+        ctx.set_value("Peer", name);
+        ctx
+    };
+
+    assert!(
+        get_user
+            .handle(peer("notification"), rust_micro::bytes::Bytes::new())
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        get_user
+            .handle(peer("gateway"), rust_micro::bytes::Bytes::new())
+            .await
+            .unwrap_err()
+            .code,
+        403
+    );
+    assert!(
+        register
+            .handle(peer("gateway"), rust_micro::bytes::Bytes::new())
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        register
+            .handle(peer("notification"), rust_micro::bytes::Bytes::new())
+            .await
+            .unwrap_err()
+            .code,
+        403
+    );
+}
+
+#[tokio::test]
 async fn grpc_mtls_transport_passes_peer_and_enforces_authorizer() {
     let dir = temp_dir("grpc-mtls");
     let ca = Ca::new(Duration::from_secs(3600)).unwrap();

@@ -1,13 +1,13 @@
 syntax = "proto3";
 
-// Version 1 of the auth API for the gateway. A breaking change means a new
+// Version 1 of the auth API for our services. A breaking change means a new
 // package, auth.v2, served next to this one until every client has moved.
 package auth.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// AuthService is the auth API for the gateway. Clients outside the cluster use
-// the REST API, through the gateway.
+// AuthService is the auth API for our other services. Clients outside the closed
+// cluster use the REST API, through the gateway.
 service AuthService {
   // Register creates a user. Emails are unique without regard to case.
   rpc Register(RegisterRequest) returns (RegisterResponse);
@@ -19,6 +19,8 @@ service AuthService {
   rpc Logout(LogoutRequest) returns (LogoutResponse);
   // Me returns the user the Authorization bearer token belongs to.
   rpc Me(MeRequest) returns (MeResponse);
+  // GetUser returns any user by ID. Notification uses it to find an email.
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
 }
 
 // User is a customer's public fields.
@@ -70,5 +72,13 @@ message LogoutResponse {}
 message MeRequest {}
 
 message MeResponse {
+  User user = 1;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+
+message GetUserResponse {
   User user = 1;
 }

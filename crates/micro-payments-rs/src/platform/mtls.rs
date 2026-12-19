@@ -311,15 +311,16 @@ impl rust_micro::server::Handler for GrpcAuthorizedHandler {
         let endpoint = self.inner.endpoint().to_owned();
         let service = endpoint.split('.').next().unwrap_or("");
         let peer = ctx.value("peer").unwrap_or("").to_owned();
-        let allowed = self
+        let rule = self
             .rules
             .iter()
-            .find(|(name, _)| name == service)
-            .is_some_and(|(_, peers)| peers.iter().any(|allowed| allowed == &peer));
+            .find(|(name, _)| name == &endpoint)
+            .or_else(|| self.rules.iter().find(|(name, _)| name == service));
+        let allowed = rule.is_some_and(|(_, peers)| peers.iter().any(|allowed| allowed == &peer));
         if !allowed {
             tracing::warn!(%peer, %endpoint, "grpc caller refused");
             return Err(AppError::forbidden()
-                .detail(format!("{peer:?} may not call {service}"))
+                .detail(format!("{peer:?} may not call {endpoint}"))
                 .to_micro_error("payments"));
         }
         self.inner.handle(ctx, request).await
@@ -327,9 +328,10 @@ impl rust_micro::server::Handler for GrpcAuthorizedHandler {
 }
 
 /// Authorizes rust-micro gRPC endpoints by the calling service's verified
-/// certificate name. `rules` maps an endpoint prefix (the part before `.`,
-/// like `WalletService`) to the services allowed to call it. Any service not
-/// listed is refused.
+/// certificate name. `rules` maps a full endpoint (like `AuthService.GetUser`),
+/// or an endpoint prefix (the part before `.`, like `WalletService`), to the
+/// services allowed to call it. A full endpoint rule wins over a prefix rule.
+/// Any service not listed is refused.
 pub fn grpc_authorizer(rules: &[(&str, &[&str])]) -> rust_micro::server::HandlerWrapper {
     let rules: Arc<Vec<(String, Vec<String>)>> = Arc::new(
         rules

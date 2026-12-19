@@ -580,12 +580,12 @@ async fn the_http_api_matches_the_go_shapes() {
 }
 
 #[tokio::test]
-async fn auth_rpc_serves_get_user_to_the_notification_client() {
+async fn auth_service_serves_get_user_to_the_notification_client() {
     let Some(database) = TestSchema::new("rpc").await else {
         eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
         return;
     };
-    let (service, _) = service(database.pool.clone()).await;
+    let (service, verifier) = service(database.pool.clone()).await;
     let user = service.register("rpc@example.com", PASSWORD).await.unwrap();
 
     let registry = Arc::new(MemoryRegistry::new());
@@ -603,14 +603,17 @@ async fn auth_rpc_serves_get_user_to_the_notification_client() {
         vec![micro::context_wrapper()],
     )
     .unwrap();
-    auth::handler::get_user::register(rpc.server(), service).unwrap();
+    auth::handler::auth_service::register(rpc.server(), service, verifier).unwrap();
     rpc.start().await.unwrap();
 
-    let client = micro::grpc_client(
-        &config,
-        registry,
-        micro::grpc_client_transport(None, None),
-        Duration::from_secs(2),
+    let client = AuthServiceClient::new(
+        micro::grpc_client(
+            &config,
+            registry,
+            micro::grpc_client_transport(None, None),
+            Duration::from_secs(2),
+        ),
+        "auth",
     );
     let users = AuthRpcUsers::new(client);
     assert_eq!(users.email(user.id).await.unwrap(), "rpc@example.com");
