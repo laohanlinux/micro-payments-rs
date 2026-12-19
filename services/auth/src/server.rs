@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 use axum::Router;
 use micro_payments_rs::platform::{authn::Verifier, errors::AppError, micro, mtls};
 
-use crate::{grpc, rpc, service::Service};
+use crate::{domain::Service, handler};
 use rust_micro::{
     cmd::Config, registry::Registry, service::Service as MicroService, transport::Transport, web,
 };
@@ -47,9 +47,9 @@ pub fn rpc(
         ]))
         .build()
         .map_err(|error| AppError::internal(error).context("auth rpc service"))?;
-    grpc::register(rpc.server(), service.clone(), verifier)
+    handler::register_grpc(rpc.server(), service.clone(), verifier)
         .map_err(|error| AppError::internal(error).context("auth grpc handlers"))?;
-    rpc::register(rpc.server(), service)
+    handler::register_rpc(rpc.server(), service)
         .map_err(|error| AppError::internal(error).context("auth rpc handlers"))?;
     Ok(rpc)
 }

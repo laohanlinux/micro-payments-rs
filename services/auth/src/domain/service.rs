@@ -7,13 +7,13 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    password,
-    tokens::{Signer, hash_token, new_refresh_token},
+    dao::{self, CreateRefreshTokenParams, CreateUserParams},
+    domain::{
+        password,
+        tokens::{Signer, Tokens, hash_token, new_refresh_token},
+    },
 };
-use micro_payments_rs::{
-    db::auth::{self as authdb, CreateRefreshTokenParams, CreateUserParams},
-    platform::errors::{AppError, Validation},
-};
+use micro_payments_rs::platform::errors::{AppError, Validation};
 
 #[derive(Clone)]
 pub struct Service {
@@ -28,13 +28,6 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tokens {
-    pub access: String,
-    pub expires_in: Duration,
-    pub refresh: String,
 }
 
 pub fn email_taken() -> AppError {
@@ -88,7 +81,7 @@ impl Service {
         }
 
         let hash = password::hash(password).await?;
-        let created = authdb::create_user(
+        let created = dao::create_user(
             &self.pool,
             CreateUserParams {
                 email: email.to_owned(),
@@ -110,7 +103,7 @@ impl Service {
     /// Checks an email and password, and starts a new refresh-token family.
     /// A wrong password and an unknown email look the same.
     pub async fn login(&self, email: &str, password: &str) -> Result<Tokens, AppError> {
-        let found = authdb::get_user_by_email(&self.pool, email.trim())
+        let found = dao::get_user_by_email(&self.pool, email.trim())
             .await
             .map_err(|error| AppError::internal(error).context("get user"))?;
 
@@ -139,7 +132,7 @@ impl Service {
             .begin()
             .await
             .map_err(|error| AppError::internal(error).context("begin"))?;
-        let old = authdb::get_refresh_token_for_update(&mut *transaction, &hash_token(token))
+        let old = dao::get_refresh_token_for_update(&mut *transaction, &hash_token(token))
             .await
             .map_err(|error| AppError::internal(error).context("get refresh token"))?;
 
@@ -150,7 +143,7 @@ impl Service {
             return Err(invalid_refresh_token());
         }
         if old.rotated_at.is_some() {
-            let revoked = authdb::revoke_family(&mut *transaction, old.family_id)
+            let revoked = dao::revoke_family(&mut *transaction, old.family_id)
                 .await
                 .map_err(|error| AppError::internal(error).context("revoke family"))?;
             transaction
@@ -166,7 +159,7 @@ impl Service {
             return Err(invalid_refresh_token());
         }
 
-        authdb::rotate_refresh_token(&mut *transaction, old.id)
+        dao::rotate_refresh_token(&mut *transaction, old.id)
             .await
             .map_err(|error| AppError::internal(error).context("rotate refresh token"))?;
         let tokens = self
@@ -181,14 +174,14 @@ impl Service {
 
     /// Ends the session a refresh token belongs to. An unknown token is fine.
     pub async fn logout(&self, token: &str) -> Result<(), AppError> {
-        authdb::revoke_family_of(&self.pool, &hash_token(token))
+        dao::revoke_family_of(&self.pool, &hash_token(token))
             .await
             .map_err(|error| AppError::internal(error).context("revoke family"))?;
         Ok(())
     }
 
     pub async fn user(&self, id: Uuid) -> Result<User, AppError> {
-        let row = authdb::get_user(&self.pool, id)
+        let row = dao::get_user(&self.pool, id)
             .await
             .map_err(|error| AppError::internal(error).context("get user"))?;
         match row {
@@ -204,7 +197,7 @@ impl Service {
         family: Uuid,
         parent: Option<Uuid>,
     ) -> Result<Tokens, AppError> {
-        let row = authdb::get_user(&mut *connection, user_id)
+        let row = dao::get_user(&mut *connection, user_id)
             .await
             .map_err(|error| AppError::internal(error).context("get user"))?
             .ok_or_else(user_not_found)?;
@@ -217,7 +210,7 @@ impl Service {
         let refresh = new_refresh_token();
         let expires_at = now + chrono::Duration::seconds(self.refresh_ttl.as_secs() as i64);
 
-        authdb::create_refresh_token(
+        dao::create_refresh_token(
             &mut *connection,
             CreateRefreshTokenParams {
                 user_id,
@@ -238,7 +231,7 @@ impl Service {
     }
 }
 
-fn to_user(user: authdb::User) -> User {
+fn to_user(user: dao::UserRecord) -> User {
     User {
         id: user.id,
         email: user.email,

@@ -28,9 +28,13 @@ and `Auth.GetUser` from the `notification` service only.
 
 ## Structure
 
-- `src/lib.rs` exposes the auth domain: config, users and token rotation
-  (`service`), access-token signing and refresh tokens (`tokens`), password
-  hashing, and the `grpc` / `rpc` RPC registrations.
+- `src/handler` maps rust-micro RPCs to the domain: `auth_service.rs` holds
+  `AuthService` with one file per gRPC method under `auth_service/`, and
+  `get_user.rs` holds `Auth.GetUser`.
+- `src/domain` holds users, token signing and rotation (`tokens`), and
+  password hashing.
+- `src/dao` holds the SQL access for users and refresh tokens.
+- `src/lib.rs` exposes the layers and the auth migrations.
 - `src/server.rs` builds the rust-micro gRPC service and the `auth-ops`
   listener with `rust_micro::service::Service::builder()` and
   `rust_micro::web::Service`.

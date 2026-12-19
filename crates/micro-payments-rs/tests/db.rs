@@ -10,9 +10,7 @@ use std::{
 
 use chrono::{Duration, Utc};
 use micro_payments_rs::db::{
-    MigrateError, Service,
-    auth::{self, CreateRefreshTokenParams, CreateUserParams},
-    migrations,
+    MigrateError, Service, migrations,
     notification::{self, InsertDeadLetterParams, InsertNotificationParams, MarkReplayedParams},
     transfer::{
         self, AdvanceTransferParams, ClaimTransfersParams, CreateTransferParams,
@@ -226,120 +224,6 @@ async fn migration_runner_tracks_versions_dirty_state_and_rollbacks() {
     );
     assert!(migrations::migrations("unknown").is_none());
 
-    db.cleanup().await;
-}
-
-#[tokio::test]
-async fn auth_queries_cover_users_and_refresh_tokens() {
-    let Some(db) = TestSchema::new("auth").await else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    db.apply(Service::Auth).await;
-
-    let user = auth::create_user(
-        &db.pool,
-        CreateUserParams {
-            email: "Alice@Example.com".to_owned(),
-            password_hash: "argon2id-hash".to_owned(),
-        },
-    )
-    .await
-    .expect("create user");
-    assert_eq!(user.email, "Alice@Example.com");
-    assert_eq!(user.password_hash, "argon2id-hash");
-    assert!(user.roles.is_empty());
-    assert_eq!(
-        auth::get_user(&db.pool, user.id)
-            .await
-            .expect("get user")
-            .expect("the user exists")
-            .id,
-        user.id
-    );
-    assert_eq!(
-        auth::get_user_by_email(&db.pool, "alice@example.com")
-            .await
-            .expect("case-insensitive email lookup")
-            .expect("the user exists")
-            .id,
-        user.id
-    );
-    assert!(
-        auth::get_user(&db.pool, Uuid::new_v4())
-            .await
-            .expect("missing user")
-            .is_none()
-    );
-
-    let family_id = Uuid::new_v4();
-    let first_hash = vec![1_u8; 32];
-    let expires_at = Utc::now() + Duration::hours(1);
-    auth::create_refresh_token(
-        &db.pool,
-        CreateRefreshTokenParams {
-            user_id: user.id,
-            token_hash: first_hash.clone(),
-            family_id,
-            parent_id: None,
-            expires_at,
-        },
-    )
-    .await
-    .expect("create first refresh token");
-    let first = auth::get_refresh_token_for_update(&db.pool, &first_hash)
-        .await
-        .expect("lock first token")
-        .expect("first token exists");
-    assert!(first.rotated_at.is_none());
-
-    let second_hash = vec![2_u8; 32];
-    auth::create_refresh_token(
-        &db.pool,
-        CreateRefreshTokenParams {
-            user_id: user.id,
-            token_hash: second_hash.clone(),
-            family_id,
-            parent_id: Some(first.id),
-            expires_at,
-        },
-    )
-    .await
-    .expect("create rotated token");
-    auth::rotate_refresh_token(&db.pool, first.id)
-        .await
-        .expect("rotate token");
-    assert!(
-        auth::get_refresh_token_for_update(&db.pool, &first_hash)
-            .await
-            .expect("read rotated token")
-            .expect("token exists")
-            .rotated_at
-            .is_some()
-    );
-    assert_eq!(
-        auth::revoke_family_of(&db.pool, &second_hash)
-            .await
-            .expect("revoke family by token"),
-        2
-    );
-    assert_eq!(
-        auth::revoke_family(&db.pool, family_id)
-            .await
-            .expect("revoke already revoked family"),
-        0
-    );
-
-    let queries = auth::Queries::new(db.pool.clone());
-    assert_eq!(
-        queries
-            .get_user(user.id)
-            .await
-            .expect("pool-backed query")
-            .expect("the user exists")
-            .id,
-        user.id
-    );
     db.cleanup().await;
 }
 

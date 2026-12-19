@@ -2,7 +2,11 @@
 
 use std::{collections::BTreeMap, error::Error};
 
-use auth::{config, server, service::Service, tokens::Signer};
+use auth::{
+    config,
+    domain::{Service, tokens::Signer},
+    server,
+};
 use micro_payments_rs::{
     db::migrations,
     platform::{

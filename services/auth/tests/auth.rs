@@ -11,10 +11,13 @@ use std::{
 use auth::{
     self,
     config::{self, LogFormat},
-    grpc::AuthServiceClient,
-    password,
-    service::{Service, invalid_credentials, invalid_refresh_token},
-    tokens::Signer,
+    dao::{self, CreateRefreshTokenParams, CreateUserParams},
+    domain::{
+        password,
+        service::{Service, invalid_credentials, invalid_refresh_token},
+        tokens::{self, Signer},
+    },
+    handler::AuthServiceClient,
 };
 use axum::{
     Router,
@@ -268,15 +271,12 @@ fn signer_tokens_verify_and_expired_tokens_are_refused() {
 
 #[test]
 fn refresh_tokens_are_random_and_hashed() {
-    let first = auth::tokens::new_refresh_token();
-    let second = auth::tokens::new_refresh_token();
+    let first = tokens::new_refresh_token();
+    let second = tokens::new_refresh_token();
     assert_ne!(first, second);
     assert_eq!(first.len(), 43);
-    assert_eq!(auth::tokens::hash_token(&first).len(), 32);
-    assert_ne!(
-        auth::tokens::hash_token(&first),
-        auth::tokens::hash_token(&second)
-    );
+    assert_eq!(tokens::hash_token(&first).len(), 32);
+    assert_ne!(tokens::hash_token(&first), tokens::hash_token(&second));
 }
 
 #[tokio::test]
@@ -466,7 +466,7 @@ async fn the_http_api_matches_the_go_shapes() {
         })
         .build()
         .unwrap();
-    auth::grpc::register(rpc.server(), service, verifier.clone()).unwrap();
+    auth::handler::register_grpc(rpc.server(), service, verifier.clone()).unwrap();
     rpc.start().await.unwrap();
     let auth = AuthServiceClient::new(rpc.client().clone(), "auth");
     let app: Router = gateway::new(GatewayConfig {
@@ -603,7 +603,7 @@ async fn auth_rpc_serves_get_user_to_the_notification_client() {
         vec![micro::context_wrapper()],
     )
     .unwrap();
-    auth::rpc::register(rpc.server(), service).unwrap();
+    auth::handler::register_rpc(rpc.server(), service).unwrap();
     rpc.start().await.unwrap();
 
     let client = micro::grpc_client(
@@ -619,6 +619,109 @@ async fn auth_rpc_serves_get_user_to_the_notification_client() {
     ));
 
     rpc.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn dao_queries_cover_users_and_refresh_tokens() {
+    let Some(database) = TestSchema::new("dao").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+
+    let user = dao::create_user(
+        &database.pool,
+        CreateUserParams {
+            email: "Alice@Example.com".to_owned(),
+            password_hash: "argon2id-hash".to_owned(),
+        },
+    )
+    .await
+    .expect("create user");
+    assert_eq!(user.email, "Alice@Example.com");
+    assert_eq!(user.password_hash, "argon2id-hash");
+    assert!(user.roles.is_empty());
+    assert_eq!(
+        dao::get_user(&database.pool, user.id)
+            .await
+            .expect("get user")
+            .expect("the user exists")
+            .id,
+        user.id
+    );
+    assert_eq!(
+        dao::get_user_by_email(&database.pool, "alice@example.com")
+            .await
+            .expect("case-insensitive email lookup")
+            .expect("the user exists")
+            .id,
+        user.id
+    );
+    assert!(
+        dao::get_user(&database.pool, Uuid::new_v4())
+            .await
+            .expect("missing user")
+            .is_none()
+    );
+
+    let family_id = Uuid::new_v4();
+    let first_hash = vec![1_u8; 32];
+    let expires_at = Utc::now() + TimeDelta::hours(1);
+    dao::create_refresh_token(
+        &database.pool,
+        CreateRefreshTokenParams {
+            user_id: user.id,
+            token_hash: first_hash.clone(),
+            family_id,
+            parent_id: None,
+            expires_at,
+        },
+    )
+    .await
+    .expect("create first refresh token");
+    let first = dao::get_refresh_token_for_update(&database.pool, &first_hash)
+        .await
+        .expect("lock first token")
+        .expect("first token exists");
+    assert!(first.rotated_at.is_none());
+
+    let second_hash = vec![2_u8; 32];
+    dao::create_refresh_token(
+        &database.pool,
+        CreateRefreshTokenParams {
+            user_id: user.id,
+            token_hash: second_hash.clone(),
+            family_id,
+            parent_id: Some(first.id),
+            expires_at,
+        },
+    )
+    .await
+    .expect("create rotated token");
+    dao::rotate_refresh_token(&database.pool, first.id)
+        .await
+        .expect("rotate token");
+    assert!(
+        dao::get_refresh_token_for_update(&database.pool, &first_hash)
+            .await
+            .expect("read rotated token")
+            .expect("token exists")
+            .rotated_at
+            .is_some()
+    );
+    assert_eq!(
+        dao::revoke_family_of(&database.pool, &second_hash)
+            .await
+            .expect("revoke family by token"),
+        2
+    );
+    assert_eq!(
+        dao::revoke_family(&database.pool, family_id)
+            .await
+            .expect("revoke already revoked family"),
+        0
+    );
+
     database.cleanup().await;
 }
 

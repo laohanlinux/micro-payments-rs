@@ -1,4 +1,4 @@
-//! The auth service's internal rust-micro RPC API.
+//! The `Auth.GetUser` JSON RPC handler for notification.
 
 use std::sync::Arc;
 
@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::service::{Service, user_not_found};
+use crate::domain::{Service, user_not_found};
 use micro_payments_rs::platform::micro;
 
 /// Request for one user, by ID.
