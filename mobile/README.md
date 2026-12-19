@@ -17,6 +17,7 @@
 | 转账 | `POST /v1/transfers`、`GET /v1/transfers/{id}`，写操作带 `Idempotency-Key` | 仅同币种钱包互转；返回 202 与转账状态机；大额、新收款钱包或风控命中会进入 `in_review` 人工审核 |
 | 转账状态 | 状态枚举 `pending`、`in_review`、`funds_held`、`completed`、`compensating`、`failed`、`reversed` | 非终态每 4 秒轮询详情，终态停止轮询；失败显示 `failure_reason` |
 | 汇率报价 / 兑换 | `POST /v1/fx/quotes`、`POST /v1/fx/conversions`，兑换带 `Idempotency-Key` | 报价二选一填 `sell_amount` 或 `buy_amount`，另一个传 0；报价有 `expires_at`，过期需重新询价；兑换一次性消耗报价 |
+| 兑换历史 | `GET /v1/fx/conversions?cursor=&limit=` | 需登录；只返回当前用户的已成交兑换，按成交时间倒序分页；默认 20 条，最大 100 条；`status` 当前恒为 `completed` |
 
 网关错误信封统一为：
 
@@ -72,6 +73,7 @@ flowchart TD
 - 卖出金额 / 买入金额切换、币种选择与一键互换。
 - 报价卡展示卖出、买入、手续费、精确十进制汇率与剩余有效期；过期禁用确认按钮并允许重新询价。
 - 确认兑换复用该报价的幂等键；成功后展示交易号，页面提示兑换成功。
+- 兑换历史从 `GET /v1/fx/conversions` 加载当前用户的兑换记录（时间、卖出/买入金额、汇率、手续费、状态、交易号），展示加载、空态与失败重试；请求失败或离线时回退显示本机缓存（含本机成功提交的兑换与首次同步前的演示记录）。
 
 ### 我的 Tab
 
@@ -101,7 +103,7 @@ lib/
     session/                     # User、AuthRepository、SessionController、登录/注册
     wallet/                      # 模型、WalletRepository、WalletRegistry、列表/详情/弹层
     transfer/                    # 模型与状态枚举、TransferRepository、TransferTracker、列表/创建/详情
-    fx/                          # FxQuote、FxRepository、兑换页
+    fx/                          # FxQuote、FxConversion、FxRepository、FxHistoryTracker、兑换页
     profile/                     # 我的
 ```
 
@@ -114,6 +116,7 @@ lib/
 5. **转账跟踪器。** 网关目前没有“列出我的转账”接口，`TransferTracker` 在本机记录最近 50 个转账 ID，通过 `GET /v1/transfers/{id}` 拉取最新状态；终态后停止轮询。
 6. **边界解析。** JSON 在模型 `fromJson` 中逐字段校验类型；未知字段忽略，损坏的本地缓存跳过而非崩溃；错误响应由 `ApiException` 统一解析。
 7. **轻量依赖。** 仅使用 `http`（网络）与 `flutter_secure_storage`（凭据存储）；状态管理用 Flutter 自带 `ChangeNotifier` / `InheritedWidget`，避免为单应用引入额外框架。
+8. **兑换历史。** 页面先请求 `GET /v1/fx/conversions` 展示服务端记录，并把最新一页写入 `FxHistoryTracker` 的本机缓存；兑换成功后会先在本地追加该笔记录再重新拉取服务端历史。请求失败时回退显示本机缓存（最新 50 条），从未同步成功过的设备以演示记录兜底；`FxConversionPage` 解析 `conversions` 与 `next_cursor`，损坏的缓存条目会被跳过。
 
 ## 后端能力缺口与建议扩展
 
@@ -149,11 +152,12 @@ flutter test
 flutter build bundle
 ```
 
-最近一次验收（Flutter 3.24.5 / Dart 3.5.4）：`flutter analyze` 0 issue，`flutter test` 25 项全部通过，`flutter build bundle` 成功产出 `build/flutter_assets/kernel_blob.bin`。
+最近一次验收（Flutter 3.24.5 / Dart 3.5.4）：`flutter analyze` 0 issue，`flutter test` 34 项全部通过，`flutter build bundle` 成功产出 `build/flutter_assets/kernel_blob.bin`。
 
 测试覆盖：
 
 - `test/money_test.dart`：金额格式化（2/0/3 位小数、千分位、正负号）、精确解析、边界与非法输入。
-- `test/models_test.dart`：钱包、流水、转账状态机、报价有效期、令牌模型解析。
+- `test/models_test.dart`：钱包、流水、转账状态机、报价有效期、兑换记录 / 分页与令牌模型解析。
 - `test/api_client_test.dart`：鉴权头与幂等键、查询参数过滤、并发 401 单飞刷新、主动刷新、刷新失败清会话、错误信封与中文映射、超时。
-- `test/app_flow_test.dart`：基于内存网关的端到端 Widget 流程：登录 → 开通钱包 → 充值 → 转账并轮询到完成 → 询价并兑换；注册校验与登出；本地令牌恢复会话。
+- `test/fx_history_test.dart`：兑换历史加载 / 空 / 错误重试状态、记录展示、服务端历史缓存、本地持久化与演示数据兜底。
+- `test/app_flow_test.dart`：基于内存网关的端到端 Widget 流程：登录 → 开通钱包 → 充值 → 转账并轮询到完成 → 询价并兑换 → 从服务端加载兑换历史，以及接口失败时回退缓存历史；注册校验与登出；本地令牌恢复会话。

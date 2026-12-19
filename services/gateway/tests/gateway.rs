@@ -814,6 +814,29 @@ impl WalletServiceService for FakeWallet {
             quote: Some(wallet_quote("tx-2")),
         })
     }
+
+    async fn list_conversions(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::ListConversionsRequest,
+    ) -> rust_micro::Result<wallet_pb::ListConversionsResponse> {
+        Ok(wallet_pb::ListConversionsResponse {
+            conversions: vec![wallet_pb::Conversion {
+                transaction_id: "tx-conversion-1".to_owned(),
+                quote_id: "quote-1".to_owned(),
+                sell: Some(wallet_money(10_000, "USD")),
+                buy: Some(wallet_money(9_215, "EUR")),
+                fee: Some(wallet_money(50, "USD")),
+                rate: "0.9215".to_owned(),
+                status: "completed".to_owned(),
+                create_time: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_000,
+                    nanos: 0,
+                }),
+            }],
+            next_cursor: "next-conversion".to_owned(),
+        })
+    }
 }
 
 fn wallet_request(
@@ -939,6 +962,43 @@ async fn gateway_wallet_entries_statements_and_fx_translate_proto() {
     );
     let body = read_body(converted).await;
     assert_eq!(body["transaction_id"], "tx-2");
+
+    let conversions = gateway
+        .clone()
+        .oneshot(wallet_request(
+            "GET",
+            "/v1/fx/conversions?cursor=abc&limit=2",
+            &auth,
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(conversions.status(), StatusCode::OK);
+    let body = read_body(conversions).await;
+    assert_eq!(body["conversions"][0]["id"], "tx-conversion-1");
+    assert_eq!(body["conversions"][0]["quote_id"], "quote-1");
+    assert_eq!(body["conversions"][0]["sell"]["amount"], 10000);
+    assert_eq!(body["conversions"][0]["sell"]["currency"], "USD");
+    assert_eq!(body["conversions"][0]["buy"]["amount"], 9215);
+    assert_eq!(body["conversions"][0]["buy"]["currency"], "EUR");
+    assert_eq!(body["conversions"][0]["fee"]["amount"], 50);
+    assert_eq!(body["conversions"][0]["rate"], "0.9215");
+    assert_eq!(body["conversions"][0]["status"], "completed");
+    assert_eq!(body["conversions"][0]["created_at"], "2023-11-14T22:13:20Z");
+    assert_eq!(body["next_cursor"], "next-conversion");
+
+    let anonymous = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/fx/conversions")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 
     rpc.stop().await.unwrap();
 }

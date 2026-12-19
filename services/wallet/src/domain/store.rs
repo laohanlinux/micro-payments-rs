@@ -26,9 +26,9 @@ use crate::{
     domain::{
         events::{enqueue, event_wallet},
         model::{
-            Account, AccountBalance, AccountKind, Direction, Discrepancy, Entry, FxQuote, Hold,
-            HoldStatus, NewTransaction, PostedTransaction, Posting, Reconciliation, StatementLine,
-            TrialBalanceRow,
+            Account, AccountBalance, AccountKind, Conversion, Direction, Discrepancy, Entry,
+            FxQuote, Hold, HoldStatus, NewTransaction, PostedTransaction, Posting, Reconciliation,
+            StatementLine, TrialBalanceRow,
         },
     },
 };
@@ -478,6 +478,19 @@ impl Store {
             Box::pin(async move { store.convert_in(connection, owner, id).await })
         })
         .await
+    }
+
+    /// A user's executed conversions, newest first, after a keyset position.
+    pub async fn conversions(
+        &self,
+        owner: Uuid,
+        after: Option<(DateTime<Utc>, Uuid)>,
+        limit: i64,
+    ) -> Result<Vec<Conversion>, AppError> {
+        let rows = dbw::list_conversions(&self.pool, owner, after, limit)
+            .await
+            .map_err(|error| AppError::internal(error).context("list conversions"))?;
+        rows.into_iter().map(Conversion::try_from).collect()
     }
 
     pub async fn convert_in(

@@ -5,6 +5,7 @@ import 'core/api/api_client.dart';
 import 'core/api/token_store.dart';
 import 'core/config.dart';
 import 'core/storage/key_value_store.dart';
+import 'features/fx/fx_history_tracker.dart';
 import 'features/fx/fx_repository.dart';
 import 'features/session/auth_repository.dart';
 import 'features/session/session_controller.dart';
@@ -39,5 +40,6 @@ AppServices buildServices({
     transferRepository: TransferRepository(api),
     transferTracker: TransferTracker(store),
     fxRepository: FxRepository(api),
+    fxHistoryTracker: FxHistoryTracker(store),
   );
 }

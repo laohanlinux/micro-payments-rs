@@ -135,7 +135,10 @@ pub fn new(config: GatewayConfig) -> Router {
             .route("/v1/wallets/{id}/deposits", post(wallet::deposit))
             .route("/v1/wallets/{id}/entries", get(wallet::entries))
             .route("/v1/fx/quotes", post(wallet::quote))
-            .route("/v1/fx/conversions", post(wallet::convert))
+            .route(
+                "/v1/fx/conversions",
+                post(wallet::convert).get(wallet::conversions),
+            )
             .with_state(wallet_api.clone()),
         verifier.clone(),
         user_limiter.clone(),

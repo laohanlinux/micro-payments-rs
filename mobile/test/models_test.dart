@@ -104,4 +104,54 @@ void main() {
     expect(restored.refreshToken, 'refresh');
     expect(restored.expiresAt, issuedAt.add(const Duration(seconds: 900)));
   });
+
+  test('FxConversion round-trips JSON and tolerates unknown status', () {
+    final conversion = FxConversion.fromJson(const {
+      'id': 'fx-tx-1',
+      'sell': {'amount': 10000, 'currency': 'USD'},
+      'buy': {'amount': 9215, 'currency': 'EUR'},
+      'fee': {'amount': 100, 'currency': 'USD'},
+      'rate': '0.9215',
+      'status': 'completed',
+      'created_at': '2026-12-19T10:00:00Z',
+    });
+    expect(conversion.status, FxConversionStatus.completed);
+    expect(conversion.sell, const Money(amountMinor: 10000, currency: 'USD'));
+    expect(conversion.buy, const Money(amountMinor: 9215, currency: 'EUR'));
+    expect(conversion.createdAt, DateTime.utc(2026, 12, 19, 10));
+    final restored = FxConversion.fromJson(conversion.toJson());
+    expect(restored.id, 'fx-tx-1');
+    expect(restored.status, FxConversionStatus.completed);
+    expect(
+        FxConversionStatus.parse('something_new'), FxConversionStatus.unknown);
+  });
+
+  test('FxConversionPage parses conversions and next cursor', () {
+    final page = FxConversionPage.fromJson(const {
+      'conversions': [
+        {
+          'id': 'fx-tx-1',
+          'sell': {'amount': 10000, 'currency': 'USD'},
+          'buy': {'amount': 9215, 'currency': 'EUR'},
+          'fee': {'amount': 50, 'currency': 'USD'},
+          'rate': '0.9215',
+          'status': 'completed',
+          'created_at': '2026-12-19T10:00:00Z',
+        },
+      ],
+      'next_cursor': 'cursor-2',
+    });
+    expect(page.conversions, hasLength(1));
+    expect(page.conversions.first.id, 'fx-tx-1');
+    expect(page.conversions.first.status, FxConversionStatus.completed);
+    expect(page.nextCursor, 'cursor-2');
+
+    final empty = FxConversionPage.fromJson(const {'conversions': []});
+    expect(empty.conversions, isEmpty);
+    expect(empty.nextCursor, '');
+    expect(
+      () => FxConversionPage.fromJson(const {'conversions': 'nope'}),
+      throwsFormatException,
+    );
+  });
 }

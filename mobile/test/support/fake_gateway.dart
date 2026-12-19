@@ -33,6 +33,8 @@ class FakeGateway {
   final Map<String, Map<String, dynamic>> transferResponses = {};
   final Map<String, Map<String, dynamic>> quotes = {};
   final Map<String, Map<String, dynamic>> conversionResponses = {};
+  final List<Map<String, dynamic>> conversions = [];
+  bool failConversionHistory = false;
   final List<String> requestLog = [];
 
   int _walletSeq = 0;
@@ -278,6 +280,29 @@ class FakeGateway {
 
   http.Response _handleFx(
       http.Request request, String method, List<String> parts) {
+    if (method == 'GET' && parts.length == 3 && parts[2] == 'conversions') {
+      if (failConversionHistory) {
+        return _error(
+            503, 'upstream_unavailable', 'conversion history is unavailable');
+      }
+      final query = request.url.queryParameters;
+      final limitText = query['limit'] ?? '';
+      final limit = limitText.isEmpty ? 20 : int.tryParse(limitText) ?? 0;
+      if (limit < 1 || limit > 100) {
+        return _error(422, 'invalid_input', 'invalid input: limit');
+      }
+      final cursorText = query['cursor'] ?? '';
+      final offset = cursorText.isEmpty ? 0 : int.tryParse(cursorText);
+      if (offset == null || offset < 0) {
+        return _error(422, 'invalid_input', 'invalid input: cursor');
+      }
+      final start = offset.clamp(0, conversions.length);
+      final end = (start + limit).clamp(start, conversions.length);
+      return _json(200, {
+        'conversions': conversions.sublist(start, end),
+        'next_cursor': end < conversions.length ? '$end' : '',
+      });
+    }
     if (method == 'POST' && parts.length == 3 && parts[2] == 'quotes') {
       final body = decodeJsonObject(request.body);
       final from = body['from'];
@@ -342,6 +367,16 @@ class FakeGateway {
         ..['transaction_id'] = 'fx-tx-$quoteId';
       quotes[quoteId] = converted;
       conversionResponses[key] = converted;
+      conversions.insert(0, {
+        'id': converted['transaction_id'],
+        'quote_id': converted['id'],
+        'sell': converted['sell'],
+        'buy': converted['buy'],
+        'fee': converted['fee'],
+        'rate': converted['rate'],
+        'status': 'completed',
+        'created_at': _now(),
+      });
       return _json(201, converted);
     }
     return _error(404, 'not_found', 'not found');

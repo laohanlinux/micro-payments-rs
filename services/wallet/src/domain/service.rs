@@ -16,8 +16,9 @@ use crate::{
     domain::{
         fx::Fx,
         model::{
-            Account, AccountBalance, AccountKind, Direction, EntryPage, FxQuote, Hold, Money,
-            PostedTransaction, Reconciliation, StatementLine, Transfer, TrialBalanceRow,
+            Account, AccountBalance, AccountKind, ConversionPage, Direction, EntryPage, FxQuote,
+            Hold, Money, PostedTransaction, Reconciliation, StatementLine, Transfer,
+            TrialBalanceRow,
         },
         store::{self, FX_ACCOUNT, Store},
     },
@@ -459,6 +460,44 @@ impl Service {
         self.store.convert_in(connection, owner, id).await
     }
 
+    /// A page of `owner`'s executed conversions, newest first.
+    pub async fn conversions(
+        &self,
+        owner: Uuid,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<ConversionPage, AppError> {
+        let mut validation = Validation::new();
+        if !(1..=MAX_PAGE_SIZE).contains(&limit) {
+            validation.add("limit", format!("must be between 1 and {MAX_PAGE_SIZE}"));
+        }
+        let after = match decode_conversion_cursor(cursor) {
+            Ok(after) => after,
+            Err(()) => {
+                validation.add("cursor", "invalid cursor");
+                None
+            }
+        };
+        if let Some(error) = validation.finish() {
+            return Err(error);
+        }
+
+        let mut conversions = self.store.conversions(owner, after, limit + 1).await?;
+        let next_cursor = if conversions.len() as i64 > limit {
+            conversions.truncate(limit as usize);
+            conversions
+                .last()
+                .map(|row| encode_conversion_cursor(row.created_at, row.transaction_id))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        Ok(ConversionPage {
+            conversions,
+            next_cursor,
+        })
+    }
+
     pub async fn statement(
         &self,
         wallet_id: Uuid,
@@ -554,4 +593,31 @@ fn decode_cursor(cursor: &str) -> Result<i64, ()> {
         return Err(());
     }
     Ok(id)
+}
+
+fn encode_conversion_cursor(created_at: DateTime<Utc>, transaction_id: Uuid) -> String {
+    use base64::Engine as _;
+    let raw = format!(
+        "{}\t{transaction_id}",
+        created_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+    );
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw.as_bytes())
+}
+
+fn decode_conversion_cursor(cursor: &str) -> Result<Option<(DateTime<Utc>, Uuid)>, ()> {
+    use base64::Engine as _;
+    let cursor = cursor.trim();
+    if cursor.is_empty() {
+        return Ok(None);
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(cursor)
+        .map_err(|_| ())?;
+    let raw = String::from_utf8(bytes).map_err(|_| ())?;
+    let (time, id) = raw.split_once('\t').ok_or(())?;
+    let created_at = DateTime::parse_from_rfc3339(time)
+        .map_err(|_| ())?
+        .with_timezone(&Utc);
+    let transaction_id = Uuid::parse_str(id).map_err(|_| ())?;
+    Ok(Some((created_at, transaction_id)))
 }

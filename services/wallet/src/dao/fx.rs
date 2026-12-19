@@ -24,6 +24,27 @@ WHERE id = $1
 RETURNING *
 "#;
 
+const LIST_CONVERSIONS: &str = r#"
+SELECT q.id AS quote_id, q.transaction_id, q.sell_currency, q.sell_amount,
+       q.buy_currency, q.buy_amount, q.fee, q.rate, t.created_at
+FROM fx_quotes q
+JOIN transactions t ON t.id = q.transaction_id
+WHERE q.owner_id = $1
+ORDER BY t.created_at DESC, q.transaction_id DESC
+LIMIT $2
+"#;
+
+const LIST_CONVERSIONS_AFTER: &str = r#"
+SELECT q.id AS quote_id, q.transaction_id, q.sell_currency, q.sell_amount,
+       q.buy_currency, q.buy_amount, q.fee, q.rate, t.created_at
+FROM fx_quotes q
+JOIN transactions t ON t.id = q.transaction_id
+WHERE q.owner_id = $1
+  AND (t.created_at, q.transaction_id) < ($2, $3)
+ORDER BY t.created_at DESC, q.transaction_id DESC
+LIMIT $4
+"#;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
 pub struct FxQuote {
     pub id: Uuid,
@@ -38,6 +59,21 @@ pub struct FxQuote {
     pub expires_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
     pub transaction_id: Option<Uuid>,
+}
+
+/// An executed quote, joined with the transaction that posted it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
+pub struct ConversionRow {
+    pub quote_id: Uuid,
+    pub transaction_id: Uuid,
+    pub sell_currency: String,
+    pub sell_amount: i64,
+    pub buy_currency: String,
+    pub buy_amount: i64,
+    pub fee: i64,
+    /// Exact rate in ten-billionths.
+    pub rate: i64,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
@@ -140,4 +176,35 @@ where
         .bind(params.transaction_id)
         .fetch_optional(executor)
         .await
+}
+
+/// A user's executed quotes, newest first, after the `(created_at,
+/// transaction_id)` keyset position when one is given.
+pub async fn list_conversions<'e, E>(
+    executor: E,
+    owner_id: Uuid,
+    after: Option<(DateTime<Utc>, Uuid)>,
+    limit: i64,
+) -> sqlx::Result<Vec<ConversionRow>>
+where
+    E: PgExecutor<'e>,
+{
+    match after {
+        Some((created_at, transaction_id)) => {
+            sqlx::query_as::<_, ConversionRow>(LIST_CONVERSIONS_AFTER)
+                .bind(owner_id)
+                .bind(created_at)
+                .bind(transaction_id)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+        None => {
+            sqlx::query_as::<_, ConversionRow>(LIST_CONVERSIONS)
+                .bind(owner_id)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+    }
 }

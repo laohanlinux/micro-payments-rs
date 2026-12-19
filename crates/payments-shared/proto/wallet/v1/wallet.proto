@@ -31,6 +31,9 @@ service WalletService {
   rpc Quote(QuoteRequest) returns (QuoteResponse);
   // Convert executes an FX quote, once per idempotency key.
   rpc Convert(ConvertRequest) returns (ConvertResponse);
+  // ListConversions returns a page of the caller's FX conversions, newest
+  // first.
+  rpc ListConversions(ListConversionsRequest) returns (ListConversionsResponse);
 }
 
 // HoldService sets money aside for operations that take several steps, like
@@ -196,6 +199,35 @@ message ConvertRequest {
 
 message ConvertResponse {
   Quote quote = 1;
+}
+
+// Conversion is an executed quote: the ledger transaction that moved money.
+message Conversion {
+  // The ledger transaction that executed the conversion.
+  string transaction_id = 1;
+  // The quote the conversion used.
+  string quote_id = 2;
+  Money sell = 3;
+  Money buy = 4;
+  Money fee = 5;
+  // The exact decimal rate, like "0.9215".
+  string rate = 6;
+  // completed
+  string status = 7;
+  google.protobuf.Timestamp create_time = 8;
+}
+
+message ListConversionsRequest {
+  // The next_cursor of the previous page; empty for the first page.
+  string cursor = 1;
+  // 1 to 100; 0 uses the default page size.
+  int64 limit = 2;
+}
+
+message ListConversionsResponse {
+  repeated Conversion conversions = 1;
+  // Pass as cursor for the next page; empty on the last page.
+  string next_cursor = 2;
 }
 
 // Hold is money set aside, until it's captured or released.

@@ -13,6 +13,7 @@ import '../../core/widgets/error_banner.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
 import '../wallet/wallet_registry.dart';
+import 'fx_history_list.dart';
 import 'models.dart';
 
 enum FxSide { sell, buy }
@@ -43,6 +44,10 @@ class _FxScreenState extends State<FxScreen> {
   String? _convertKey;
   Timer? _countdownTimer;
 
+  List<FxConversion> _history = const [];
+  bool _historyLoading = true;
+  String _historyError = '';
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -51,6 +56,7 @@ class _FxScreenState extends State<FxScreen> {
     _registry = AppScope.of(context).walletRegistry;
     _registry!.addListener(_handleWalletsChanged);
     _loadAvailableCurrencies();
+    _loadHistory();
   }
 
   @override
@@ -74,6 +80,80 @@ class _FxScreenState extends State<FxScreen> {
     final currencies = wallets.map((wallet) => wallet.currency).toSet().toList()
       ..sort();
     setState(() => _availableCurrencies = currencies);
+  }
+
+  Future<void> _loadHistory({bool showLoading = false}) async {
+    final services = AppScope.of(context);
+    final user = services.session.user;
+    if (user == null) {
+      if (mounted) {
+        setState(() {
+          _history = const [];
+          _historyLoading = false;
+          _historyError = '';
+        });
+      }
+      return;
+    }
+    if (showLoading && mounted) {
+      setState(() {
+        _historyLoading = true;
+        _historyError = '';
+      });
+    }
+    try {
+      final page = await services.fxRepository.listConversions();
+      try {
+        await services.fxHistoryTracker.cache(user.id, page.conversions);
+      } catch (_) {
+        // The server list stays usable even if the cache cannot be written.
+      }
+      if (!mounted) return;
+      setState(() {
+        _history = page.conversions;
+        _historyLoading = false;
+        _historyError = '';
+      });
+    } catch (_) {
+      List<FxConversion> fallback;
+      try {
+        fallback = await services.fxHistoryTracker.historyFor(user.id);
+      } catch (_) {
+        fallback = _history;
+      }
+      if (!mounted) return;
+      setState(() {
+        _history = fallback;
+        _historyLoading = false;
+        _historyError = '兑换历史加载失败，已显示本地记录';
+      });
+    }
+  }
+
+  Future<void> _recordHistory(FxQuote converted) async {
+    final services = AppScope.of(context);
+    final user = services.session.user;
+    final transactionId = converted.transactionId;
+    if (user == null || transactionId == null || transactionId.isEmpty) return;
+    try {
+      await services.fxHistoryTracker.add(
+        user.id,
+        FxConversion(
+          id: transactionId,
+          sell: converted.sell,
+          buy: converted.buy,
+          fee: converted.fee,
+          rate: converted.rate,
+          status: FxConversionStatus.completed,
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _historyError = '兑换历史更新失败，请点击刷新重试');
+      return;
+    }
+    await _loadHistory();
   }
 
   void _clearQuoteState() {
@@ -183,6 +263,7 @@ class _FxScreenState extends State<FxScreen> {
         _convertLoading = false;
       });
       messenger.showSnackBar(const SnackBar(content: Text('兑换成功')));
+      await _recordHistory(converted);
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -235,8 +316,11 @@ class _FxScreenState extends State<FxScreen> {
         title: const Text('货币兑换'),
         actions: [
           IconButton(
-            tooltip: '刷新可用钱包',
-            onPressed: _loadAvailableCurrencies,
+            tooltip: '刷新可用钱包与兑换历史',
+            onPressed: () {
+              _loadAvailableCurrencies();
+              _loadHistory(showLoading: true);
+            },
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -476,10 +560,17 @@ class _FxScreenState extends State<FxScreen> {
               ),
             ),
           ],
+          const SizedBox(height: 18),
+          FxHistoryList(
+            records: _history,
+            loading: _historyLoading,
+            error: _historyError,
+            onRetry: () => _loadHistory(showLoading: true),
+          ),
           const SizedBox(height: 14),
           const InfoNote(
             message:
-                '报价由服务端按精确十进制汇率生成并在短时内有效；确认兑换时提交报价 ID 与幂等键。兑换要求已开通卖出和买入币种的钱包。',
+                '报价由服务端按精确十进制汇率生成并在短时内有效；确认兑换时提交报价 ID 与幂等键。兑换要求已开通卖出和买入币种的钱包。兑换历史来自服务端；网络不可用时回退显示本机缓存。',
           ),
         ],
       ),
