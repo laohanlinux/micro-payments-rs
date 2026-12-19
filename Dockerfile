@@ -1,9 +1,17 @@
 # One Dockerfile for every service:
 #   docker build --build-arg SERVICE=wallet -t micro-payments/wallet:dev .
-# SERVICE is the binary name: auth, gateway, notification, transfer, wallet,
-# or webhook.
+# SERVICE is the binary name: admin, auth, gateway, notification, transfer,
+# wallet, or webhook.
 
-# Stage 1 compiles every workspace binary. The toolchain stays here.
+# Stage 1 builds the admin web frontend.
+FROM node:22-bookworm-slim AS web
+WORKDIR /src/web/admin
+COPY web/admin/package.json web/admin/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/admin/ ./
+RUN npm run build
+
+# Stage 2 compiles every workspace binary. The toolchain stays here.
 FROM rust:1.99-bookworm AS build
 WORKDIR /src
 
@@ -14,16 +22,17 @@ COPY services ./services
 COPY tools ./tools
 
 # One release build serves every image; Docker's layer cache shares it
-# between the six service builds.
+# between the service builds.
 RUN cargo build --release --locked --workspace --bins
 
-# Stage 2 contains only the selected binary, glibc, libgcc, and a non-root
-# user. No shell or package manager.
+# Stage 3 contains the selected binary, the built admin frontend, glibc,
+# libgcc, and a non-root user. No shell or package manager.
 FROM gcr.io/distroless/cc-debian12:nonroot
 ARG SERVICE=gateway
 ARG VERSION=dev
 LABEL org.opencontainers.image.version=$VERSION
 COPY --from=build /src/target/release/${SERVICE} /service
+COPY --from=web /src/web/admin/dist /web/admin/dist
 USER nonroot:nonroot
 ENTRYPOINT ["/service"]
 

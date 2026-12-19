@@ -73,6 +73,16 @@ wait_health() {
     fi
     sleep 1
   done
+  attempt=0
+  until curl -fsS "http://127.0.0.1:9086/readyz" >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 60 ]; then
+      echo "deploy: admin did not become ready at http://127.0.0.1:9086/readyz" >&2
+      compose ps
+      exit 1
+    fi
+    sleep 1
+  done
 }
 
 case "$command_name" in
@@ -92,6 +102,8 @@ micro-payments-rs is up.
 
   gateway API      http://127.0.0.1:${GATEWAY_PORT:-8080}
   gateway metrics  http://127.0.0.1:9080
+  admin console    http://${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8090}
+  admin metrics    http://127.0.0.1:9086
   mailpit          http://127.0.0.1:${MAILPIT_UI_PORT:-8025}
   jaeger           http://127.0.0.1:${JAEGER_UI_PORT:-16686}
   prometheus       http://127.0.0.1:${PROMETHEUS_PORT:-9090}

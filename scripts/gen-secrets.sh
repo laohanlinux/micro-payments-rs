@@ -16,7 +16,7 @@ SECRETS_DIR="${SECRETS_DIR:-$ROOT_DIR/secrets}"
 PRIVATE_KEY="$SECRETS_DIR/auth_ed25519.pem"
 PUBLIC_KEY="$SECRETS_DIR/auth_ed25519.pub.pem"
 TLS_DIR="$SECRETS_DIR/tls"
-SERVICES="auth gateway notification transfer wallet webhook ops"
+SERVICES="auth gateway notification transfer wallet webhook ops admin"
 
 mode="${1:-ensure}"
 case "$mode" in

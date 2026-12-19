@@ -1,6 +1,6 @@
 # 部署说明
 
-本项目提供 Docker Compose 本地完整部署：基础设施、各服务一次性数据库迁移、六个应用服务、mTLS 证书与本地可观测性工具。脚本适用于开发和联调环境；生产环境需替换开发证书、密钥与依赖服务，并遵循文末的生产注意事项。
+本项目提供 Docker Compose 本地完整部署：基础设施、各服务一次性数据库迁移、七个应用服务、mTLS 证书与本地可观测性工具。脚本适用于开发和联调环境；生产环境需替换开发证书、密钥与依赖服务，并遵循文末的生产注意事项。
 
 ## 快速开始
 
@@ -32,7 +32,7 @@ make down
 2. 构建 `micro-payments/<service>:<VERSION>` 镜像；`VERSION` 默认取 `git describe --always --dirty`，也可显式设置。
 3. 启动 PostgreSQL、Redis、NATS JetStream、Mailpit、Jaeger、Prometheus、Grafana。
 4. 运行一次性迁移容器：`auth-migrate`、`wallet-migrate`、`transfer-migrate`、`notification-migrate`、`webhook-migrate`。迁移使用各服务的 `*_owner` 角色，应用容器使用权限更小的 `*_app` 角色。
-5. 启动服务并等待健康检查；通知服务在 wallet/transfer 建立 JetStream 流后启动，gateway 等待 auth/wallet/transfer/webhook 就绪。
+5. 启动服务并等待健康检查；通知服务在 wallet/transfer 建立 JetStream 流后启动，gateway 等待 auth/wallet/transfer/webhook 就绪，admin 等待 auth/transfer 就绪。
 
 只启动某个依赖基础设施：
 
@@ -46,6 +46,8 @@ docker compose up -d postgres redis nats mailpit jaeger
 | --- | --- | --- |
 | gateway 公网 HTTP | <http://127.0.0.1:8080> | 对外 API；`GATEWAY_PORT` 可覆盖主机端口 |
 | gateway ops/metrics | <http://127.0.0.1:9080> | `/healthz`、`/readyz`、`/metrics` |
+| admin 后台 | <http://127.0.0.1:8090> | 内部运营/风控页面与 `/api`；`ADMIN_PORT` 可覆盖主机端口 |
+| admin ops | <http://127.0.0.1:9086> | `/healthz`、`/readyz`（探测 auth/transfer）、`/metrics` |
 | auth ops | <http://127.0.0.1:8082> | 探针、指标 |
 | wallet ops | <http://127.0.0.1:8081> | 探针、指标；internal mTLS `:9091` 提供对账报表 |
 | transfer ops | <http://127.0.0.1:8083> | 探针、指标 |
@@ -72,7 +74,7 @@ curl -fsS http://127.0.0.1:8081/readyz
 
 - `secrets/auth_ed25519.pem`：auth 的 Ed25519 PKCS#8 私钥，只挂载给 auth。
 - `secrets/auth_ed25519.pub.pem`：公钥，挂载给 gateway、wallet、transfer、webhook。
-- `secrets/tls/<service>/{ca.pem,cert.pem,key.pem}`：由 `devca` 生成的开发 mTLS 证书，服务名包括 `auth`、`gateway`、`notification`、`transfer`、`wallet`、`webhook`、`ops`。
+- `secrets/tls/<service>/{ca.pem,cert.pem,key.pem}`：由 `devca` 生成的开发 mTLS 证书，服务名包括 `admin`、`auth`、`gateway`、`notification`、`transfer`、`wallet`、`webhook`、`ops`。
 
 ```bash
 make secrets      # 只补齐缺失的文件
@@ -113,6 +115,7 @@ docker compose --profile app down -v
 - `VERSION`：镜像标签，默认 `git describe`。
 - `INTERNAL_BIND`：内部/依赖/可观测性端口的绑定地址，默认 `127.0.0.1`；需要局域网访问时改为 `0.0.0.0`。
 - `GATEWAY_PORT`：公网 HTTP 主机端口，默认 `8080`。
+- `ADMIN_PORT`、`ADMIN_BIND`：admin 后台主机端口与绑定地址，默认 `8090` / `127.0.0.1`；`ADMIN_PUBLIC_ORIGIN` 必须与浏览器访问来源一致（默认 `http://127.0.0.1:8090`）。
 - `POSTGRES_PORT`、`REDIS_PORT`、`NATS_PORT`、`MAILPIT_*_PORT`、`JAEGER_*_PORT`、`PROMETHEUS_PORT`、`GRAFANA_PORT`：依赖和 UI 主机端口。
 - `APP_ENV`、`LOG_LEVEL`、`LOG_FORMAT`：运行环境与日志。
 - `GATEWAY_IP_LIMIT`、`GATEWAY_USER_LIMIT`、`WALLET_RECONCILE_EVERY`、`TRANSFER_RISK_MAX_COUNT`、`WEBHOOK_RETRY_SCHEDULE`：限流、对账频率、风控与 webhook 重试。
@@ -139,7 +142,17 @@ Compose 内所有服务通过 `MICRO_REGISTRY=nats` 和 `MICRO_REGISTRY_ADDRESS=
 - gateway 可调用 auth/wallet/transfer/webhook。
 - transfer 可调用 wallet 的 `HoldService`。
 - notification 仅可调用 auth 的 `AuthService.GetUser`。
+- admin 可调用 auth 的 `Login`/`Refresh`/`Logout`/`Me`/`ListUsers`/`SetUserRoles` 以及 transfer 的 `ListReviewTransfers`/`ApproveTransfer`/`RejectTransfer`。
 - `ops` 证书可访问内部审核与 debug/内部报表接口。
+
+部署后，通过 gateway 注册账号，再用一次性 auth 容器授予首个管理员角色：
+
+```bash
+docker compose --profile app run --rm --no-deps auth \
+  --set-roles admin@example.com admin
+```
+
+然后用浏览器打开 <http://127.0.0.1:8090> 登录后台。生产环境应让 admin 位于内网入口后终止 TLS，设置 `ADMIN_PUBLIC_ORIGIN=https://...`、`ADMIN_COOKIE_SECURE=true`、`ADMIN_TRUST_PROXY=true`（如果入口转发 `X-Forwarded-For`）。
 
 webhook 容器通过 `extra_hosts` 增加了 `host.docker.internal:host-gateway`，便于本地联调时回调宿主机上的接收端。例如用 `WEBHOOK_SECRET=<endpoint secret> WEBHOOK_RECEIVER_ADDR=:8090 ./target/release/webhook-receiver` 启动接收端，并把 endpoint URL 设为 `http://host.docker.internal:8090/webhooks`。
 

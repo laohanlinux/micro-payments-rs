@@ -1,6 +1,6 @@
 # Local deployment stack for micro-payments-rs.
 #
-# Default services are the dependencies and observability tools. The six
+# Default services are the dependencies and observability tools. The seven
 # application services, their one-shot migrations, and the app profile:
 #   ./scripts/deploy.sh up
 #   # or
@@ -280,6 +280,32 @@ services:
     environment:
       <<: *webhook-env
       WEBHOOK_DATABASE_URL: postgres://webhook_owner:webhook_owner@postgres:5432/webhook?sslmode=disable
+
+  admin:
+    <<: *service
+    build: {context: ., args: {SERVICE: admin, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/admin:${VERSION:-dev}
+    environment:
+      <<: *env
+      ADMIN_AUTH_ADDR: "${ADMIN_AUTH_ADDR:-dns:///auth:9082}"
+      ADMIN_TRANSFER_ADDR: "${ADMIN_TRANSFER_ADDR:-dns:///transfer:9083}"
+      ADMIN_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
+      ADMIN_TLS_DIR: /run/secrets/tls/admin
+      ADMIN_WEB_DIR: /web/admin/dist
+      ADMIN_PUBLIC_ORIGIN: "${ADMIN_PUBLIC_ORIGIN:-http://127.0.0.1:8090}"
+      ADMIN_COOKIE_SECURE: "${ADMIN_COOKIE_SECURE:-false}"
+      ADMIN_TRUST_PROXY: "${ADMIN_TRUST_PROXY:-false}"
+      ADMIN_LOGIN_LIMIT: "${ADMIN_LOGIN_LIMIT:-10}"
+    volumes:
+      - ./secrets/auth_ed25519.pub.pem:/run/secrets/auth/public.pem:ro
+      - ./secrets/tls/admin:/run/secrets/tls/admin:ro
+    ports:
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8090}:8090"
+      - "${INTERNAL_BIND:-127.0.0.1}:9086:9086"
+    depends_on:
+      nats: {condition: service_healthy}
+      auth: {condition: service_healthy}
+      transfer: {condition: service_healthy}
 
   gateway:
     <<: *service
