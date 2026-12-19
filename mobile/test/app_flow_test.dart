@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:payments_mobile/core/api/token_store.dart';
 import 'package:payments_mobile/features/home_shell.dart';
+import 'package:payments_mobile/features/transfer/demo_accounts.dart';
 
 import 'support/fake_gateway.dart';
 import 'support/test_harness.dart';
@@ -71,10 +72,19 @@ void main() {
     await tester.tap(find.text('转账'));
     await tester.pumpAndSettle();
     expect(find.text('还没有转账记录'), findsOneWidget);
+    expect(find.text('账号列表'), findsOneWidget);
+    expect(find.text('Bob'), findsWidgets);
     await tester.tap(find.text('发起转账').first);
     await tester.pumpAndSettle();
+    expect(find.text('账号列表'), findsOneWidget);
+    await tester.tap(find.byKey(
+        Key('transfer-account-${demoTransferAccounts.first.walletId}')));
+    await tester.pumpAndSettle();
+    expect(find.text(demoTransferAccounts.first.walletId), findsOneWidget);
     await tester.enterText(find.byKey(const Key('transfer-to')), 'w-target');
     await _enterAmount(tester, const Key('transfer-amount'), '5.00');
+    await tester.ensureVisible(find.byKey(const Key('transfer-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('transfer-submit')));
     await tester.pumpAndSettle();
 
@@ -92,6 +102,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('已完成'), 200);
     expect(find.text('已完成'), findsOneWidget);
 
     // FX quote and conversion.

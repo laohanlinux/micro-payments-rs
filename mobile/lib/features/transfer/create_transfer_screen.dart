@@ -11,10 +11,19 @@ import '../../core/widgets/error_banner.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
 import '../wallet/models.dart';
+import 'account_list.dart';
+import 'demo_accounts.dart';
 import 'transfer_detail_screen.dart';
 
 class CreateTransferScreen extends StatefulWidget {
-  const CreateTransferScreen({super.key});
+  const CreateTransferScreen({
+    super.key,
+    this.initialToWalletId,
+    this.initialCurrency,
+  });
+
+  final String? initialToWalletId;
+  final String? initialCurrency;
 
   @override
   State<CreateTransferScreen> createState() => _CreateTransferScreenState();
@@ -34,6 +43,12 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
   String _error = '';
   String? _pendingKey;
   String? _pendingFingerprint;
+
+  @override
+  void initState() {
+    super.initState();
+    _toController.text = widget.initialToWalletId ?? '';
+  }
 
   @override
   void didChangeDependencies() {
@@ -56,10 +71,43 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
     if (user == null) return;
     final wallets = await services.walletRegistry.walletsFor(user.id);
     if (!mounted) return;
+    Wallet? preferred;
+    final initialCurrency = widget.initialCurrency;
+    if (initialCurrency != null) {
+      for (final wallet in wallets) {
+        if (wallet.currency == initialCurrency) {
+          preferred = wallet;
+          break;
+        }
+      }
+    }
     setState(() {
       _wallets = wallets;
-      _from = wallets.isEmpty ? null : (_from ?? wallets.first);
+      _from = wallets.isEmpty
+          ? null
+          : (preferred ?? _from ?? wallets.first);
       _loadingWallets = false;
+    });
+  }
+
+  Wallet? _walletForCurrency(String currency) {
+    for (final wallet in _wallets) {
+      if (wallet.currency == currency) return wallet;
+    }
+    return null;
+  }
+
+  void _selectAccount(TransferAccount account) {
+    if (_submitting) return;
+    final matching = _walletForCurrency(account.currency);
+    setState(() {
+      _toController.text = account.walletId;
+      if (matching != null) {
+        _from = matching;
+      }
+      _error = matching == null && _from?.currency != account.currency
+          ? '当前没有 ${account.currency} 付款钱包，请先开通对应币种钱包'
+          : '';
     });
   }
 
@@ -191,6 +239,12 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                       ],
                     ),
                   const SizedBox(height: 18),
+                  TransferAccountList(
+                    accounts: demoTransferAccounts,
+                    selectedWalletId: _toController.text.trim(),
+                    onSelected: _submitting ? null : _selectAccount,
+                  ),
+                  const SizedBox(height: 10),
                   TextFormField(
                     key: const Key('transfer-to'),
                     controller: _toController,
@@ -208,9 +262,9 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                       return null;
                     },
                     onChanged: (_) {
-                      if (_error.isNotEmpty) {
-                        setState(() => _error = '');
-                      }
+                      setState(() {
+                        if (_error.isNotEmpty) _error = '';
+                      });
                     },
                   ),
                   const SizedBox(height: 14),

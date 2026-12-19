@@ -9,7 +9,9 @@ import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/transfer_state_chip.dart';
+import 'account_list.dart';
 import 'create_transfer_screen.dart';
+import 'demo_accounts.dart';
 import 'models.dart';
 import 'transfer_detail_screen.dart';
 import 'transfer_tracker.dart';
@@ -103,9 +105,14 @@ class _TransferListScreenState extends State<TransferListScreen> {
     });
   }
 
-  Future<void> _openCreate() async {
+  Future<void> _openCreate({TransferAccount? account}) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const CreateTransferScreen()),
+      MaterialPageRoute<void>(
+        builder: (_) => CreateTransferScreen(
+          initialToWalletId: account?.walletId,
+          initialCurrency: account?.currency,
+        ),
+      ),
     );
     if (mounted) {
       await _load(showLoading: false);
@@ -152,7 +159,7 @@ class _TransferListScreenState extends State<TransferListScreen> {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: [
             AppCard(
-              onTap: _openCreate,
+              onTap: () => _openCreate(),
               padding: const EdgeInsets.all(18),
               child: Row(
                 children: [
@@ -189,6 +196,13 @@ class _TransferListScreenState extends State<TransferListScreen> {
               ),
             ),
             const SizedBox(height: 18),
+            TransferAccountList(
+              accounts: demoTransferAccounts,
+              onSelected: (account) => _openCreate(account: account),
+              title: '账号列表',
+              subtitle: '点击账号快速向其他用户钱包转账',
+            ),
+            const SizedBox(height: 10),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 60),
@@ -200,7 +214,7 @@ class _TransferListScreenState extends State<TransferListScreen> {
                 title: '还没有转账记录',
                 message: '在本机发起的转账会显示在这里，并自动刷新审核与入账状态。\n已完成的资金变动也会出现在钱包流水中。',
                 actionLabel: '发起转账',
-                onAction: _openCreate,
+                onAction: () => _openCreate(),
               )
             else ...[
               Padding(
