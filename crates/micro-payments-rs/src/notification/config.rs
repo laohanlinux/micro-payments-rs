@@ -17,7 +17,6 @@ pub struct Config {
     pub database_url: String,
     pub db_max_conns: u32,
     pub nats_url: String,
-    pub auth_url: String,
     pub smtp_addr: String,
     pub tls_dir: String,
 }
@@ -53,7 +52,6 @@ pub fn load<F: Fn(&str) -> Option<String>>(env: &mut Env<F>) -> Result<Config, C
         database_url: env.required("NOTIFICATION_DATABASE_URL"),
         db_max_conns: db_max_conns.max(0) as u32,
         nats_url: env.string("NOTIFICATION_NATS_URL", "nats://localhost:4222"),
-        auth_url: env.string("NOTIFICATION_AUTH_URL", "https://localhost:9082"),
         smtp_addr: env.string("NOTIFICATION_SMTP_ADDR", "localhost:1025"),
         tls_dir: env.string("NOTIFICATION_TLS_DIR", "secrets/tls/notification"),
     };

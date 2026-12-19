@@ -12,16 +12,13 @@ use std::{
 };
 
 use async_nats::jetstream::{self, stream::Config as StreamConfig};
-use axum::{
-    Json, Router, extract::Path, http::StatusCode, response::IntoResponse as _, routing::get,
-};
 use micro_payments_rs::{
     db::migrations,
     events::{self, Event, transfer as transfer_events, wallet as wallet_events},
     money::Currency,
     notification::{
-        AuthUsers, CachedUsers, Config, Message, Notifier, Sender, Smtp, Store, Users, compose,
-        config, connect_nats, is_permanent, money, permanent, transient,
+        CachedUsers, Config, Message, Notifier, Sender, Smtp, Store, Users, compose, config,
+        connect_nats, is_permanent, money, permanent, transient,
     },
     platform::{config::Env, errors::AppError},
 };
@@ -115,7 +112,6 @@ fn config_has_the_go_defaults() {
     assert_eq!(config.http_addr, ":8084");
     assert_eq!(config.db_max_conns, 10);
     assert_eq!(config.nats_url, "nats://localhost:4222");
-    assert_eq!(config.auth_url, "https://localhost:9082");
     assert_eq!(config.smtp_addr, "localhost:1025");
     assert_eq!(config.tls_dir, "secrets/tls/notification");
     assert_eq!(config.shutdown_timeout, Duration::from_secs(10));
@@ -299,38 +295,6 @@ async fn cached_users_share_one_lookup_for_many_callers() {
     cache.email(alice).await.unwrap();
     cache.email(bob).await.unwrap();
     assert_eq!(inner.calls.load(Ordering::SeqCst), before);
-}
-
-#[tokio::test]
-async fn auth_users_reads_the_email_and_classifies_failures() {
-    let known = Uuid::new_v4();
-    let missing = Uuid::new_v4();
-    let broken = Uuid::new_v4();
-    let app = Router::new().route(
-        "/internal/users/{id}",
-        get(move |Path(id): Path<String>| async move {
-            match Uuid::parse_str(&id) {
-                Ok(id) if id == known => {
-                    (StatusCode::OK, Json(json!({"email": "alice@example.com"}))).into_response()
-                }
-                Ok(id) if id == missing => StatusCode::NOT_FOUND.into_response(),
-                _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    let users = AuthUsers::new(format!("http://{addr}"));
-
-    assert_eq!(users.email(known).await.unwrap(), "alice@example.com");
-    let error = users.email(missing).await.unwrap_err();
-    assert!(is_permanent(&error), "{error}");
-    let error = users.email(broken).await.unwrap_err();
-    assert!(!is_permanent(&error), "{error}");
-    server.abort();
 }
 
 // ---------- SMTP ----------

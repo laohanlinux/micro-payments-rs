@@ -26,7 +26,7 @@ use micro_payments_rs::{
     },
     db::{self, migrations},
     notification::{AuthRpcUsers, Users as _, is_permanent},
-    platform::{authn::Verifier, config::Env, micro, mtls, postgres::connect},
+    platform::{authn::Verifier, config::Env, micro, postgres::connect},
 };
 use rust_micro::{cmd::Config as MicroConfig, registry::memory::MemoryRegistry};
 use sqlx::{
@@ -449,7 +449,7 @@ async fn the_http_api_matches_the_go_shapes() {
         return;
     };
     let (service, verifier) = service(database.pool.clone()).await;
-    let app: Router = auth_http::router(service, verifier).layer(mtls::mock_peer("notification"));
+    let app: Router = auth_http::router(service, verifier);
 
     let register = app
         .clone()
@@ -470,7 +470,6 @@ async fn the_http_api_matches_the_go_shapes() {
     assert_eq!(body["email"], "alice@example.com");
     assert!(body["id"].is_string());
     assert!(body["created_at"].is_string());
-    let user_id = body["id"].as_str().unwrap().to_owned();
 
     let login = app
         .clone()
@@ -550,30 +549,6 @@ async fn the_http_api_matches_the_go_shapes() {
         .await
         .unwrap();
     assert_eq!(logout.status(), StatusCode::NO_CONTENT);
-
-    let unknown = app
-        .clone()
-        .oneshot(
-            Request::get("/internal/users/not-a-uuid")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
-
-    let found = app
-        .oneshot(
-            Request::get(format!("/internal/users/{user_id}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(found.status(), StatusCode::OK);
-    let body = found.into_body().collect().await.unwrap().to_bytes();
-    let found: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(found["email"], "alice@example.com");
 
     database.cleanup().await;
 }

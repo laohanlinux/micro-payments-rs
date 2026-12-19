@@ -1,11 +1,11 @@
-//! The auth service's HTTP API.
+//! The auth service's public HTTP API.
 
 use std::sync::Arc;
 
 use axum::{
     Router,
     body::{Body, Bytes},
-    extract::{Path, State},
+    extract::State,
     http::{HeaderMap, StatusCode, header},
     response::Response,
     routing::{get, post},
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    auth::service::{Service, Tokens, User, user_not_found},
+    auth::service::{Service, Tokens, User},
     platform::{
         authn::{self, Verifier},
         http::{decode_json, error_response, json_response},
@@ -29,20 +29,13 @@ struct Api {
 
 pub fn router(service: Service, verifier: Verifier) -> Router {
     let api = Arc::new(Api { service, verifier });
-    let public = Router::new()
+    Router::new()
         .route("/v1/auth/register", post(register))
         .route("/v1/auth/login", post(login))
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/logout", post(logout))
         .route("/v1/auth/me", get(me))
-        .with_state(api.clone());
-    let internal = Router::new()
-        .route("/internal/users/{id}", get(user))
-        .with_state(api);
-    public.merge(crate::platform::mtls::allow_router(
-        internal,
-        &["notification"],
-    ))
+        .with_state(api)
 }
 
 #[derive(Deserialize)]
@@ -142,16 +135,6 @@ async fn me(State(api): State<Arc<Api>>, headers: HeaderMap) -> Response {
     let id = match authorize(&api, &headers) {
         Ok(id) => id,
         Err(response) => return response,
-    };
-    match api.service.user(id).await {
-        Ok(user) => json_response(StatusCode::OK, &UserResponse::from(user)),
-        Err(error) => error_response(&error, None),
-    }
-}
-
-async fn user(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
-    let Ok(id) = Uuid::parse_str(&id) else {
-        return error_response(&user_not_found(), None);
     };
     match api.service.user(id).await {
         Ok(user) => json_response(StatusCode::OK, &UserResponse::from(user)),
