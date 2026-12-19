@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use payments_shared::{
     db::migrations,
-    events,
     money::provider::dev_rates,
     platform::{
         authn::{self, Verifier},
@@ -24,7 +23,7 @@ use payments_shared::{
 use tokio::sync::watch;
 use wallet::{
     self, config,
-    domain::{Service, Store},
+    domain::{Service, Store, events},
     handler,
     jobs::{Elector, Runner},
     server,
@@ -89,7 +88,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let jetstream = async_nats::jetstream::new(nats_client.clone());
     nats::ensure_stream(
         &jetstream,
-        events::wallet::stream_config(usize::try_from(config.nats_replicas).unwrap_or(1)),
+        events::stream_config(usize::try_from(config.nats_replicas).unwrap_or(1)),
     )
     .await?;
 

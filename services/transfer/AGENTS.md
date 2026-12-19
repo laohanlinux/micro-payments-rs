@@ -37,8 +37,8 @@ review methods also require a bearer token with the `reviewer` role.
 - `src/handler/common.rs` holds caller authentication, request context, and
   replay metadata for the gRPC handlers.
 - `src/domain` holds transfers and saga state, risk rules, the velocity
-  counter, wallet calls, the saga orchestrator, review, and request
-  validation.
+  counter, wallet calls, the saga orchestrator, review, request validation,
+  and the TRANSFER event stream configuration.
 - `src/dao` holds the SQL access for transfers, saga steps, risk decisions,
   the audit log, and the outbox.
 - `db/migrations` holds the service's forward-only SQL migrations.

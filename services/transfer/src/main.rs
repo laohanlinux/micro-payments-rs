@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use payments_shared::{
     db::migrations,
-    events,
     money::provider::dev_rates,
     platform::{
         authn::{self, Verifier},
@@ -81,7 +80,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let jetstream = async_nats::jetstream::new(nats_client.clone());
     nats::ensure_stream(
         &jetstream,
-        events::transfer::stream_config(usize::try_from(config.nats_replicas).unwrap_or(1)),
+        transfer::domain::events::stream_config(usize::try_from(config.nats_replicas).unwrap_or(1)),
     )
     .await?;
 

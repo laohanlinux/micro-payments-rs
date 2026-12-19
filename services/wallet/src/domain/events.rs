@@ -48,3 +48,20 @@ pub async fn enqueue<T: Serialize>(
     .map_err(|error| AppError::internal(error).context(format!("enqueue event {event_type}")))?;
     Ok(())
 }
+
+/// The WALLET stream configuration: every event, kept for thirty days.
+pub fn stream_config(replicas: usize) -> async_nats::jetstream::stream::Config {
+    async_nats::jetstream::stream::Config {
+        name: wallet_events::STREAM.to_owned(),
+        description: Some("Everything that happens to wallets".to_owned()),
+        subjects: vec![wallet_events::subject(">")],
+        storage: async_nats::jetstream::stream::StorageType::File,
+        num_replicas: replicas,
+        retention: async_nats::jetstream::stream::RetentionPolicy::Limits,
+        max_age: std::time::Duration::from_secs(30 * 24 * 60 * 60),
+        max_bytes: 1 << 30,
+        discard: async_nats::jetstream::stream::DiscardPolicy::Old,
+        duplicate_window: std::time::Duration::from_secs(10 * 60),
+        ..Default::default()
+    }
+}

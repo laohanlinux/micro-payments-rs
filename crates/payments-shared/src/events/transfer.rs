@@ -84,16 +84,3 @@ impl<'de> Deserialize<'de> for Transfer {
         Self::try_from(message).map_err(D::Error::custom)
     }
 }
-
-/// The TRANSFER stream configuration.
-pub fn stream_config(replicas: usize) -> async_nats::jetstream::stream::Config {
-    async_nats::jetstream::stream::Config {
-        name: STREAM.to_owned(),
-        subjects: vec!["transfer.events.>".to_owned()],
-        storage: async_nats::jetstream::stream::StorageType::File,
-        num_replicas: replicas,
-        max_age: std::time::Duration::from_secs(30 * 24 * 60 * 60),
-        duplicate_window: std::time::Duration::from_secs(10 * 60),
-        ..Default::default()
-    }
-}
