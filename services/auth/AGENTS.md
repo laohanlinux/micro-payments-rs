@@ -12,8 +12,8 @@ cargo test -p auth
 cargo run -p auth
 ```
 
-The service exposes `AuthService` over mTLS gRPC to the gateway and
-notification, and serves probes and metrics as `auth-ops`. With the `micro`
+The service exposes `AuthService` over mTLS gRPC to the gateway, notification,
+and admin service, and serves probes and metrics as `auth-ops`. With the `micro`
 CLI:
 
 ```bash
@@ -21,17 +21,34 @@ micro describe auth --json
 micro describe auth-ops --json
 ```
 
-Over mTLS, the gateway may call every `AuthService` method except `GetUser`,
-and only the `notification` service may call `AuthService.GetUser`.
+Over mTLS, the gateway may call public auth RPCs; the `admin` service may call
+`Login`, `Refresh`, `Logout`, `Me`, `ListUsers`, and `SetUserRoles`; only
+`notification` may call `AuthService.GetUser`. `ListUsers` and `SetUserRoles`
+verify the caller's current database admin role on every call, and an admin
+cannot change their own roles.
+
+Roles are `admin` and `reviewer` (both may be held). Role changes are recorded
+in `audit_log`; the first admin is granted with:
+
+```bash
+auth --set-roles <email> admin[,reviewer]
+```
+
+The command reads `AUTH_DATABASE_URL`, applies the same validation and audit,
+prints the user id/email/roles, and exits.
 
 ## Structure
 
 - `src/handler/auth_service.rs` implements `AuthService` and registers its
   generated handlers.
-- `src/domain` holds users, token signing and rotation (`tokens`), and
+- `src/domain` holds users, role validation/canonical ordering (`roles`), user
+  list cursors, token signing and rotation (`tokens`), and
   password hashing.
-- `src/dao` holds the SQL access for users and refresh tokens.
-- `db/migrations` holds the service's forward-only SQL migrations.
+- `src/dao` holds the SQL access for users, refresh tokens, and audit writes.
+- `src/cli.rs` parses the `--set-roles` maintenance command.
+- `db/migrations` holds the service's forward-only SQL migrations, including
+  the admin/reviewer role constraint, column-level `roles` grant, and insert-only
+  `audit_log`.
 - `src/lib.rs` exposes the layers and the auth migrations.
 - `src/server.rs` builds the rust-micro gRPC service and the `auth-ops`
   listener with `rust_micro::service::Service::builder()` and

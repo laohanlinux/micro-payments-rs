@@ -15,6 +15,7 @@ payments-shared.workspace = true
 prost-types.workspace = true
 rust-micro.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
@@ -26,5 +27,4 @@ uuid.workspace = true
 gateway = { path = "../gateway" }
 notification = { path = "../notification" }
 http-body-util.workspace = true
-serde_json.workspace = true
 tower = { workspace = true, features = ["util"] }

@@ -11,8 +11,8 @@ pub mod server;
 pub use config::Config;
 pub use domain::{
     Assessment, CreateTransfer, Decision, Engine, HoldServiceWallet, Limits, MAX_AMOUNT,
-    Orchestrator, Recent, RiskScreener, Screener, Service, Signals, State, Step, Store, Transfer,
-    Velocity, Verdict, Wallet, WalletDetails, WalletInfo,
+    Orchestrator, Recent, ReviewQueue, ReviewTransfer, RiskScreener, Screener, Service, Signals,
+    State, Step, Store, Transfer, Velocity, Verdict, Wallet, WalletDetails, WalletInfo,
 };
 
 use payments_shared::db::Migration;
@@ -54,5 +54,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "outbox_published_idx",
         up: include_str!("../db/migrations/000006_outbox_published_idx.up.sql"),
         down: include_str!("../db/migrations/000006_outbox_published_idx.down.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "review_queue_index",
+        up: include_str!("../db/migrations/000007_review_queue_index.up.sql"),
+        down: include_str!("../db/migrations/000007_review_queue_index.down.sql"),
     },
 ];

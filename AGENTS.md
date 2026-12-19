@@ -9,6 +9,8 @@ This project is a [`rust-micro`](https://docs.rs/rust-micro) service named
 cargo check
 cargo test
 cargo run -p gateway
+cargo run -p admin
+cd web/admin && npm ci && npm run build
 ```
 
 ## Layout
@@ -16,16 +18,23 @@ cargo run -p gateway
 - `crates/payments-shared`: shared platform, migration runner, proto
   contracts, event/money contracts, and integration tests; service domains live
   in `services/<name>`.
-- `services/<name>`: one crate and binary per service (`auth`, `gateway`,
-  `notification`, `transfer`, `wallet`, `webhook`), each scaffolded as a
-  `micro-cli` rust-micro project with its own `AGENTS.md`,
+- `services/<name>`: one crate and binary per service (`admin`, `auth`,
+  `gateway`, `notification`, `transfer`, `wallet`, `webhook`), each scaffolded
+  as a `micro-cli` rust-micro project with its own `AGENTS.md`,
   `.claude/skills/rust-micro/SKILL.md`, `db/migrations` for its database
   migrations, and rust-micro service definitions.
+- `web/admin`: React + TypeScript + Vite frontend for internal operations and
+  risk staff; built assets are served by the `admin` service.
 - `tools/micro-payments-tools`: development and operations binaries (`devca`,
   `eventlog`, `webhook-receiver`, `chaos`).
 - `scripts/`, `deploy/`, `Dockerfile`, `docker-compose.yml`: local container
   deployment, dependency initialization, and secret generation; see
   `docs/deployment.md`.
+
+The internal admin system consists of `services/admin` (stateless HTTP BFF and
+static host) and `web/admin`. Operators bootstrap the first `admin` role with
+`auth --set-roles <email> admin`; see `services/admin/AGENTS.md` and
+`web/admin/README.md`.
 
 Inspect a running service's versions, endpoints, schemas, and nodes:
 

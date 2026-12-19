@@ -52,6 +52,21 @@ impl Transfer {
     }
 }
 
+/// A transfer waiting for human review, with the risk engine's reasons.
+#[derive(Clone, Debug)]
+pub struct ReviewTransfer {
+    pub transfer: Transfer,
+    pub risk_reasons: Vec<String>,
+    pub review_requested_at: DateTime<Utc>,
+}
+
+/// One page of the human review queue.
+#[derive(Clone, Debug)]
+pub struct ReviewQueue {
+    pub transfers: Vec<ReviewTransfer>,
+    pub next_cursor: Option<String>,
+}
+
 /// One try of a saga step, for the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {

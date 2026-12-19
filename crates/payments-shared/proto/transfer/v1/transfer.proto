@@ -19,6 +19,8 @@ service TransferService {
   rpc ApproveTransfer(ApproveTransferRequest) returns (ApproveTransferResponse);
   // RejectTransfer lets a reviewer reject a transfer in review.
   rpc RejectTransfer(RejectTransferRequest) returns (RejectTransferResponse);
+  // ListReviewTransfers returns transfers waiting for review, oldest first.
+  rpc ListReviewTransfers(ListReviewTransfersRequest) returns (ListReviewTransfersResponse);
 }
 
 // Transfer is money moving between two wallets, and where it is in its saga.
@@ -76,4 +78,25 @@ message RejectTransferRequest {
 
 message RejectTransferResponse {
   Transfer transfer = 1;
+}
+
+// ReviewTransfer is a transfer in the human review queue, with risk reasons.
+message ReviewTransfer {
+  Transfer transfer = 1;
+  string user_id = 2;
+  repeated string risk_reasons = 3;
+  google.protobuf.Timestamp review_requested_at = 4;
+}
+
+message ListReviewTransfersRequest {
+  // Opaque keyset cursor from the previous page.
+  string cursor = 1;
+  // Default 20, maximum 100.
+  int32 limit = 2;
+}
+
+message ListReviewTransfersResponse {
+  repeated ReviewTransfer transfers = 1;
+  // Empty when there are no more transfers.
+  string next_cursor = 2;
 }

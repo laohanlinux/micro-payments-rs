@@ -689,6 +689,28 @@ impl AuthServiceService for FakeAuth {
             )),
         }
     }
+
+    async fn list_users(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::ListUsersRequest,
+    ) -> rust_micro::Result<pb::ListUsersResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
+
+    async fn set_user_roles(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::SetUserRolesRequest,
+    ) -> rust_micro::Result<pb::SetUserRolesResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
 }
 
 #[tokio::test]

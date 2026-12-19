@@ -26,9 +26,12 @@ The generated RPC stubs use protobuf payloads; use the typed client in
 payloads, while these generated handlers decode protobuf.
 
 Over mTLS, `TransferService.CreateTransfer` and `TransferService.GetTransfer`
-accept client certificates from `gateway`, and only `ops` may call
-`TransferService.ApproveTransfer` or `TransferService.RejectTransfer`. The
-review methods also require a bearer token with the `reviewer` role.
+accept client certificates from `gateway`; `admin` may call
+`TransferService.ListReviewTransfers`, `ApproveTransfer`, and `RejectTransfer`;
+`ops` may call `ApproveTransfer` and `RejectTransfer`. All review methods also
+require a bearer token with the `reviewer` role. `ListReviewTransfers` returns
+in-review transfers oldest first with the latest risk review reasons and uses
+an opaque keyset cursor.
 
 ## Structure
 
@@ -41,7 +44,8 @@ review methods also require a bearer token with the `reviewer` role.
   and the TRANSFER event stream configuration.
 - `src/dao` holds the SQL access for transfers, saga steps, risk decisions,
   the audit log, and the outbox.
-- `db/migrations` holds the service's forward-only SQL migrations.
+- `db/migrations` holds the service's forward-only SQL migrations, including
+  the in-review queue partial index.
 - `src/lib.rs` exposes the layers and the transfer migrations.
 - `src/server.rs` builds the rust-micro gRPC service and the `transfer-ops`
   listener with `rust_micro::service::Service::builder()` and

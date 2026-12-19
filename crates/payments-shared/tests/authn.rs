@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use payments_shared::platform::{
     AppError,
-    authn::{self, Verifier},
+    authn::{self, Role, Verifier},
     http::{self as api, decode_json, error_response, json_response, query_int},
 };
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,23 @@ struct Claims<'a> {
 fn forge(seed: u8, header: &Header, claims: &Claims<'_>) -> String {
     let key = EncodingKey::from_ed_der(&key_der(seed));
     encode(header, claims, &key).unwrap()
+}
+
+#[test]
+fn role_vocabulary_is_stable_and_ordered() {
+    assert_eq!(Role::ALL, [Role::Admin, Role::Reviewer]);
+    assert_eq!(Role::Admin.as_str(), "admin");
+    assert_eq!(Role::Reviewer.as_str(), "reviewer");
+    assert_eq!(Role::parse("admin"), Some(Role::Admin));
+    assert_eq!(Role::parse("reviewer"), Some(Role::Reviewer));
+    assert_eq!(Role::parse("ops"), None);
+    assert!(Role::Admin < Role::Reviewer);
+    let user = authn::User {
+        id: Uuid::new_v4(),
+        roles: vec!["reviewer".to_owned()],
+    };
+    assert!(user.has_role(Role::Reviewer));
+    assert!(!user.has_role(Role::Admin));
 }
 
 #[test]

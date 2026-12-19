@@ -69,6 +69,27 @@ SELECT EXISTS (
 )
 "#;
 
+const LIST_REVIEW_TRANSFERS: &str = r#"
+SELECT * FROM transfers
+WHERE state = 'in_review'
+ORDER BY updated_at ASC, id ASC
+LIMIT $1
+"#;
+
+const LIST_REVIEW_TRANSFERS_AFTER: &str = r#"
+SELECT * FROM transfers
+WHERE state = 'in_review' AND (updated_at, id) > ($1, $2)
+ORDER BY updated_at ASC, id ASC
+LIMIT $3
+"#;
+
+const LATEST_REVIEW_DECISIONS: &str = r#"
+SELECT DISTINCT ON (transfer_id) transfer_id, reasons, created_at
+FROM risk_decisions
+WHERE transfer_id = ANY($1) AND decision = 'review'
+ORDER BY transfer_id, id DESC
+"#;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow)]
 pub struct Transfer {
     pub id: Uuid,
@@ -321,5 +342,51 @@ where
         .bind(params.user_id)
         .bind(params.to_wallet_id)
         .fetch_one(executor)
+        .await
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ReviewReason {
+    pub transfer_id: Uuid,
+    pub reasons: Vec<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn list_review_transfers<'e, E>(
+    executor: E,
+    after: Option<(DateTime<Utc>, Uuid)>,
+    limit: i64,
+) -> sqlx::Result<Vec<Transfer>>
+where
+    E: PgExecutor<'e>,
+{
+    match after {
+        Some((updated_at, id)) => {
+            sqlx::query_as::<_, Transfer>(LIST_REVIEW_TRANSFERS_AFTER)
+                .bind(updated_at)
+                .bind(id)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+        None => {
+            sqlx::query_as::<_, Transfer>(LIST_REVIEW_TRANSFERS)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+    }
+}
+
+pub async fn latest_review_decisions<'e, E>(
+    executor: E,
+    transfer_ids: &[Uuid],
+) -> sqlx::Result<Vec<ReviewReason>>
+where
+    E: PgExecutor<'e>,
+{
+    sqlx::query_as::<_, ReviewReason>(LATEST_REVIEW_DECISIONS)
+        .bind(transfer_ids)
+        .fetch_all(executor)
         .await
 }

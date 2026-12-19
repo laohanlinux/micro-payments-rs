@@ -28,6 +28,28 @@ async fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
+    if let Some(parsed) = auth::cli::parse_set_roles(std::env::args().skip(1)) {
+        let args = match parsed {
+            Ok(args) => args,
+            Err(error) => {
+                eprintln!("auth: {error}");
+                std::process::exit(2);
+            }
+        };
+        let database_url = std::env::var("AUTH_DATABASE_URL")
+            .map_err(|_| std::io::Error::other("AUTH_DATABASE_URL is required for --set-roles"))?;
+        let pool = postgres::connect(&database_url, 2).await?;
+        let updated =
+            auth::domain::service::set_roles_by_email(&pool, &args.email, &args.roles).await?;
+        println!(
+            "{} {} {}",
+            updated.id,
+            updated.email,
+            updated.roles.join(",")
+        );
+        pool.close().await;
+        return Ok(());
+    }
     let mut env = Env::from_env();
     let config = match config::load(&mut env) {
         Ok(config) => config,

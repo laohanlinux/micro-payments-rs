@@ -1558,3 +1558,212 @@ async fn transfer_queries_cover_saga_progression_and_outbox() {
     assert_eq!(stored.1, json!({"traceparent": "00-outbox-01"}));
     db.cleanup().await;
 }
+
+#[test]
+fn review_cursor_roundtrips_and_rejects_garbage() {
+    use transfer::domain::pagination;
+
+    let at = Utc::now();
+    let id = Uuid::new_v4();
+    assert_eq!(
+        pagination::decode(&pagination::encode(at, id)).unwrap(),
+        (at, id)
+    );
+    let error = pagination::decode("not-a-cursor").unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert!(error.fields().unwrap().contains_key("cursor"));
+}
+
+#[tokio::test]
+async fn review_queue_lists_in_review_oldest_first_with_reasons() {
+    let Some(database) = TestSchema::new("review-queue").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let store = Store::new(database.pool.clone());
+    let user = Uuid::new_v4();
+    let mut created = Vec::new();
+    for key in ["older", "newer", "pending"] {
+        let (transfer, _) = store
+            .create(CreateTransferParams {
+                user_id: user,
+                idempotency_key: key.to_owned(),
+                from_wallet_id: Uuid::new_v4(),
+                to_wallet_id: Uuid::new_v4(),
+                amount: 1500,
+                currency: "USD".to_owned(),
+                trace_context: json!({}),
+            })
+            .await
+            .unwrap();
+        created.push(transfer);
+    }
+    let pending = created.pop().unwrap();
+    let newer = store
+        .advance(
+            &created[1],
+            State::InReview,
+            &Step::new("hold", "succeeded", ""),
+        )
+        .await
+        .unwrap();
+    let older = store
+        .advance(
+            &created[0],
+            State::InReview,
+            &Step::new("hold", "succeeded", ""),
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE transfers SET updated_at = now() - interval '2 hours' WHERE id = $1")
+        .bind(older.id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE transfers SET updated_at = now() - interval '1 hour' WHERE id = $1")
+        .bind(newer.id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    for (reasons, note) in [
+        (vec!["first".to_owned()], "first"),
+        (
+            vec!["high amount".to_owned(), "new wallet".to_owned()],
+            "second",
+        ),
+    ] {
+        transfer::dao::insert_decision(
+            &database.pool,
+            InsertDecisionParams {
+                transfer_id: older.id,
+                decision: "review".to_owned(),
+                reasons,
+                decided_by: "risk".to_owned(),
+                note: note.to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+    let service = transfer::domain::Service::new(store, wake);
+
+    let page = service.list_review(None, 0).await.unwrap();
+    assert_eq!(page.transfers.len(), 2);
+    assert_eq!(page.transfers[0].transfer.id, older.id);
+    assert_eq!(
+        page.transfers[0].risk_reasons,
+        ["high amount", "new wallet"]
+    );
+    assert_eq!(page.transfers[1].transfer.id, newer.id);
+    assert!(page.transfers[1].risk_reasons.is_empty());
+    assert_ne!(page.transfers[0].transfer.id, pending.id);
+    assert!(page.next_cursor.is_none());
+
+    let first = service.list_review(None, 1).await.unwrap();
+    assert_eq!(first.transfers.len(), 1);
+    assert_eq!(first.transfers[0].transfer.id, older.id);
+    assert!(first.next_cursor.is_some());
+    let second = service
+        .list_review(first.next_cursor.as_deref(), 1)
+        .await
+        .unwrap();
+    assert_eq!(second.transfers.len(), 1);
+    assert_eq!(second.transfers[0].transfer.id, newer.id);
+    assert!(second.next_cursor.is_none());
+
+    let bad_cursor = service.list_review(Some("nope"), 20).await.unwrap_err();
+    assert_eq!(bad_cursor.status(), 422);
+    assert!(bad_cursor.fields().unwrap().contains_key("cursor"));
+    let bad_limit = service.list_review(None, 101).await.unwrap_err();
+    assert_eq!(bad_limit.status(), 422);
+    assert!(bad_limit.fields().unwrap().contains_key("limit"));
+
+    database.cleanup().await;
+}
+
+#[test]
+fn transfer_mtls_rules_allow_admin_review_and_keep_gateway_public() {
+    let rules = transfer::server::authorizer_rules();
+    let peers = |endpoint: &str| {
+        rules
+            .iter()
+            .find(|(name, _)| *name == endpoint)
+            .map(|(_, peers)| *peers)
+            .unwrap_or_else(|| panic!("no rule for {endpoint}"))
+    };
+    assert_eq!(peers("TransferService.ListReviewTransfers"), ["admin"]);
+    assert_eq!(peers("TransferService.ApproveTransfer"), ["admin", "ops"]);
+    assert_eq!(peers("TransferService.RejectTransfer"), ["admin", "ops"]);
+    assert_eq!(peers("TransferService"), ["gateway"]);
+}
+
+#[tokio::test]
+async fn grpc_list_review_requires_reviewer_and_maps_queue() {
+    let Some(database) = TestSchema::new("grpc-review-queue").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let store = Store::new(database.pool.clone());
+    let user = Uuid::new_v4();
+    let (created, _) = store
+        .create(CreateTransferParams {
+            user_id: user,
+            idempotency_key: "queue".to_owned(),
+            from_wallet_id: Uuid::new_v4(),
+            to_wallet_id: Uuid::new_v4(),
+            amount: 1500,
+            currency: "USD".to_owned(),
+            trace_context: json!({}),
+        })
+        .await
+        .unwrap();
+    let reviewed = store
+        .advance(
+            &created,
+            State::InReview,
+            &Step::new("hold", "succeeded", ""),
+        )
+        .await
+        .unwrap();
+    transfer::dao::insert_decision(
+        &database.pool,
+        InsertDecisionParams {
+            transfer_id: created.id,
+            decision: "review".to_owned(),
+            reasons: vec!["high amount".to_owned()],
+            decided_by: "risk".to_owned(),
+            note: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+    let service = transfer::domain::Service::new(store, wake);
+    let (rpc, client) = start(service).await;
+    let request = pb::ListReviewTransfersRequest {
+        cursor: String::new(),
+        limit: 0,
+    };
+
+    let denied = client
+        .list_review_transfers(&authorized(&token(Uuid::new_v4(), &[])), &request)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code, 403);
+
+    let page = client
+        .list_review_transfers(&authorized(&token(Uuid::new_v4(), &["reviewer"])), &request)
+        .await
+        .unwrap();
+    assert_eq!(page.transfers.len(), 1);
+    let item = &page.transfers[0];
+    assert_eq!(item.user_id, user.to_string());
+    assert_eq!(item.risk_reasons, ["high amount"]);
+    assert!(item.review_requested_at.is_some());
+    assert_eq!(item.transfer.as_ref().unwrap().id, reviewed.id.to_string());
+
+    rpc.stop().await.unwrap();
+    database.cleanup().await;
+}

@@ -87,6 +87,31 @@ impl Store {
         Transfer::from_row(row)
     }
 
+    /// Lists transfers waiting for review, oldest first.
+    pub async fn list_review(
+        &self,
+        after: Option<(DateTime<Utc>, Uuid)>,
+        limit: i64,
+    ) -> Result<Vec<Transfer>, AppError> {
+        let rows = dbt::list_review_transfers(&self.pool, after, limit)
+            .await
+            .map_err(|error| AppError::internal(error).context("list review transfers"))?;
+        rows.into_iter().map(Transfer::from_row).collect()
+    }
+
+    /// Returns the latest review reasons and decision time for each transfer.
+    pub async fn latest_review_decisions(
+        &self,
+        transfer_ids: &[Uuid],
+    ) -> Result<Vec<dbt::ReviewReason>, AppError> {
+        if transfer_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        dbt::latest_review_decisions(&self.pool, transfer_ids)
+            .await
+            .map_err(|error| AppError::internal(error).context("latest review decisions"))
+    }
+
     /// Returns the transfer a user created with `key`, and whether it exists.
     pub async fn get_by_key(&self, user: Uuid, key: &str) -> Result<Option<Transfer>, AppError> {
         let row = dbt::get_transfer_by_key(

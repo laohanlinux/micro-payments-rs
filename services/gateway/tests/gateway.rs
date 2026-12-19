@@ -504,6 +504,22 @@ impl AuthServiceService for FakeAuth {
             }),
         })
     }
+
+    async fn list_users(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::ListUsersRequest,
+    ) -> rust_micro::Result<pb::ListUsersResponse> {
+        Ok(pb::ListUsersResponse::default())
+    }
+
+    async fn set_user_roles(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::SetUserRolesRequest,
+    ) -> rust_micro::Result<pb::SetUserRolesResponse> {
+        Ok(pb::SetUserRolesResponse::default())
+    }
 }
 
 #[tokio::test]
@@ -1081,6 +1097,14 @@ impl TransferServiceService for FakeTransfer {
                 "review_rejected",
             )),
         })
+    }
+
+    async fn list_review_transfers(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: transfer_pb::ListReviewTransfersRequest,
+    ) -> rust_micro::Result<transfer_pb::ListReviewTransfersResponse> {
+        Ok(transfer_pb::ListReviewTransfersResponse::default())
     }
 }
 

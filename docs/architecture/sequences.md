@@ -539,3 +539,79 @@ sequenceDiagram
     OP->>M: mTLS GET /debug/tokio-console
     M-->>OP: tokio-console 地址
 ```
+
+
+## 8. 后台管理：会话、转账审核与角色管理
+
+### 8.1 后台登录与 Cookie 会话
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as 浏览器（React/Vite）
+    participant A as admin API
+    participant AU as auth gRPC
+    participant V as Verifier（auth 公钥）
+
+    B->>A: POST /api/session {email, 密码}
+    A->>A: 校验 Origin 与登录限流
+    A->>AU: Login
+    AU-->>A: access_token, refresh_token
+    A->>V: 验证 access token
+    alt 无 admin/reviewer 角色
+        A->>AU: Logout(refresh_token)
+        A-->>B: 403 forbidden
+    else 有后台角色
+        A->>AU: Me(Authorization)
+        AU-->>A: user
+        A-->>B: 200 {user} + Set-Cookie admin_access/admin_refresh/admin_csrf
+    end
+    Note over B,A: 修改请求需 Origin 精确匹配且 X-CSRF-Token == admin_csrf
+```
+
+### 8.2 待审核队列与审核动作
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as 浏览器（reviewer）
+    participant A as admin API
+    participant T as transfer gRPC
+    participant DB as transfer DB
+
+    B->>A: GET /api/reviews?cursor=&limit=
+    A->>A: 校验会话与 reviewer 角色
+    A->>T: ListReviewTransfers(admin mTLS + bearer token)
+    T->>DB: 查询 in_review，按 updated_at ASC, id ASC；关联最近 review 风险原因
+    DB-->>T: rows
+    T-->>A: ReviewTransfer[]
+    A-->>B: 200 {transfers, next_cursor}
+
+    B->>A: POST /api/reviews/{id}/approve {note}
+    A->>A: 校验 Origin、CSRF、reviewer 角色、note 非空
+    A->>T: ApproveTransfer(admin mTLS + bearer token)
+    T->>DB: 事务校验 in_review；advance + decision + step + audit_log
+    T-->>A: Transfer(funds_held)
+    A-->>B: 200 {transfer}
+```
+
+### 8.3 用户角色管理
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as 浏览器（admin）
+    participant A as admin API
+    participant AU as auth gRPC
+    participant DB as auth DB
+
+    B->>A: PUT /api/users/{id}/roles {roles}
+    A->>A: 校验 Origin、CSRF 与 JWT admin 角色
+    A->>AU: SetUserRoles(admin mTLS + bearer token)
+    AU->>DB: 查调用者当前 roles，必须是 admin；目标必须是他人
+    AU->>AU: 校验角色集合 {admin, reviewer} 并规范化
+    AU->>DB: 事务 SELECT FOR UPDATE；UPDATE roles；INSERT audit_log
+    DB-->>AU: commit
+    AU-->>A: AdminUser
+    A-->>B: 200 {user}
+```

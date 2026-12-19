@@ -17,6 +17,17 @@ pub const NAME: &str = "transfer";
 /// Ops HTTP listener name.
 pub const OPS_NAME: &str = "transfer-ops";
 
+/// Who may call each `TransferService` endpoint over mTLS; full endpoint rules
+/// win over the `TransferService` prefix rule.
+pub fn authorizer_rules() -> Vec<(&'static str, &'static [&'static str])> {
+    vec![
+        ("TransferService.ListReviewTransfers", &["admin"]),
+        ("TransferService.ApproveTransfer", &["admin", "ops"]),
+        ("TransferService.RejectTransfer", &["admin", "ops"]),
+        ("TransferService", &["gateway"]),
+    ]
+}
+
 /// Builds the mTLS gRPC service that exposes `TransferService`.
 ///
 /// # Errors
@@ -32,11 +43,7 @@ pub fn rpc(
     let mut rpc_config = config.clone();
     rpc_config.server_address = micro::listen_address(address).0;
     rpc_config.transport = "grpc".to_owned();
-    let authorizer = mtls::grpc_authorizer(&[
-        ("TransferService.ApproveTransfer", &["ops"]),
-        ("TransferService.RejectTransfer", &["ops"]),
-        ("TransferService", &["gateway"]),
-    ]);
+    let authorizer = mtls::grpc_authorizer(&authorizer_rules());
     let rpc = MicroService::builder()
         .name(NAME)
         .version(env!("CARGO_PKG_VERSION"))

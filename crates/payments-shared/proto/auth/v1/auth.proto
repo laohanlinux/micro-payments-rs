@@ -21,6 +21,10 @@ service AuthService {
   rpc Me(MeRequest) returns (MeResponse);
   // GetUser returns any user by ID. Notification uses it to find an email.
   rpc GetUser(GetUserRequest) returns (GetUserResponse);
+  // ListUsers returns users with their roles for the admin API.
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  // SetUserRoles replaces a user's roles for the admin API.
+  rpc SetUserRoles(SetUserRolesRequest) returns (SetUserRolesResponse);
 }
 
 // User is a customer's public fields.
@@ -81,4 +85,36 @@ message GetUserRequest {
 
 message GetUserResponse {
   User user = 1;
+}
+
+// AdminUser is a user with the roles they hold, for the admin API.
+message AdminUser {
+  string id = 1;
+  string email = 2;
+  repeated string roles = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+message ListUsersRequest {
+  // Case-insensitive substring match on email; empty lists everyone.
+  string query = 1;
+  // Opaque keyset cursor from the previous page.
+  string cursor = 2;
+  // Default 20, maximum 100.
+  int32 limit = 3;
+}
+
+message ListUsersResponse {
+  repeated AdminUser users = 1;
+  // Empty when there are no more users.
+  string next_cursor = 2;
+}
+
+message SetUserRolesRequest {
+  string user_id = 1;
+  repeated string roles = 2;
+}
+
+message SetUserRolesResponse {
+  AdminUser user = 1;
 }

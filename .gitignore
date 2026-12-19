@@ -3,3 +3,7 @@
 
 /secrets/
 .env
+
+# Admin frontend build output
+/web/admin/node_modules
+/web/admin/dist

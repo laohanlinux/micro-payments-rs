@@ -3,17 +3,21 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
     dao::{self, CreateRefreshTokenParams, CreateUserParams},
     domain::{
-        password,
+        cursor, password, roles,
         tokens::{Signer, Tokens, hash_token, new_refresh_token},
     },
 };
-use payments_shared::platform::errors::{AppError, Validation};
+use payments_shared::platform::{
+    authn::Role,
+    errors::{AppError, Validation},
+};
 
 #[derive(Clone)]
 pub struct Service {
@@ -28,6 +32,22 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub created_at: DateTime<Utc>,
+}
+
+/// A user as the admin API sees them, including roles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedUser {
+    pub id: Uuid,
+    pub email: String,
+    pub roles: Vec<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// One page of users for the admin API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserPage {
+    pub users: Vec<ManagedUser>,
+    pub next_cursor: Option<String>,
 }
 
 pub fn email_taken() -> AppError {
@@ -190,6 +210,82 @@ impl Service {
         }
     }
 
+    /// Returns one user with roles for admin checks.
+    pub async fn is_admin(&self, id: Uuid) -> Result<bool, AppError> {
+        let row = dao::get_user(&self.pool, id)
+            .await
+            .map_err(|error| AppError::internal(error).context("get user"))?;
+        Ok(row.is_some_and(|row| row.roles.iter().any(|role| role == Role::Admin.as_str())))
+    }
+
+    /// Lists users, newest first, with an opaque keyset cursor.
+    pub async fn list_users(
+        &self,
+        query: &str,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<UserPage, AppError> {
+        let query = query.trim();
+        let mut validation = Validation::new();
+        if query.chars().count() > 254 {
+            validation.add("query", "must be at most 254 characters");
+        }
+        if let Some(error) = validation.finish() {
+            return Err(error);
+        }
+        let limit = roles::page_limit(limit)?;
+        let after = match cursor.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(cursor::decode(value)?),
+            None => None,
+        };
+        let mut rows = dao::list_users(
+            &self.pool,
+            dao::ListUsersParams {
+                query: query.to_owned(),
+                after,
+                limit: limit + 1,
+            },
+        )
+        .await
+        .map_err(|error| AppError::internal(error).context("list users"))?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next_cursor = has_more
+            .then(|| {
+                rows.last()
+                    .map(|row| cursor::encode(row.created_at, row.id))
+            })
+            .flatten();
+        Ok(UserPage {
+            users: rows.into_iter().map(to_managed).collect(),
+            next_cursor,
+        })
+    }
+
+    /// Replaces a user's roles, recording who changed them and from what.
+    pub async fn set_roles(
+        &self,
+        actor: Uuid,
+        target: Uuid,
+        roles: &[String],
+    ) -> Result<ManagedUser, AppError> {
+        if actor == target {
+            return Err(AppError::forbidden().detail("cannot change your own roles"));
+        }
+        update_roles(&self.pool, &actor.to_string(), target, roles).await
+    }
+
+    /// Grants roles by email for bootstrap and recovery operations.
+    pub async fn set_roles_by_email(
+        &self,
+        email: &str,
+        roles: &[String],
+    ) -> Result<ManagedUser, AppError> {
+        set_roles_by_email(&self.pool, email, roles).await
+    }
+
     async fn issue(
         &self,
         connection: &mut PgConnection,
@@ -239,6 +335,15 @@ fn to_user(user: dao::UserRecord) -> User {
     }
 }
 
+fn to_managed(user: dao::UserRecord) -> ManagedUser {
+    ManagedUser {
+        id: user.id,
+        email: user.email,
+        roles: user.roles,
+        created_at: user.created_at,
+    }
+}
+
 fn valid_email(email: &str) -> bool {
     if email.is_empty() || email.len() > 254 || email.chars().any(char::is_whitespace) {
         return false;
@@ -252,4 +357,53 @@ fn valid_email(email: &str) -> bool {
         && domain.contains('.')
         && !domain.starts_with('.')
         && !domain.ends_with('.')
+}
+
+/// Grants roles by email without constructing a full service. Used by bootstrap.
+pub async fn set_roles_by_email(
+    pool: &PgPool,
+    email: &str,
+    roles: &[String],
+) -> Result<ManagedUser, AppError> {
+    let row = dao::get_user_by_email(pool, email.trim())
+        .await
+        .map_err(|error| AppError::internal(error).context("get user by email"))?
+        .ok_or_else(user_not_found)?;
+    update_roles(pool, "cli", row.id, roles).await
+}
+
+async fn update_roles(
+    pool: &PgPool,
+    actor: &str,
+    target: Uuid,
+    roles: &[String],
+) -> Result<ManagedUser, AppError> {
+    let normalized = roles::normalize(roles)?;
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|error| AppError::internal(error).context("begin"))?;
+    let before = dao::get_user_for_update(&mut *transaction, target)
+        .await
+        .map_err(|error| AppError::internal(error).context("lock user"))?
+        .ok_or_else(user_not_found)?;
+    let updated = dao::update_user_roles(&mut *transaction, target, &normalized)
+        .await
+        .map_err(|error| AppError::internal(error).context("update user roles"))?
+        .ok_or_else(user_not_found)?;
+    dao::audit::record(
+        &mut *transaction,
+        dao::audit::Event::new(
+            actor.to_owned(),
+            "user.roles.set",
+            target.to_string(),
+            json!({"before": before.roles, "after": normalized}),
+        ),
+    )
+    .await?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| AppError::internal(error).context("commit"))?;
+    Ok(to_managed(updated))
 }

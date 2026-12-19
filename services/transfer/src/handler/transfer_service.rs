@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use payments_shared::{
     platform::{
-        authn::Verifier,
+        authn::{Role, Verifier},
         errors::{AppError, Validation},
     },
     proto::generated::services::{TransferServiceService, register_transfer_service},
@@ -60,12 +60,21 @@ fn transfer_pb(transfer: &Transfer) -> pb::Transfer {
 fn require_reviewer(
     user: &payments_shared::platform::authn::User,
 ) -> Result<(), rust_micro::Error> {
-    if user.roles.iter().any(|role| role == "reviewer") {
+    if user.has_role(Role::Reviewer) {
         Ok(())
     } else {
         Err(micro(
             AppError::forbidden().detail("only a reviewer may do this"),
         ))
+    }
+}
+
+fn review_transfer_pb(item: crate::domain::ReviewTransfer) -> pb::ReviewTransfer {
+    pb::ReviewTransfer {
+        user_id: item.transfer.user_id.to_string(),
+        transfer: Some(transfer_pb(&item.transfer)),
+        risk_reasons: item.risk_reasons,
+        review_requested_at: Some(timestamp(item.review_requested_at)),
     }
 }
 
@@ -191,5 +200,31 @@ impl TransferServiceService for TransferServiceHandler {
         Ok(pb::RejectTransferResponse {
             transfer: Some(transfer),
         })
+    }
+
+    async fn list_review_transfers(
+        &self,
+        ctx: Context,
+        request: pb::ListReviewTransfersRequest,
+    ) -> rust_micro::Result<pb::ListReviewTransfersResponse> {
+        scoped(
+            &ctx,
+            "/transfer.v1.TransferService/ListReviewTransfers",
+            async {
+                let user = caller(&ctx, &self.verifier)?;
+                require_reviewer(&user)?;
+                let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+                let page = self
+                    .service
+                    .list_review(cursor, i64::from(request.limit))
+                    .await
+                    .map_err(micro)?;
+                Ok(pb::ListReviewTransfersResponse {
+                    transfers: page.transfers.into_iter().map(review_transfer_pb).collect(),
+                    next_cursor: page.next_cursor.unwrap_or_default(),
+                })
+            },
+        )
+        .await
     }
 }

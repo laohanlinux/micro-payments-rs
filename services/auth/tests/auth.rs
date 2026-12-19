@@ -735,3 +735,343 @@ async fn dao_queries_cover_users_and_refresh_tokens() {
 async fn connect_rejects_zero_connections() {
     assert!(connect("postgres://localhost/auth", 0).await.is_err());
 }
+
+#[test]
+fn roles_normalize_rejects_unknown_and_is_canonical() {
+    use auth::domain::roles;
+
+    let roles = roles::normalize(&[
+        "reviewer".to_owned(),
+        "admin".to_owned(),
+        "reviewer".to_owned(),
+    ])
+    .unwrap();
+    assert_eq!(roles, ["admin", "reviewer"]);
+
+    let error = roles::normalize(&["ops".to_owned()]).unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert!(
+        error.fields().unwrap()["roles"].contains("ops"),
+        "{:?}",
+        error.fields()
+    );
+}
+
+#[test]
+fn auth_cursor_roundtrips_and_rejects_garbage() {
+    use auth::domain::cursor;
+
+    let at = Utc::now();
+    let id = Uuid::new_v4();
+    assert_eq!(cursor::decode(&cursor::encode(at, id)).unwrap(), (at, id));
+    let error = cursor::decode("not-a-cursor").unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert!(error.fields().unwrap().contains_key("cursor"));
+}
+
+#[tokio::test]
+async fn admin_role_management_lists_updates_and_audits() {
+    let Some(database) = TestSchema::new("admin-roles").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, _) = service(database.pool.clone()).await;
+    let admin = service
+        .register("admin@example.com", PASSWORD)
+        .await
+        .unwrap();
+    let alice = service
+        .register("alice@example.com", PASSWORD)
+        .await
+        .unwrap();
+    let bob = service.register("bob@example.com", PASSWORD).await.unwrap();
+
+    assert!(!service.is_admin(admin.id).await.unwrap());
+    let promoted = service
+        .set_roles_by_email("admin@example.com", &["admin".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(promoted.roles, ["admin"]);
+    assert!(service.is_admin(admin.id).await.unwrap());
+
+    let updated = service
+        .set_roles(
+            admin.id,
+            alice.id,
+            &[
+                "reviewer".to_owned(),
+                "admin".to_owned(),
+                "reviewer".to_owned(),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.id, alice.id);
+    assert_eq!(updated.roles, ["admin", "reviewer"]);
+
+    let (actor, action, target, details): (String, String, String, serde_json::Value) =
+        sqlx::query_as(
+            "SELECT actor, action, target, details FROM audit_log WHERE target = $1 ORDER BY id DESC LIMIT 1",
+        )
+        .bind(alice.id.to_string())
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(actor, admin.id.to_string());
+    assert_eq!(action, "user.roles.set");
+    assert_eq!(target, alice.id.to_string());
+    assert_eq!(details["before"], serde_json::json!([]));
+    assert_eq!(details["after"], serde_json::json!(["admin", "reviewer"]));
+
+    let self_change = service
+        .set_roles(admin.id, admin.id, &["reviewer".to_owned()])
+        .await
+        .unwrap_err();
+    assert_eq!(self_change.status(), 403);
+
+    let unknown_role = service
+        .set_roles(admin.id, alice.id, &["ops".to_owned()])
+        .await
+        .unwrap_err();
+    assert_eq!(unknown_role.status(), 422);
+    assert!(unknown_role.fields().unwrap().contains_key("roles"));
+
+    let missing = service
+        .set_roles(admin.id, Uuid::new_v4(), &["reviewer".to_owned()])
+        .await
+        .unwrap_err();
+    assert_eq!(missing.status(), 404);
+
+    let withdrawn = service.set_roles(admin.id, alice.id, &[]).await.unwrap();
+    assert!(withdrawn.roles.is_empty());
+
+    let first = service.list_users("", None, 1).await.unwrap();
+    assert_eq!(first.users.len(), 1);
+    assert!(first.next_cursor.is_some());
+    let second = service
+        .list_users("", first.next_cursor.as_deref(), 1)
+        .await
+        .unwrap();
+    assert_eq!(second.users.len(), 1);
+    assert_ne!(first.users[0].id, second.users[0].id);
+
+    let found = service.list_users("ALICE", None, 0).await.unwrap();
+    assert_eq!(found.users.len(), 1);
+    assert_eq!(found.users[0].email, "alice@example.com");
+
+    let bad_cursor = service.list_users("", Some("nope"), 20).await.unwrap_err();
+    assert_eq!(bad_cursor.status(), 422);
+    assert!(bad_cursor.fields().unwrap().contains_key("cursor"));
+
+    let bad_limit = service.list_users("", None, 101).await.unwrap_err();
+    assert_eq!(bad_limit.status(), 422);
+    assert!(bad_limit.fields().unwrap().contains_key("limit"));
+
+    let bad_role_sql = sqlx::query("UPDATE users SET roles = ARRAY['ops'] WHERE id = $1")
+        .bind(bob.id)
+        .execute(&database.pool)
+        .await;
+    assert!(bad_role_sql.is_err());
+
+    database.cleanup().await;
+}
+
+#[test]
+fn cli_parses_set_roles() {
+    use auth::cli::{SetRolesArgs, parse_set_roles};
+
+    let parsed = parse_set_roles([
+        "--set-roles".to_owned(),
+        "alice@example.com".to_owned(),
+        "reviewer,admin,reviewer".to_owned(),
+    ])
+    .expect("the flag is present")
+    .expect("valid arguments");
+    assert_eq!(
+        parsed,
+        SetRolesArgs {
+            email: "alice@example.com".to_owned(),
+            roles: vec!["admin".to_owned(), "reviewer".to_owned()],
+        }
+    );
+
+    assert_eq!(parse_set_roles(Vec::<String>::new()), None);
+    let missing = parse_set_roles(["--set-roles".to_owned()])
+        .expect("the flag is present")
+        .unwrap_err();
+    assert!(missing.contains("usage"), "{missing}");
+    let unknown = parse_set_roles([
+        "--set-roles".to_owned(),
+        "alice@example.com".to_owned(),
+        "ops".to_owned(),
+    ])
+    .expect("the flag is present")
+    .unwrap_err();
+    assert!(unknown.contains("ops"), "{unknown}");
+}
+
+#[test]
+fn auth_mtls_rules_limit_admin_rpcs() {
+    let rules = auth::server::authorizer_rules();
+    let peers = |endpoint: &str| {
+        rules
+            .iter()
+            .find(|(name, _)| *name == endpoint)
+            .map(|(_, peers)| *peers)
+            .unwrap_or_else(|| panic!("no rule for {endpoint}"))
+    };
+    assert_eq!(peers("AuthService.ListUsers"), ["admin"]);
+    assert_eq!(peers("AuthService.SetUserRoles"), ["admin"]);
+    for endpoint in [
+        "AuthService.Login",
+        "AuthService.Refresh",
+        "AuthService.Logout",
+        "AuthService.Me",
+    ] {
+        assert_eq!(peers(endpoint), ["gateway", "admin"], "{endpoint}");
+    }
+    assert_eq!(peers("AuthService.GetUser"), ["notification"]);
+    assert_eq!(peers("AuthService"), ["gateway"]);
+}
+
+fn bearer_ctx(token: &str) -> rust_micro::Context {
+    let mut ctx = rust_micro::Context::new(rust_micro::util::unique_id(""));
+    ctx.set_value("Authorization", format!("Bearer {token}"));
+    ctx
+}
+
+#[tokio::test]
+async fn admin_rpcs_require_current_admin_role() {
+    let Some(database) = TestSchema::new("admin-rpc").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, verifier) = service(database.pool.clone()).await;
+    let admin = service
+        .register("admin@example.com", PASSWORD)
+        .await
+        .unwrap();
+    let target = service
+        .register("target@example.com", PASSWORD)
+        .await
+        .unwrap();
+    service
+        .set_roles_by_email("admin@example.com", &["admin".to_owned()])
+        .await
+        .unwrap();
+    let admin_tokens = service.login("admin@example.com", PASSWORD).await.unwrap();
+    let target_tokens = service.login("target@example.com", PASSWORD).await.unwrap();
+
+    let registry = Arc::new(MemoryRegistry::new());
+    let config = MicroConfig {
+        server_address: "127.0.0.1:0".to_owned(),
+        ..MicroConfig::default()
+    };
+    let mut rpc_config = config.clone();
+    rpc_config.transport = "grpc".to_owned();
+    let rpc = MicroService::builder()
+        .name("auth")
+        .version(env!("CARGO_PKG_VERSION"))
+        .handle_signal(false)
+        .registry(registry.clone())
+        .transport(micro::grpc_server_transport(None))
+        .from_config(rpc_config)
+        .wrap_handler(micro::context_wrapper())
+        .build()
+        .unwrap();
+    auth::handler::auth_service::register(rpc.server(), service.clone(), verifier).unwrap();
+    rpc.start().await.unwrap();
+    let client = AuthServiceClient::new(
+        micro::grpc_client(
+            &config,
+            registry,
+            micro::grpc_client_transport(None, None),
+            Duration::from_secs(2),
+        ),
+        "auth",
+    );
+    let list = || payments_shared::proto::generated::auth::v1::ListUsersRequest {
+        query: String::new(),
+        cursor: String::new(),
+        limit: 0,
+    };
+
+    let denied = client
+        .list_users(&bearer_ctx(&target_tokens.access), &list())
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code, 403);
+
+    let found = client
+        .list_users(&bearer_ctx(&admin_tokens.access), &list())
+        .await
+        .unwrap();
+    assert_eq!(found.users.len(), 2);
+
+    let self_change = client
+        .set_user_roles(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::SetUserRolesRequest {
+                user_id: admin.id.to_string(),
+                roles: vec!["reviewer".to_owned()],
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(self_change.code, 403);
+
+    let updated = client
+        .set_user_roles(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::SetUserRolesRequest {
+                user_id: target.id.to_string(),
+                roles: vec!["reviewer".to_owned()],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.user.unwrap().roles, ["reviewer"]);
+
+    service
+        .set_roles_by_email("admin@example.com", &[])
+        .await
+        .unwrap();
+    let revoked = client
+        .list_users(&bearer_ctx(&admin_tokens.access), &list())
+        .await
+        .unwrap_err();
+    assert_eq!(revoked.code, 403);
+
+    rpc.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn admin_migration_grants_only_role_updates_and_audit_inserts() {
+    let Some(database) = TestSchema::new("admin-grants").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let users = format!("{}.users", database.name);
+    let audit = format!("{}.audit_log", database.name);
+    let (role_update, email_update, audit_insert, audit_select): (bool, bool, bool, bool) =
+        sqlx::query_as(
+            r#"
+            SELECT
+                has_column_privilege('auth_app', $1, 'roles', 'UPDATE'),
+                has_column_privilege('auth_app', $1, 'email', 'UPDATE'),
+                has_table_privilege('auth_app', $2, 'INSERT'),
+                has_table_privilege('auth_app', $2, 'SELECT')
+            "#,
+        )
+        .bind(&users)
+        .bind(&audit)
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert!(role_update, "auth_app may update users.roles");
+    assert!(!email_update, "auth_app must not update other user columns");
+    assert!(audit_insert, "auth_app may insert audit rows");
+    assert!(!audit_select, "auth_app must not read audit rows");
+    database.cleanup().await;
+}

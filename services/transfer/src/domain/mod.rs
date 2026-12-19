@@ -3,6 +3,7 @@
 
 pub mod events;
 pub mod model;
+pub mod pagination;
 pub mod risk;
 pub mod saga;
 pub mod screener;
@@ -12,7 +13,7 @@ pub mod store;
 pub mod velocity;
 pub mod wallet;
 
-pub use model::{Step, Transfer, Verdict};
+pub use model::{ReviewQueue, ReviewTransfer, Step, Transfer, Verdict};
 pub use risk::{Assessment, Decision, Engine, Limits, Recent, Signals};
 pub use saga::Orchestrator;
 pub use screener::{RiskScreener, Screener};

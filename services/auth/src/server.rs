@@ -17,6 +17,21 @@ pub const NAME: &str = "auth";
 /// Probes and metrics HTTP listener name.
 pub const OPS_NAME: &str = "auth-ops";
 
+/// Who may call each `AuthService` endpoint over mTLS; full endpoint rules
+/// win over the `AuthService` prefix rule.
+pub fn authorizer_rules() -> Vec<(&'static str, &'static [&'static str])> {
+    vec![
+        ("AuthService.ListUsers", &["admin"]),
+        ("AuthService.SetUserRoles", &["admin"]),
+        ("AuthService.GetUser", &["notification"]),
+        ("AuthService.Login", &["gateway", "admin"]),
+        ("AuthService.Refresh", &["gateway", "admin"]),
+        ("AuthService.Logout", &["gateway", "admin"]),
+        ("AuthService.Me", &["gateway", "admin"]),
+        ("AuthService", &["gateway"]),
+    ]
+}
+
 /// Builds the mTLS gRPC service that exposes `AuthService`.
 ///
 /// # Errors
@@ -40,10 +55,7 @@ pub fn rpc(
         .transport(transport)
         .from_config(rpc_config)
         .wrap_handler(micro::context_wrapper())
-        .wrap_handler(mtls::grpc_authorizer(&[
-            ("AuthService.GetUser", &["notification"]),
-            ("AuthService", &["gateway"]),
-        ]))
+        .wrap_handler(mtls::grpc_authorizer(&authorizer_rules()))
         .build()
         .map_err(|error| AppError::internal(error).context("auth rpc service"))?;
     auth_service::register(rpc.server(), service, verifier)

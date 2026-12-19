@@ -1,6 +1,6 @@
 # 架构说明
 
-`micro-payments-rs` 是一个基于 [`rust-micro`](https://docs.rs/rust-micro) 的支付服务集合。系统采用多 crate workspace：对外只有 gateway 暴露 HTTP API，服务之间通过 mTLS gRPC 通信，异步领域事件通过 PostgreSQL outbox 与 NATS JetStream 传递。
+`micro-payments-rs` 是一个基于 [`rust-micro`](https://docs.rs/rust-micro) 的支付服务集合。系统采用多 crate workspace：对公网只有 gateway 暴露 HTTP API，内部运营和风控通过 `admin` 服务提供的同源后台页面使用管理接口；服务之间通过 mTLS gRPC 通信，异步领域事件通过 PostgreSQL outbox 与 NATS JetStream 传递。
 
 ![服务拓扑](service-topology.svg)
 
@@ -19,9 +19,11 @@
 | --- | --- |
 | `crates/payments-shared` | 共享平台与契约：proto 生成、事件契约与 JSON codec、money 类型、迁移运行器、HTTP/mTLS/telemetry/metrics/outbox 等基础设施、共享集成测试 |
 | `services/gateway` | 公网 HTTP 入口：鉴权、限流、CORS、超时、请求体限制以及到各服务 gRPC 客户端的翻译 |
-| `services/auth` | 用户注册/登录、Argon2id 密码哈希、访问令牌与 refresh token 轮换、`AuthService.GetUser` |
+| `services/admin` | 内部后台 API 与前端静态托管：Cookie 会话、Origin/CSRF、登录限流、按角色转发到 auth/transfer；无数据库 |
+| `web/admin` | React + TypeScript + Vite 后台前端：登录、转账审核、用户角色管理 |
+| `services/auth` | 用户注册/登录、Argon2id 密码哈希、访问令牌与 refresh token 轮换、`AuthService.GetUser`、后台用户/角色管理与审计 |
 | `services/wallet` | 钱包、双层账本、充值、转账、hold/capture/release、流水与对账单、FX 报价与兑换、账本核对任务 |
-| `services/transfer` | 转账 saga、风控与限额、人工审核、钱包 hold 调用、事件发布 |
+| `services/transfer` | 转账 saga、风控与限额、人工审核队列与审核动作、钱包 hold 调用、事件发布 |
 | `services/webhook` | Webhook endpoint 管理、从转账事件扇出投递记录、重试与签名、投递重放 |
 | `services/notification` | 消费转账与钱包事件、查询用户邮箱、SMTP 发信、重试/死信与重放 |
 | `tools/micro-payments-tools` | 开发与运维工具：`devca`、`eventlog`、`webhook-receiver`、`chaos` |
@@ -35,6 +37,9 @@ flowchart LR
     Gateway -->|mTLS gRPC| Wallet[wallet]
     Gateway -->|mTLS gRPC| Transfer[transfer]
     Gateway -->|mTLS gRPC| Webhook[webhook]
+    Browser[运营/风控浏览器] -->|HTTPS 页面与 /api| Admin[admin]
+    Admin -->|mTLS gRPC admin 证书| Auth
+    Admin -->|mTLS gRPC admin 证书| Transfer
     Transfer -->|mTLS gRPC HoldService| Wallet
     Notification -->|mTLS gRPC GetUser| Auth
     Wallet -->|outbox relay| NATS[(NATS JetStream)]
@@ -51,13 +56,14 @@ flowchart LR
 | 服务 | gRPC | 公网 HTTP | ops/metrics HTTP | internal mTLS | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `gateway` | — | `:8080` | `:9080` | `:9088` | 公网 API；ops 与 internal 暴露探针、指标、debug |
+| `admin` | — | — | `:9086` | — | 内部页面与 `/api` 监听 `:8090`；探针/指标为 `admin-ops` |
 | `auth` | `:9082` | — | `:8082` | `:9092` | `AuthService` |
 | `wallet` | `:9081` | — | `:8081` | `:9091` | `WalletService`、`HoldService`；internal 上提供需 `ops` 证书的 trial-balance CSV |
 | `transfer` | `:9083` | — | `:8083` | `:9093` | `TransferService` |
 | `webhook` | `:9085` | — | `:8085` | `:9095` | `WebhookService` |
 | `notification` | — | — | `:8084` | — | 事件消费者；探针/指标监听器注册为 `notification` |
 
-> ops HTTP 端口以各服务 `*_HTTP_ADDR` 默认值为准：`auth :8082`、`wallet :8081`、`transfer :8083`、`webhook :8085`、`notification :8084`、`gateway` 使用 `GATEWAY_METRICS_ADDR :9080`。
+> ops HTTP 端口以各服务 `*_HTTP_ADDR` 默认值为准：`auth :8082`、`wallet :8081`、`transfer :8083`、`webhook :8085`、`notification :8084`、`gateway` 使用 `GATEWAY_METRICS_ADDR :9080`、`admin` 使用 `ADMIN_METRICS_ADDR :9086`。`admin :8090` 只在内网暴露，前面由反向代理终止 TLS，并需配置 `ADMIN_PUBLIC_ORIGIN` 与受信代理。
 
 ## 服务契约与安全
 
@@ -67,10 +73,10 @@ flowchart LR
 
 | Proto | 服务 | 主要 RPC |
 | --- | --- | --- |
-| `auth/v1/auth.proto` | `AuthService` | `Register`、`Login`、`Refresh`、`Logout`、`Me`、`GetUser` |
+| `auth/v1/auth.proto` | `AuthService` | `Register`、`Login`、`Refresh`、`Logout`、`Me`、`GetUser`、`ListUsers`、`SetUserRoles` |
 | `wallet/v1/wallet.proto` | `WalletService` | `CreateWallet`、`GetWallet`、`GetBalance`、`Deposit`、`Transfer`、`ListEntries`、`GetStatement`、`Quote`、`Convert` |
 | `wallet/v1/wallet.proto` | `HoldService` | `Hold`、`Capture`、`Release`、`DescribeWallet` |
-| `transfer/v1/transfer.proto` | `TransferService` | `CreateTransfer`、`GetTransfer`、`ApproveTransfer`、`RejectTransfer` |
+| `transfer/v1/transfer.proto` | `TransferService` | `CreateTransfer`、`GetTransfer`、`ApproveTransfer`、`RejectTransfer`、`ListReviewTransfers` |
 | `webhook/v1/webhook.proto` | `WebhookService` | `CreateEndpoint`、`ListEndpoints`、`DeleteEndpoint`、`ListDeliveries`、`ReplayDelivery` |
 | `events/v1/events.proto` | 事件消息 | `EventMetadata`、`Transfer`、`Wallet`、`Deposit`、`WalletTransfer`、`Conversion` |
 
@@ -80,15 +86,17 @@ flowchart LR
 
 | 服务 | 客户端证书 | 允许范围 |
 | --- | --- | --- |
-| `auth` | `gateway` | `AuthService.*`（不含 `AuthService.GetUser`） |
+| `auth` | `gateway` | 公网 auth RPC（不含 `GetUser`、`ListUsers`、`SetUserRoles`） |
+| `auth` | `admin` | `Login`、`Refresh`、`Logout`、`Me`、`ListUsers`、`SetUserRoles` |
 | `auth` | `notification` | 仅 `AuthService.GetUser` |
+| `transfer` | `admin` | `ListReviewTransfers`、`ApproveTransfer`、`RejectTransfer` |
 | `wallet` | `gateway` | `WalletService.*` |
 | `wallet` | `transfer` | `HoldService.*` |
 | `transfer` | `gateway` | `TransferService.*`（不含 review 方法所需权限） |
 | `transfer` | `ops` | 仅 `ApproveTransfer` / `RejectTransfer` |
 | `webhook` | `gateway` | `WebhookService.*` |
 
-部分内部操作还会校验 bearer token 与角色：例如转账审核要求携带 reviewer 角色。公网请求由 `gateway` 使用 auth 的公钥在本地校验 JWT，验证失败返回 `WWW-Authenticate` 与 Unauthorized JSON。
+部分内部操作还会校验 bearer token 与角色：转账审核要求 `reviewer` 角色；`auth` 的用户角色管理 RPC 每次查库确认调用者当前仍是 `admin`，且禁止管理员修改自己的角色。`admin` 服务在本地校验 JWT 后转发用户 access token，并额外强制浏览器会话的 `Origin` / `X-CSRF-Token` 约束。公网请求由 `gateway` 使用 auth 的公钥在本地校验 JWT，验证失败返回 `WWW-Authenticate` 与 Unauthorized JSON。
 
 ### Gateway 翻译边界
 
@@ -111,7 +119,15 @@ flowchart LR
 
 ### 转账 Saga 与钱包 Hold
 
-`transfer` 在创建转账时执行校验、幂等键检查和钱包预检，然后通过 `HoldService` 在 `wallet` 中冻结资金。Saga orchestrator 推进 hold/capture/release，记录 saga steps、风险决策和审计日志；最终通过 outbox 发布 `transfer.completed.v1`、`transfer.failed.v1` 或 `transfer.review_required.v1`。审核接口由 `ops` 证书访问，要求 reviewer token。
+`transfer` 在创建转账时执行校验、幂等键检查和钱包预检，然后通过 `HoldService` 在 `wallet` 中冻结资金。Saga orchestrator 推进 hold/capture/release，记录 saga steps、风险决策和审计日志；最终通过 outbox 发布 `transfer.completed.v1`、`transfer.failed.v1` 或 `transfer.review_required.v1`。审核接口可由 `admin` 或 `ops` 证书访问，要求 reviewer token。
+
+### 后台管理：转账审核与用户角色
+
+- `admin` 用浏览器 Cookie 保存 access/refresh token（HttpOnly、SameSite=Strict），CSRF 用 `admin_csrf` + `X-CSRF-Token` 双重提交；所有修改请求校验精确 `ADMIN_PUBLIC_ORIGIN`。
+- 登录调用 `AuthService.Login` 后校验角色；没有 `admin`/`reviewer` 的账号会立即调用 `Logout` 撤销新签发的 refresh token 家族。access token 过期时前端在单页 single-flight + `navigator.locks` 跨标签页串行化下调用 `/api/session/refresh`；不支持 Web Locks 的浏览器退化为页面内 single-flight，多标签页同时刷新可能因复用保护需要重新登录。本地证书用 `cargo run -p micro-payments-tools --bin devca -- admin` 生成。
+- 转账审核：`reviewer` 通过 `GET /api/reviews` 获取 `in_review` 队列（最早等待优先、带最近风险原因），用 `ApproveTransfer` / `RejectTransfer` 提交必填原因；审核事务继续写 `risk_decisions` 和 `audit_log`。
+- 用户角色：`admin` 通过 `GET /api/users` 搜索/分页用户，`PUT /api/users/{id}/roles` 替换角色。`auth` 校验角色集合、禁止自改、在事务内 `FOR UPDATE` 更新并写入 `audit_log`（前后角色、操作者、请求上下文）。
+- 首个管理员通过 `auth --set-roles <email> admin` 引导；该命令只要求 `AUTH_DATABASE_URL`，不启动服务。
 
 ### 事件与 Outbox
 
@@ -157,6 +173,7 @@ services/<name>/
 ```
 
 - `gateway` 没有业务 `domain/dao`：按上游服务拆分为 `auth.rs`、`wallet.rs`、`transfer.rs`、`webhook.rs` 翻译模块，`router.rs` 负责路由与中间件。
+- `admin` 同样没有业务 `domain/dao` 或数据库：`session.rs` 负责 Cookie/CSRF/会话，`reviews.rs` 与 `users.rs` 只做 HTTP 到 gRPC 的翻译，`static_files.rs` 同源托管 `web/admin/dist` 并拒绝路径穿越。
 - `notification` 没有对外 RPC service，因此没有 `handler/` 层；`domain` 包含消息生成、用户缓存/认证 RPC、SMTP、notifier 与 JetStream 消费。
 - `payments-shared` 只保留跨服务共享内容：平台基础设施、proto 契约、事件契约/codec、money 类型、迁移运行器与共享测试；不包含任何服务的业务规则。
 
@@ -182,6 +199,7 @@ services/<name>/
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cd web/admin && npm ci && npm run typecheck && npm run test && npm run build
 ```
 
 完整集成测试需要可丢弃的 PostgreSQL、启用 JetStream 的 NATS 和 Redis，并设置：

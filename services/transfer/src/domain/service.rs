@@ -1,7 +1,8 @@
 //! Transfer requests: validation, idempotency, wallet preflight, and review.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use payments_shared::platform::{
@@ -12,7 +13,10 @@ use payments_shared::platform::{
 use crate::{
     dao::CreateTransferParams,
     domain::{
-        model::{Transfer, Verdict, rejection_reason, transfer_not_found},
+        model::{
+            ReviewQueue, ReviewTransfer, Transfer, Verdict, rejection_reason, transfer_not_found,
+        },
+        pagination,
         store::Store,
         wallet::WalletInfo,
     },
@@ -155,6 +159,58 @@ impl Service {
             return Err(transfer_not_found());
         }
         Ok(transfer)
+    }
+
+    /// Lists transfers waiting for review, oldest waiting first.
+    pub async fn list_review(
+        &self,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<ReviewQueue, AppError> {
+        let limit = pagination::page_limit(limit)?;
+        let after = match cursor.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(pagination::decode(value)?),
+            None => None,
+        };
+        let mut rows = self.store.list_review(after, limit + 1).await?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next_cursor = has_more
+            .then(|| {
+                rows.last()
+                    .map(|transfer| pagination::encode(transfer.updated_at, transfer.id))
+            })
+            .flatten();
+        let ids: Vec<Uuid> = rows.iter().map(|transfer| transfer.id).collect();
+        let decisions = self.store.latest_review_decisions(&ids).await?;
+        let mut reasons: HashMap<Uuid, (Vec<String>, DateTime<Utc>)> = decisions
+            .into_iter()
+            .map(|decision| {
+                (
+                    decision.transfer_id,
+                    (decision.reasons, decision.created_at),
+                )
+            })
+            .collect();
+        let transfers = rows
+            .into_iter()
+            .map(|transfer| {
+                let (risk_reasons, review_requested_at) = reasons
+                    .remove(&transfer.id)
+                    .unwrap_or_else(|| (Vec::new(), transfer.updated_at));
+                ReviewTransfer {
+                    transfer,
+                    risk_reasons,
+                    review_requested_at,
+                }
+            })
+            .collect();
+        Ok(ReviewQueue {
+            transfers,
+            next_cursor,
+        })
     }
 
     /// Records a reviewer's verdict on a transfer in review.
