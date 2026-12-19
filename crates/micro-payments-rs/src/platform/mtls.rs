@@ -170,26 +170,6 @@ impl Config {
             .map_err(|error| AppError::internal(error).context("mtls: HTTP client"))?;
         Ok((url.to_string(), client))
     }
-
-    /// An HTTP client that presents this service's certificate and trusts our
-    /// CA, for calling `server` over HTTPS.
-    pub fn reqwest_client(&self, timeout: Duration) -> Result<reqwest::Client, AppError> {
-        let ca = reqwest::Certificate::from_pem(&self.ca_pem)
-            .map_err(|error| AppError::internal(error).context("mtls: CA certificate"))?;
-        let mut identity_pem = self.cert_pem.clone();
-        identity_pem.push(b'\n');
-        identity_pem.extend_from_slice(&self.key_pem);
-        let identity = reqwest::Identity::from_pem(&identity_pem)
-            .map_err(|error| AppError::internal(error).context("mtls: client identity"))?;
-        reqwest::Client::builder()
-            .timeout(timeout)
-            .no_proxy()
-            .tls_built_in_root_certs(false)
-            .add_root_certificate(ca)
-            .identity(identity)
-            .build()
-            .map_err(|error| AppError::internal(error).context("mtls: HTTP client"))
-    }
 }
 
 fn parse_certs(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, AppError> {

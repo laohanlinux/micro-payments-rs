@@ -134,13 +134,6 @@ pub async fn run(pool: &PgPool, migrations: &[Migration]) -> Result<i64, Migrate
     finish(result, unlock)
 }
 
-/// Applies the migrations for a named service.
-pub async fn run_service(pool: &PgPool, service: &str) -> Result<i64, MigrateError> {
-    let set =
-        migrations(service).ok_or_else(|| MigrateError::UnknownService(service.to_owned()))?;
-    run(pool, set).await
-}
-
 /// Rolls back the most recently applied migration and returns the version
 /// now in place, or `0` when no migration remains.
 pub async fn rollback_one(pool: &PgPool, migrations: &[Migration]) -> Result<i64, MigrateError> {

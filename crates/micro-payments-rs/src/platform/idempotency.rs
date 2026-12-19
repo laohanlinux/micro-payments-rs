@@ -18,9 +18,6 @@ use crate::platform::{
 
 pub const KEY_HEADER: &str = "Idempotency-Key";
 pub const REPLAYED_HEADER: &str = "Idempotent-Replayed";
-
-/// How long a key is remembered.
-pub const TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const TTL_SECONDS: i64 = 24 * 60 * 60;
 /// A claim older than this was abandoned by a request that died.
 const LEASE_SECONDS: i64 = 60;

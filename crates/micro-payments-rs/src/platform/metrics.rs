@@ -407,17 +407,6 @@ where
     function_metric(name, help, "gauge", labels, value);
 }
 
-/// A counter whose value is read when scraped, like Go's `prometheus.CounterFunc`.
-pub fn counter_func<F>(name: &str, help: &str, labels: &[(&str, &str)], value: F)
-where
-    F: Fn() -> f64 + Send + Sync + 'static,
-{
-    function_metric(name, help, "counter", labels, move || {
-        let value = value();
-        Box::pin(async move { value })
-    });
-}
-
 fn function_metric<F>(name: &str, help: &str, kind: &'static str, labels: &[(&str, &str)], value: F)
 where
     F: Fn() -> Pin<Box<dyn Future<Output = f64> + Send>> + Send + Sync + 'static,
