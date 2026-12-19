@@ -27,11 +27,17 @@ payloads, while these generated handlers decode protobuf.
 
 Over mTLS, `TransferService.CreateTransfer` and `TransferService.GetTransfer`
 accept client certificates from `gateway`; `admin` may call
-`TransferService.ListReviewTransfers`, `ApproveTransfer`, and `RejectTransfer`;
-`ops` may call `ApproveTransfer` and `RejectTransfer`. All review methods also
-require a bearer token with the `reviewer` role. `ListReviewTransfers` returns
-in-review transfers oldest first with the latest risk review reasons and uses
-an opaque keyset cursor.
+`TransferService.ListReviewTransfers`, `GetReviewTransferDetail`,
+`ListAuditLog`, `ApproveTransfer`, and `RejectTransfer`; `ops` may call
+`ApproveTransfer` and `RejectTransfer`. All review methods require a bearer
+token with the `reviewer` role; `ListAuditLog` requires the `admin` role.
+`ListReviewTransfers` returns in-review transfers oldest first with the latest
+risk review reasons and uses an opaque keyset cursor. `GetReviewTransferDetail`
+returns a transfer with its latest review context, risk decisions oldest
+first, and saga steps. `ListAuditLog` returns audit entries newest first with
+an opaque keyset cursor and a case-insensitive match on actor, action, or
+target; `transfer_app` has read-only select access with rows remaining
+append-only.
 
 ## Structure
 
@@ -40,12 +46,12 @@ an opaque keyset cursor.
 - `src/handler/common.rs` holds caller authentication, request context, and
   replay metadata for the gRPC handlers.
 - `src/domain` holds transfers and saga state, risk rules, the velocity
-  counter, wallet calls, the saga orchestrator, review, request validation,
-  and the TRANSFER event stream configuration.
+  counter, wallet calls, the saga orchestrator, review, review detail/audit
+  queries, request validation, and the TRANSFER event stream configuration.
 - `src/dao` holds the SQL access for transfers, saga steps, risk decisions,
   the audit log, and the outbox.
 - `db/migrations` holds the service's forward-only SQL migrations, including
-  the in-review queue partial index.
+  the in-review queue partial index and audit log read-only index/grant.
 - `src/lib.rs` exposes the layers and the transfer migrations.
 - `src/server.rs` builds the rust-micro gRPC service and the `transfer-ops`
   listener with `rust_micro::service::Service::builder()` and

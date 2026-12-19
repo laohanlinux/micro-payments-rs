@@ -90,6 +90,18 @@ WHERE transfer_id = ANY($1) AND decision = 'review'
 ORDER BY transfer_id, id DESC
 "#;
 
+const LIST_RISK_DECISIONS: &str = r#"
+SELECT * FROM risk_decisions
+WHERE transfer_id = $1
+ORDER BY id ASC
+"#;
+
+const LIST_TRANSFER_STEPS: &str = r#"
+SELECT * FROM transfer_steps
+WHERE transfer_id = $1
+ORDER BY id ASC
+"#;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow)]
 pub struct Transfer {
     pub id: Uuid,
@@ -387,6 +399,32 @@ where
 {
     sqlx::query_as::<_, ReviewReason>(LATEST_REVIEW_DECISIONS)
         .bind(transfer_ids)
+        .fetch_all(executor)
+        .await
+}
+
+pub async fn list_risk_decisions<'e, E>(
+    executor: E,
+    transfer_id: Uuid,
+) -> sqlx::Result<Vec<RiskDecision>>
+where
+    E: PgExecutor<'e>,
+{
+    sqlx::query_as::<_, RiskDecision>(LIST_RISK_DECISIONS)
+        .bind(transfer_id)
+        .fetch_all(executor)
+        .await
+}
+
+pub async fn list_transfer_steps<'e, E>(
+    executor: E,
+    transfer_id: Uuid,
+) -> sqlx::Result<Vec<TransferStep>>
+where
+    E: PgExecutor<'e>,
+{
+    sqlx::query_as::<_, TransferStep>(LIST_TRANSFER_STEPS)
+        .bind(transfer_id)
         .fetch_all(executor)
         .await
 }

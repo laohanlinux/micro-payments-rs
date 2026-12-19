@@ -90,6 +90,7 @@ describe('users and roles page', () => {
       expect(setUserRoles).toHaveBeenCalledWith('u2', ['admin', 'reviewer']),
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByRole('status')).toHaveTextContent('角色已更新');
   });
 
   it('shows field errors from the role update', async () => {

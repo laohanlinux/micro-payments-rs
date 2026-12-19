@@ -1,4 +1,13 @@
-import type { AdminUser, ReviewList, Transfer, User, UserList } from './types';
+import type {
+  AdminUser,
+  AuditList,
+  AuditSource,
+  ReviewList,
+  ReviewTransferDetail,
+  Transfer,
+  User,
+  UserList,
+} from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -200,6 +209,10 @@ export function listReviews(cursor = '', limit?: number): Promise<ReviewList> {
   return request(`/api/reviews?${params.toString()}`);
 }
 
+export function getReviewDetail(id: string): Promise<ReviewTransferDetail> {
+  return request(`/api/reviews/${encodeURIComponent(id)}`);
+}
+
 export function approveTransfer(id: string, note: string): Promise<{ transfer: Transfer }> {
   return request(`/api/reviews/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
@@ -228,4 +241,17 @@ export function setUserRoles(id: string, roles: string[]): Promise<{ user: Admin
     method: 'PUT',
     body: JSON.stringify({ roles }),
   });
+}
+
+export function listAudit(
+  source: AuditSource,
+  query = '',
+  cursor = '',
+  limit?: number,
+): Promise<AuditList> {
+  const params = new URLSearchParams({ source });
+  if (query) params.set('query', query);
+  if (cursor) params.set('cursor', cursor);
+  if (limit !== undefined) params.set('limit', String(limit));
+  return request(`/api/audit?${params.toString()}`);
 }

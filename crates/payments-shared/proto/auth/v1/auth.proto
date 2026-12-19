@@ -25,6 +25,8 @@ service AuthService {
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
   // SetUserRoles replaces a user's roles for the admin API.
   rpc SetUserRoles(SetUserRolesRequest) returns (SetUserRolesResponse);
+  // ListAuditLog returns recorded sensitive actions, newest first.
+  rpc ListAuditLog(ListAuditLogRequest) returns (ListAuditLogResponse);
 }
 
 // User is a customer's public fields.
@@ -117,4 +119,33 @@ message SetUserRolesRequest {
 
 message SetUserRolesResponse {
   AdminUser user = 1;
+}
+
+// AuditLogEntry is one sensitive action recorded by auth.
+message AuditLogEntry {
+  int64 id = 1;
+  google.protobuf.Timestamp at = 2;
+  string actor = 3;
+  string action = 4;
+  string target = 5;
+  // The action's details as a JSON object in text form.
+  string details = 6;
+  string client = 7;
+  string request_id = 8;
+  string trace_id = 9;
+}
+
+message ListAuditLogRequest {
+  // Case-insensitive substring match on actor, action, or target.
+  string query = 1;
+  // Opaque keyset cursor from the previous page.
+  string cursor = 2;
+  // Default 20, maximum 100.
+  int32 limit = 3;
+}
+
+message ListAuditLogResponse {
+  repeated AuditLogEntry entries = 1;
+  // Empty when there are no more entries.
+  string next_cursor = 2;
 }

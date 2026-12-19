@@ -33,20 +33,20 @@ export default function Users() {
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [modalError, setModalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmed = queryInput.trim();
-      setQuery((current) => {
-        if (current !== trimmed) {
-          setPageIndex(0);
-          setCursors(['']);
-        }
-        return trimmed;
-      });
+      if (trimmed !== query) {
+        setQuery(trimmed);
+        setPageIndex(0);
+        setCursors(['']);
+        setStatus(null);
+      }
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [queryInput]);
+  }, [queryInput, query]);
 
   useEffect(() => {
     let active = true;
@@ -95,6 +95,7 @@ export default function Users() {
         current.map((item) => (item.id === editing.id ? response.user : item)),
       );
       setEditing(null);
+      setStatus('角色已更新');
     } catch (caught: unknown) {
       const fieldError = (caught as { fields?: Record<string, string> }).fields?.roles;
       setModalError(fieldError ?? (caught instanceof Error ? caught.message : '保存失败'));
@@ -135,6 +136,11 @@ export default function Users() {
           刷新
         </button>
       </div>
+      {status && (
+        <p role="status" className="notice">
+          {status}
+        </p>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}

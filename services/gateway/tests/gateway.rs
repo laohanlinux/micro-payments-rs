@@ -520,6 +520,14 @@ impl AuthServiceService for FakeAuth {
     ) -> rust_micro::Result<pb::SetUserRolesResponse> {
         Ok(pb::SetUserRolesResponse::default())
     }
+
+    async fn list_audit_log(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::ListAuditLogRequest,
+    ) -> rust_micro::Result<pb::ListAuditLogResponse> {
+        Ok(pb::ListAuditLogResponse::default())
+    }
 }
 
 #[tokio::test]
@@ -1105,6 +1113,22 @@ impl TransferServiceService for FakeTransfer {
         _request: transfer_pb::ListReviewTransfersRequest,
     ) -> rust_micro::Result<transfer_pb::ListReviewTransfersResponse> {
         Ok(transfer_pb::ListReviewTransfersResponse::default())
+    }
+
+    async fn get_review_transfer_detail(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: transfer_pb::GetReviewTransferDetailRequest,
+    ) -> rust_micro::Result<transfer_pb::GetReviewTransferDetailResponse> {
+        Ok(transfer_pb::GetReviewTransferDetailResponse::default())
+    }
+
+    async fn list_audit_log(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: transfer_pb::ListAuditLogRequest,
+    ) -> rust_micro::Result<transfer_pb::ListAuditLogResponse> {
+        Ok(transfer_pb::ListAuditLogResponse::default())
     }
 }
 

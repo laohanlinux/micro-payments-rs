@@ -1,6 +1,7 @@
 //! The admin API for internal operations and risk review.
 
 pub mod app;
+pub mod audit;
 pub mod config;
 pub mod cookies;
 pub mod errors;

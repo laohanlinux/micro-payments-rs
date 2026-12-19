@@ -1,9 +1,68 @@
 //! A record of sensitive actions in the auth service's own `audit_log` table.
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
-use sqlx::PgExecutor;
+use sqlx::{FromRow, PgExecutor};
 
 use payments_shared::platform::{errors::AppError, request_context};
+
+const LIST_AUDIT: &str = r#"
+SELECT * FROM audit_log
+WHERE $1 = '' OR position(lower($1) in lower(actor || ' ' || action || ' ' || target)) > 0
+ORDER BY at DESC, id DESC
+LIMIT $2
+"#;
+
+const LIST_AUDIT_AFTER: &str = r#"
+SELECT * FROM audit_log
+WHERE ($1 = '' OR position(lower($1) in lower(actor || ' ' || action || ' ' || target)) > 0)
+  AND (at, id) < ($2, $3)
+ORDER BY at DESC, id DESC
+LIMIT $4
+"#;
+
+/// One row of the audit log, as the admin API reads it.
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct AuditLogRow {
+    pub id: i64,
+    pub at: DateTime<Utc>,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub details: Value,
+    pub client: String,
+    pub request_id: String,
+    pub trace_id: String,
+}
+
+pub async fn list_audit<'e, E>(
+    executor: E,
+    query: &str,
+    after: Option<(DateTime<Utc>, i64)>,
+    limit: i64,
+) -> sqlx::Result<Vec<AuditLogRow>>
+where
+    E: PgExecutor<'e>,
+{
+    match after {
+        Some((at, id)) => {
+            sqlx::query_as::<_, AuditLogRow>(LIST_AUDIT_AFTER)
+                .bind(query)
+                .bind(at)
+                .bind(id)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+        None => {
+            sqlx::query_as::<_, AuditLogRow>(LIST_AUDIT)
+                .bind(query)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+    }
+}
 
 /// One sensitive action.
 #[derive(Debug, Clone)]

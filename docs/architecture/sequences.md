@@ -615,3 +615,35 @@ sequenceDiagram
     AU-->>A: AdminUser
     A-->>B: 200 {user}
 ```
+
+### 8.4 审核详情与审计日志
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as 浏览器
+    participant A as admin API
+    participant AU as auth gRPC
+    participant T as transfer gRPC
+    participant DB as 各服务 DB
+
+    B->>A: GET /api/reviews/{id}
+    A->>A: 校验会话与 reviewer 角色
+    A->>T: GetReviewTransferDetail(admin mTLS + bearer token)
+    T->>DB: 查转账、risk_decisions、transfer_steps
+    DB-->>T: rows
+    T-->>A: ReviewTransferDetail
+    A-->>B: 200 {transfer, risk_decisions, steps}
+
+    B->>A: GET /api/audit?source=auth|transfer&query=&cursor=&limit=
+    A->>A: 校验会话与 admin 角色
+    alt source=auth
+        A->>AU: ListAuditLog(admin mTLS + bearer token)
+        AU->>DB: 查调用者当前 admin 角色，按 (at, id) 倒序分页
+    else source=transfer
+        A->>T: ListAuditLog(admin mTLS + bearer token)
+        T->>T: 校验 JWT admin 角色
+    end
+    DB-->>A: AuditLogEntry[]
+    A-->>B: 200 {entries, next_cursor}
+```

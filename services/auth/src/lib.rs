@@ -42,4 +42,10 @@ pub const MIGRATIONS: &[Migration] = &[
         up: include_str!("../db/migrations/000004_admin_roles.up.sql"),
         down: include_str!("../db/migrations/000004_admin_roles.down.sql"),
     },
+    Migration {
+        version: 5,
+        name: "audit_query",
+        up: include_str!("../db/migrations/000005_audit_query.up.sql"),
+        down: include_str!("../db/migrations/000005_audit_query.down.sql"),
+    },
 ];

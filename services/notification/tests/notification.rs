@@ -711,6 +711,17 @@ impl AuthServiceService for FakeAuth {
             "auth",
         ))
     }
+
+    async fn list_audit_log(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::ListAuditLogRequest,
+    ) -> rust_micro::Result<pb::ListAuditLogResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
 }
 
 #[tokio::test]

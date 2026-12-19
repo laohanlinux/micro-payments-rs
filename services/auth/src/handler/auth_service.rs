@@ -88,6 +88,24 @@ fn tokens_pb(tokens: Tokens) -> pb::Tokens {
     }
 }
 
+fn audit_entry_pb(
+    entry: crate::domain::audit::Entry,
+) -> Result<pb::AuditLogEntry, rust_micro::Error> {
+    let details = serde_json::to_string(&entry.details)
+        .map_err(|error| micro(AppError::internal(error).context("encode audit details")))?;
+    Ok(pb::AuditLogEntry {
+        id: entry.id,
+        at: Some(timestamp(entry.at)),
+        actor: entry.actor,
+        action: entry.action,
+        target: entry.target,
+        details,
+        client: entry.client,
+        request_id: entry.request_id,
+        trace_id: entry.trace_id,
+    })
+}
+
 impl AuthServiceHandler {
     async fn require_admin(&self, ctx: &Context) -> Result<Uuid, rust_micro::Error> {
         let id = caller(ctx, &self.verifier)?;
@@ -222,6 +240,29 @@ impl AuthServiceService for AuthServiceHandler {
             .map_err(micro)?;
         Ok(pb::SetUserRolesResponse {
             user: Some(admin_user_pb(updated)),
+        })
+    }
+
+    async fn list_audit_log(
+        &self,
+        ctx: Context,
+        request: pb::ListAuditLogRequest,
+    ) -> rust_micro::Result<pb::ListAuditLogResponse> {
+        self.require_admin(&ctx).await?;
+        let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+        let page = self
+            .service
+            .list_audit(&request.query, cursor, i64::from(request.limit))
+            .await
+            .map_err(micro)?;
+        let entries = page
+            .entries
+            .into_iter()
+            .map(audit_entry_pb)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(pb::ListAuditLogResponse {
+            entries,
+            next_cursor: page.next_cursor.unwrap_or_default(),
         })
     }
 }

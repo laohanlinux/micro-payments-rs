@@ -61,4 +61,10 @@ pub const MIGRATIONS: &[Migration] = &[
         up: include_str!("../db/migrations/000007_review_queue_index.up.sql"),
         down: include_str!("../db/migrations/000007_review_queue_index.down.sql"),
     },
+    Migration {
+        version: 8,
+        name: "audit_query",
+        up: include_str!("../db/migrations/000008_audit_query.up.sql"),
+        down: include_str!("../db/migrations/000008_audit_query.down.sql"),
+    },
 ];

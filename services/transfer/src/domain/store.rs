@@ -112,6 +112,35 @@ impl Store {
             .map_err(|error| AppError::internal(error).context("latest review decisions"))
     }
 
+    /// Returns a transfer's risk decisions, oldest first.
+    pub async fn risk_decisions(
+        &self,
+        transfer_id: Uuid,
+    ) -> Result<Vec<dbt::RiskDecision>, AppError> {
+        dbt::list_risk_decisions(&self.pool, transfer_id)
+            .await
+            .map_err(|error| AppError::internal(error).context("list risk decisions"))
+    }
+
+    /// Returns a transfer's saga steps, oldest first.
+    pub async fn steps(&self, transfer_id: Uuid) -> Result<Vec<dbt::TransferStep>, AppError> {
+        dbt::list_transfer_steps(&self.pool, transfer_id)
+            .await
+            .map_err(|error| AppError::internal(error).context("list transfer steps"))
+    }
+
+    /// Lists audit log entries, newest first.
+    pub async fn list_audit(
+        &self,
+        query: &str,
+        after: Option<(DateTime<Utc>, i64)>,
+        limit: i64,
+    ) -> Result<Vec<dbt::AuditLogRow>, AppError> {
+        dbt::audit::list_audit(&self.pool, query, after, limit)
+            .await
+            .map_err(|error| AppError::internal(error).context("list audit log"))
+    }
+
     /// Returns the transfer a user created with `key`, and whether it exists.
     pub async fn get_by_key(&self, user: Uuid, key: &str) -> Result<Option<Transfer>, AppError> {
         let row = dbt::get_transfer_by_key(
