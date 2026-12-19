@@ -63,16 +63,22 @@ micro describe gateway --json
 - Architecture: https://github.com/rust-infra/rust-micro/blob/main/docs/ARCHITECTURE.md
 - Examples: https://github.com/rust-infra/rust-micro/tree/main/examples
 
-## Checkpoint
+## Auto Memory
 
-- 2026-12-19: Wallet gRPC migration and service reorganization. `WalletService`
-  now serves create/get/balance/deposit/transfer/entries/statement/FX quotes
-  and conversions; the gateway reaches wallet only over gRPC and preserves the
-  public JSON/CSV responses, including `Idempotent-Replayed`. The wallet domain
-  moved from `crates/micro-payments-rs` into `services/wallet` with `handler`
-  (`WalletService` and `HoldService`), `domain`, and `dao` layers. The public
-  wallet HTTP API is removed; `wallet-web` became `wallet-ops` for probes,
-  metrics, debug, and the internal trial balance. Verified with `cargo fmt`,
-  `cargo clippy --workspace --all-targets -- -D warnings`, and
-  `cargo test --workspace`; database-backed tests skip without
-  `MICRO_PAYMENTS_TEST_DATABASE_URL`.
+Record checkpoints in Auto Memory promptly; do not wait for the user to ask.
+Store them in Auto Memory's configured checkpoint folder and include what
+changed, affected files, branch/commit, verification commands and results,
+open risks, and the exact resume command.
+
+Checkpoint at least when:
+
+- a migration, feature, or review fix reaches a verifiable milestone;
+- before a risky refactor, handoff, long pause, commit, push, or when the
+  conversation is getting long;
+- after a decision changes a public API or wire behavior, or is likely to be
+  revisited;
+- before switching tasks or ending a long session.
+
+Keep durable repository rules in this file or checked-in docs, not only in
+Auto Memory. If Auto Memory is unavailable, say so instead of inventing a
+checkpoint.
