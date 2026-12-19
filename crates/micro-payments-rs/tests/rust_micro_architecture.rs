@@ -1,24 +1,12 @@
 //! Coverage for the rust-micro service runtime: registry discovery, JSON RPC
 //! over the gRPC transport, handler wrappers, and web service hosting.
 
-mod common;
-use common::Signer;
-
 use std::{sync::Arc, time::Duration};
 
-use axum::{
-    Router,
-    body::Body,
-    extract::ConnectInfo,
-    http::{Request, StatusCode},
-    routing::{get, post},
-};
-use base64::Engine as _;
-use chrono::Utc;
+use axum::{Router, extract::ConnectInfo, http::StatusCode, routing::get};
 use micro_payments_rs::{
-    gateway::{self, GatewayConfig},
     notification::{AuthRpcUsers, Users as _, is_permanent},
-    platform::{authn::Verifier, errors::AppError, micro},
+    platform::{errors::AppError, micro},
     proto::generated::{
         auth::v1 as pb,
         services::{AuthServiceClient, AuthServiceService, register_auth_service},
@@ -30,7 +18,6 @@ use rust_micro::{
     service::Service as MicroService,
 };
 use serde::{Deserialize, Serialize};
-use tower::ServiceExt as _;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,58 +220,6 @@ async fn web_service_stop_finishes_in_flight_requests() {
     service.stop().await.unwrap();
     assert_eq!(request.await.unwrap(), "finished");
     release_task.await.unwrap();
-}
-
-#[tokio::test]
-async fn gateway_http_proxy_resolves_services_through_the_registry() {
-    let registry = Arc::new(MemoryRegistry::new());
-    let upstream = Router::new().route(
-        "/v1/transfers",
-        post(|| async { (StatusCode::OK, "from registry") }),
-    );
-    let service = micro::web_service(
-        "transfer",
-        "1.0.0",
-        "127.0.0.1:0",
-        upstream,
-        registry.clone(),
-    );
-    service.start().await.unwrap();
-    let signer = Signer::from_pem(&key_pem(), Duration::from_secs(900)).unwrap();
-    let verifier = Verifier::from_public_key(signer.public_key()).unwrap();
-    let auth_token = signer.issue(Uuid::new_v4(), Utc::now(), &[]).unwrap();
-
-    let gateway = gateway::new(GatewayConfig {
-        transfers: Some("http://127.0.0.1:1".parse().unwrap()),
-        registry: Some(registry as Arc<dyn Registry>),
-        verifier: Some(verifier),
-        ..Default::default()
-    });
-    let response = gateway
-        .oneshot(
-            Request::post("/v1/transfers")
-                .header("authorization", format!("Bearer {auth_token}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    assert_eq!(&body[..], b"from registry");
-    service.stop().await.unwrap();
-}
-
-fn key_pem() -> Vec<u8> {
-    let mut der = vec![
-        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
-        0x20,
-    ];
-    der.extend(std::iter::repeat_n(7_u8, 32));
-    let body = base64::engine::general_purpose::STANDARD.encode(der);
-    format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n").into_bytes()
 }
 
 struct FakeAuth {

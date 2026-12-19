@@ -1,8 +1,8 @@
 # AGENTS.md
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service `transfer`
-in the `micro-payments-rs` workspace. Shared domain and platform code lives in
-`crates/micro-payments-rs`.
+in the `micro-payments-rs` workspace. Shared platform code and proto contracts
+live in `crates/micro-payments-rs`; the transfer domain lives here.
 
 ## Commands
 
@@ -12,18 +12,43 @@ cargo test -p transfer
 cargo run -p transfer
 ```
 
-The HTTP listener registers as `transfer`. With the `micro` CLI:
+The service exposes `TransferService` (transfers and review verdicts) over mTLS
+gRPC from `proto/transfer/v1/transfer.proto`, and serves probes, metrics, and
+debug endpoints as `transfer-ops`. With the `micro` CLI:
 
 ```bash
 micro describe transfer --json
+micro describe transfer-ops --json
 ```
+
+The generated RPC stubs use protobuf payloads; use the typed client in
+`transfer::handler` (`TransferServiceClient`) for calls. `micro call` sends JSON
+payloads, while these generated handlers decode protobuf.
+
+Over mTLS, `TransferService.CreateTransfer` and `TransferService.GetTransfer`
+accept client certificates from `gateway`, and only `ops` may call
+`TransferService.ApproveTransfer` or `TransferService.RejectTransfer`. The
+review methods also require a bearer token with the `reviewer` role.
 
 ## Structure
 
-- `src/service.rs` builds the `transfer` listener with
+- `src/handler/transfer_service.rs` implements `TransferService` and registers
+  its generated handlers.
+- `src/handler/common.rs` holds caller authentication, request context, and
+  replay metadata for the gRPC handlers.
+- `src/domain` holds transfers and saga state, risk rules, the velocity
+  counter, wallet calls, the saga orchestrator, review, and request
+  validation.
+- `src/dao` holds the SQL access for transfers, saga steps, risk decisions,
+  and the outbox.
+- `src/lib.rs` exposes the layers and the transfer migrations.
+- `src/server.rs` builds the rust-micro gRPC service and the `transfer-ops`
+  listener with `rust_micro::service::Service::builder()` and
   `rust_micro::web::Service`.
 - `src/main.rs` wires configuration, PostgreSQL, JetStream, the wallet gRPC
-  client, the orchestrator, the outbox relay, and graceful shutdown.
+  client, the saga orchestrator, the outbox relay, and graceful shutdown.
+- `tests/transfer.rs` covers config, the domain, gRPC handlers, and DAO
+  queries.
 
 ## Rules
 

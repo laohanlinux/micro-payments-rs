@@ -4,10 +4,7 @@
 
 use std::{error::Error, time::Duration};
 
-use micro_payments_rs::{
-    platform::{config::LogFormat, runtime},
-    webhook,
-};
+use micro_payments_rs::platform::{config::LogFormat, runtime};
 use tracing::Level;
 
 #[tokio::main]

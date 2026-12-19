@@ -4,10 +4,11 @@ pub mod auth;
 pub mod config;
 pub mod cors;
 pub mod errors;
-pub mod proxy;
 pub mod ratelimit;
 pub mod router;
+pub mod transfer;
 pub mod wallet;
+pub mod webhook;
 
 pub use config::Config;
 pub use errors::from_rpc;

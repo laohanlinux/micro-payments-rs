@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use reqwest::Url;
 use tracing::Level;
 
 pub use crate::platform::config::LogFormat;
@@ -25,18 +24,10 @@ pub struct Config {
     pub origins: Vec<String>,
     pub trust_proxy: bool,
     pub auth_addr: String,
-    pub transfer_url: Url,
-    pub webhook_url: Url,
+    pub transfer_addr: String,
+    pub webhook_addr: String,
     pub tls_dir: String,
     pub internal_addr: String,
-}
-
-fn parse_url(value: &str) -> Result<Url, InvalidValue> {
-    value.parse().map_err(|_| InvalidValue)
-}
-
-fn default_url(value: &str) -> Url {
-    Url::parse(value).expect("the default URL is valid")
 }
 
 pub fn load<F: Fn(&str) -> Option<String>>(env: &mut Env<F>) -> Result<Config, ConfigError> {
@@ -86,16 +77,8 @@ pub fn load<F: Fn(&str) -> Option<String>>(env: &mut Env<F>) -> Result<Config, C
         origins,
         trust_proxy: env.bool("GATEWAY_TRUST_PROXY", false),
         auth_addr: env.string("GATEWAY_AUTH_ADDR", "dns:///localhost:9082"),
-        transfer_url: env.parse(
-            "GATEWAY_TRANSFER_URL",
-            default_url("http://localhost:8083"),
-            parse_url,
-        ),
-        webhook_url: env.parse(
-            "GATEWAY_WEBHOOK_URL",
-            default_url("http://localhost:8085"),
-            parse_url,
-        ),
+        transfer_addr: env.string("GATEWAY_TRANSFER_ADDR", "dns:///localhost:9083"),
+        webhook_addr: env.string("GATEWAY_WEBHOOK_ADDR", "dns:///localhost:9085"),
         tls_dir: env.string("GATEWAY_TLS_DIR", "secrets/tls/gateway"),
         internal_addr: env.string("GATEWAY_INTERNAL_ADDR", ":9088"),
     };

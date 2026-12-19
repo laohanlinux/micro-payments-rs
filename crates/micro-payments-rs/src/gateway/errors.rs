@@ -30,6 +30,14 @@ pub fn upstream_unavailable() -> AppError {
 /// Turns a rust-micro service error into the HTTP error a client sees.
 pub fn from_rpc(error: rust_micro::Error) -> AppError {
     match error.code {
+        400 => {
+            let code = if error.detail.contains("Idempotency-Key") {
+                "idempotency_key_required"
+            } else {
+                "bad_request"
+            };
+            AppError::request(400, code, error.detail)
+        }
         401 => AppError::request(401, "unauthenticated", error.detail),
         403 => AppError::request(403, "forbidden", error.detail),
         404 => AppError::request(404, "not_found", error.detail),

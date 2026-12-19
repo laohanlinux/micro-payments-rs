@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+// Version 1 of the transfer API for our other services. A breaking change
+// means a new package, transfer.v2, served next to this one until every client
+// has moved.
+package transfer.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// TransferService is the transfer API for the gateway and the risk team's
+// review tool. Clients outside the cluster use the REST API, through the
+// gateway.
+service TransferService {
+  // CreateTransfer starts a transfer saga, once per idempotency key.
+  rpc CreateTransfer(CreateTransferRequest) returns (CreateTransferResponse);
+  // GetTransfer returns one of the caller's transfers.
+  rpc GetTransfer(GetTransferRequest) returns (GetTransferResponse);
+  // ApproveTransfer lets a reviewer approve a transfer in review.
+  rpc ApproveTransfer(ApproveTransferRequest) returns (ApproveTransferResponse);
+  // RejectTransfer lets a reviewer reject a transfer in review.
+  rpc RejectTransfer(RejectTransferRequest) returns (RejectTransferResponse);
+}
+
+// Transfer is money moving between two wallets, and where it is in its saga.
+message Transfer {
+  string id = 1;
+  string from_wallet_id = 2;
+  string to_wallet_id = 3;
+  int64 amount = 4;
+  string currency = 5;
+  // pending, in_review, funds_held, completed, compensating, failed or reversed
+  string state = 6;
+  string failure_reason = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message CreateTransferRequest {
+  // Chosen by the caller, 1 to 255 characters. Send the same key again to
+  // retry safely.
+  string idempotency_key = 1;
+  string from_wallet_id = 2;
+  string to_wallet_id = 3;
+  int64 amount = 4;
+  // A three-letter ISO 4217 code, like USD.
+  string currency = 5;
+}
+
+message CreateTransferResponse {
+  Transfer transfer = 1;
+}
+
+message GetTransferRequest {
+  string transfer_id = 1;
+}
+
+message GetTransferResponse {
+  Transfer transfer = 1;
+}
+
+message ApproveTransferRequest {
+  string transfer_id = 1;
+  // Why, for whoever reads it next.
+  string note = 2;
+}
+
+message ApproveTransferResponse {
+  Transfer transfer = 1;
+}
+
+message RejectTransferRequest {
+  string transfer_id = 1;
+  // Why, for whoever reads it next.
+  string note = 2;
+}
+
+message RejectTransferResponse {
+  Transfer transfer = 1;
+}

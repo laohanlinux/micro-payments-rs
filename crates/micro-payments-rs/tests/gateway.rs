@@ -7,19 +7,17 @@ use std::{
     collections::BTreeMap,
     net::SocketAddr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicI32, Ordering},
     },
     time::Duration,
 };
 
 use axum::{
-    Router,
     body::Body,
     extract::ConnectInfo,
     http::{Request, StatusCode, header},
     response::Response,
-    routing::any,
 };
 use base64::Engine as _;
 use chrono::Utc;
@@ -30,10 +28,14 @@ use micro_payments_rs::{
     proto::generated::{
         auth::v1 as pb,
         services::{
-            AuthServiceClient, AuthServiceService, WalletServiceClient, WalletServiceService,
-            register_auth_service, register_wallet_service,
+            AuthServiceClient, AuthServiceService, TransferServiceClient, TransferServiceService,
+            WalletServiceClient, WalletServiceService, WebhookServiceClient, WebhookServiceService,
+            register_auth_service, register_transfer_service, register_wallet_service,
+            register_webhook_service,
         },
+        transfer::v1 as transfer_pb,
         wallet::v1 as wallet_pb,
+        webhook::v1 as webhook_pb,
     },
 };
 use rust_micro::{
@@ -63,8 +65,8 @@ fn config_has_the_go_defaults() {
     assert_eq!(config.origins, ["http://localhost:5173"]);
     assert!(!config.trust_proxy);
     assert_eq!(config.auth_addr, "dns:///localhost:9082");
-    assert_eq!(config.transfer_url.as_str(), "http://localhost:8083/");
-    assert_eq!(config.webhook_url.as_str(), "http://localhost:8085/");
+    assert_eq!(config.transfer_addr, "dns:///localhost:9083");
+    assert_eq!(config.webhook_addr, "dns:///localhost:9085");
     assert_eq!(config.tls_dir, "secrets/tls/gateway");
     assert_eq!(config.internal_addr, ":9088");
 }
@@ -153,6 +155,15 @@ fn service_errors_map_to_http_contracts() {
             rust_micro::Error::with_code("wallet", 504, "slow"),
             504,
             "upstream_timeout",
+        ),
+        (
+            rust_micro::Error::with_code(
+                "transfer",
+                400,
+                "requests that move money need an Idempotency-Key header, of 1 to 255 characters",
+            ),
+            400,
+            "idempotency_key_required",
         ),
         (
             rust_micro::Error::with_code("wallet", 500, "boom"),
@@ -350,98 +361,11 @@ async fn read_body(response: Response) -> Value {
 }
 
 #[tokio::test]
-async fn proxy_forwards_request_id_and_client_address() {
-    let upstream = Router::new().route(
-        "/v1/transfers/abc",
-        any(|headers: axum::http::HeaderMap| async move {
-            let request_id = headers
-                .get("x-request-id")
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("")
-                .to_owned();
-            let forwarded = headers
-                .get("x-forwarded-for")
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("")
-                .to_owned();
-            (
-                StatusCode::OK,
-                [
-                    ("got-request-id", request_id),
-                    ("got-forwarded-for", forwarded),
-                ],
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        axum::serve(listener, upstream).await.unwrap();
-    });
+async fn private_routes_require_auth_and_limit_bodies() {
     let gateway = gateway::new(GatewayConfig {
-        transfers: Some(format!("http://{addr}").parse().unwrap()),
         verifier: Some(verifier()),
         ..Default::default()
     });
-    let auth_token = token(Uuid::new_v4());
-
-    let mut request = Request::builder()
-        .method("GET")
-        .uri("/v1/transfers/abc")
-        .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
-        .header("x-request-id", "req-42")
-        .header("x-forwarded-for", "6.6.6.6")
-        .body(Body::empty())
-        .unwrap();
-    request.extensions_mut().insert(ConnectInfo(
-        "203.0.113.7:51234".parse::<SocketAddr>().unwrap(),
-    ));
-    let response = gateway.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers().get("got-request-id").unwrap(), "req-42");
-    assert_eq!(
-        response.headers().get("got-forwarded-for").unwrap(),
-        "203.0.113.7"
-    );
-    let ids: Vec<_> = response.headers().get_all("x-request-id").iter().collect();
-    assert_eq!(ids.len(), 1);
-    assert_eq!(ids[0], "req-42");
-    assert_eq!(
-        response.headers().get("x-content-type-options").unwrap(),
-        "nosniff"
-    );
-    server.abort();
-}
-
-#[tokio::test]
-async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
-    let upstream = Router::new().route(
-        "/v1/transfers/abc",
-        any(|headers: axum::http::HeaderMap| async move {
-            let auth = headers
-                .get(header::AUTHORIZATION)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("");
-            (
-                StatusCode::OK,
-                [(header::CONTENT_TYPE, "application/json")],
-                json!({"auth": auth, "transfers": []}).to_string(),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        axum::serve(listener, upstream).await.unwrap();
-    });
-    let gateway = gateway::new(GatewayConfig {
-        transfers: Some(format!("http://{addr}").parse().unwrap()),
-        verifier: Some(verifier()),
-        ..Default::default()
-    });
-    let user = Uuid::new_v4();
-    let auth_token = token(user);
-
     let anonymous = gateway
         .clone()
         .oneshot(
@@ -458,24 +382,7 @@ async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
         "Bearer"
     );
 
-    let transfers = gateway
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/v1/transfers/abc")
-                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(transfers.status(), StatusCode::OK);
-    let body = read_body(transfers).await;
-    assert_eq!(body["transfers"], json!([]));
-    assert_eq!(body["auth"], format!("Bearer {auth_token}"));
-
     let oversized = gateway
-        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -490,8 +397,6 @@ async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
         read_body(oversized).await["error"]["code"],
         "body_too_large"
     );
-
-    server.abort();
 }
 
 struct FakeAuth;
@@ -1020,6 +925,623 @@ async fn gateway_wallet_entries_statements_and_fx_translate_proto() {
     );
     let body = read_body(converted).await;
     assert_eq!(body["transaction_id"], "tx-2");
+
+    rpc.stop().await.unwrap();
+}
+
+struct TransferSeen {
+    authorization: String,
+    request_id: String,
+    deadline_bounded: bool,
+}
+
+struct FakeTransfer {
+    seen: Arc<Mutex<TransferSeen>>,
+}
+
+fn fake_transfer() -> (Arc<FakeTransfer>, Arc<Mutex<TransferSeen>>) {
+    let seen = Arc::new(Mutex::new(TransferSeen {
+        authorization: String::new(),
+        request_id: String::new(),
+        deadline_bounded: false,
+    }));
+    (
+        Arc::new(FakeTransfer {
+            seen: Arc::clone(&seen),
+        }),
+        seen,
+    )
+}
+
+fn transfer_error(error: AppError) -> rust_micro::Error {
+    error.to_micro_error("transfer")
+}
+
+fn transfer_message(
+    id: &str,
+    from: &str,
+    to: &str,
+    amount: i64,
+    currency: &str,
+    state: &str,
+    failure_reason: &str,
+) -> transfer_pb::Transfer {
+    transfer_pb::Transfer {
+        id: id.to_owned(),
+        from_wallet_id: from.to_owned(),
+        to_wallet_id: to.to_owned(),
+        amount,
+        currency: currency.to_owned(),
+        state: state.to_owned(),
+        failure_reason: failure_reason.to_owned(),
+        created_at: Some(prost_types::Timestamp {
+            seconds: 1_700_000_000,
+            nanos: 0,
+        }),
+        updated_at: Some(prost_types::Timestamp {
+            seconds: 1_700_000_100,
+            nanos: 0,
+        }),
+    }
+}
+
+#[rust_micro::async_trait]
+impl TransferServiceService for FakeTransfer {
+    async fn create_transfer(
+        &self,
+        ctx: rust_micro::Context,
+        request: transfer_pb::CreateTransferRequest,
+    ) -> rust_micro::Result<transfer_pb::CreateTransferResponse> {
+        {
+            let mut seen = self.seen.lock().unwrap();
+            seen.authorization = ctx.value("authorization").unwrap_or("").to_owned();
+            seen.request_id = ctx.value("x-request-id").unwrap_or("").to_owned();
+            seen.deadline_bounded = ctx
+                .remaining()
+                .is_some_and(|remaining| remaining <= Duration::from_secs(5));
+        }
+        if request.currency == "bad" {
+            let mut fields = BTreeMap::new();
+            fields.insert("currency".to_owned(), "must be a currency code".to_owned());
+            return Err(transfer_error(AppError::validation(fields)));
+        }
+        if request.idempotency_key == "replay" {
+            ctx.set_response_value("Idempotent-Replayed", "true");
+        }
+        let id = ctx
+            .value("x-request-id")
+            .filter(|value| !value.is_empty())
+            .unwrap_or("transfer-1")
+            .to_owned();
+        Ok(transfer_pb::CreateTransferResponse {
+            transfer: Some(transfer_message(
+                &id,
+                &request.from_wallet_id,
+                &request.to_wallet_id,
+                request.amount,
+                &request.currency,
+                "pending",
+                "",
+            )),
+        })
+    }
+
+    async fn get_transfer(
+        &self,
+        _ctx: rust_micro::Context,
+        request: transfer_pb::GetTransferRequest,
+    ) -> rust_micro::Result<transfer_pb::GetTransferResponse> {
+        if request.transfer_id == "missing" {
+            return Err(transfer_error(AppError::not_found_message(
+                "transfer not found",
+            )));
+        }
+        Ok(transfer_pb::GetTransferResponse {
+            transfer: Some(transfer_message(
+                &request.transfer_id,
+                "from-wallet",
+                "to-wallet",
+                1500,
+                "USD",
+                "in_review",
+                "review_rejected",
+            )),
+        })
+    }
+
+    async fn approve_transfer(
+        &self,
+        _ctx: rust_micro::Context,
+        request: transfer_pb::ApproveTransferRequest,
+    ) -> rust_micro::Result<transfer_pb::ApproveTransferResponse> {
+        Ok(transfer_pb::ApproveTransferResponse {
+            transfer: Some(transfer_message(
+                &request.transfer_id,
+                "from-wallet",
+                "to-wallet",
+                1500,
+                "USD",
+                "funds_held",
+                "",
+            )),
+        })
+    }
+
+    async fn reject_transfer(
+        &self,
+        _ctx: rust_micro::Context,
+        request: transfer_pb::RejectTransferRequest,
+    ) -> rust_micro::Result<transfer_pb::RejectTransferResponse> {
+        Ok(transfer_pb::RejectTransferResponse {
+            transfer: Some(transfer_message(
+                &request.transfer_id,
+                "from-wallet",
+                "to-wallet",
+                1500,
+                "USD",
+                "compensating",
+                "review_rejected",
+            )),
+        })
+    }
+}
+
+fn micro_service(name: &'static str) -> MicroService {
+    MicroService::builder()
+        .name(name)
+        .registry(Arc::new(MemoryRegistry::new()))
+        .transport(Arc::new(MemoryTransport::new()))
+        .broker(Arc::new(MemoryBroker::new()))
+        .from_config(MicroConfig {
+            server_address: "127.0.0.1:0".to_owned(),
+            ..MicroConfig::default()
+        })
+        .build()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn gateway_transfer_routes_translate_rust_micro_grpc() {
+    let (fake, seen) = fake_transfer();
+    let rpc = micro_service("transfer");
+    register_transfer_service(rpc.server(), fake).unwrap();
+    rpc.start().await.unwrap();
+    let client = TransferServiceClient::new(rpc.client().clone(), "transfer");
+    let gateway = gateway::new(GatewayConfig {
+        transfer: Some(client),
+        verifier: Some(verifier()),
+        ..Default::default()
+    });
+    let user = Uuid::new_v4();
+    let auth_token = token(user);
+    let from = "11111111-1111-4111-8111-111111111111";
+    let to = "22222222-2222-4222-8222-222222222222";
+    let request_body = json!({
+        "from": from,
+        "to": to,
+        "amount": 1500,
+        "currency": "USD",
+    });
+
+    let created = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/transfers")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .header("idempotency-key", "transfer-1")
+                .header("x-request-id", "req-42")
+                .body(Body::from(request_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        created.headers().get(header::LOCATION).unwrap(),
+        "/v1/transfers/req-42"
+    );
+    assert!(created.headers().get("Idempotent-Replayed").is_none());
+    let body = read_body(created).await;
+    assert_eq!(body["id"], "req-42");
+    assert_eq!(body["from"], from);
+    assert_eq!(body["to"], to);
+    assert_eq!(body["amount"], 1500);
+    assert_eq!(body["currency"], "USD");
+    assert_eq!(body["state"], "pending");
+    assert!(body.get("failure_reason").is_none());
+    assert_eq!(body["created_at"], "2023-11-14T22:13:20Z");
+    assert_eq!(body["updated_at"], "2023-11-14T22:15:00Z");
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.authorization, format!("Bearer {auth_token}"));
+        assert_eq!(seen.request_id, "req-42");
+        assert!(seen.deadline_bounded);
+    }
+
+    let replay = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/transfers")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .header("idempotency-key", "replay")
+                .body(Body::from(request_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::ACCEPTED);
+    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
+
+    let missing_key = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/transfers")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::from(request_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_key.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        read_body(missing_key).await["error"]["code"],
+        "idempotency_key_required"
+    );
+
+    let invalid = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/transfers")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .header("idempotency-key", "transfer-2")
+                .body(Body::from(
+                    json!({
+                        "from": from,
+                        "to": to,
+                        "amount": 1500,
+                        "currency": "bad",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = read_body(invalid).await;
+    assert_eq!(body["error"]["fields"]["currency"], "is invalid");
+
+    let got = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/transfers/req-42")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.status(), StatusCode::OK);
+    let body = read_body(got).await;
+    assert_eq!(body["id"], "req-42");
+    assert_eq!(body["state"], "in_review");
+    assert_eq!(body["failure_reason"], "review_rejected");
+
+    let missing = gateway
+        .oneshot(
+            Request::builder()
+                .uri("/v1/transfers/missing")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(read_body(missing).await["error"]["code"], "not_found");
+
+    rpc.stop().await.unwrap();
+}
+
+fn webhook_error(error: AppError) -> rust_micro::Error {
+    error.to_micro_error("webhook")
+}
+
+fn webhook_timestamp() -> prost_types::Timestamp {
+    prost_types::Timestamp {
+        seconds: 1_700_000_000,
+        nanos: 0,
+    }
+}
+
+struct FakeWebhook;
+
+#[rust_micro::async_trait]
+impl WebhookServiceService for FakeWebhook {
+    async fn create_endpoint(
+        &self,
+        _ctx: rust_micro::Context,
+        request: webhook_pb::CreateEndpointRequest,
+    ) -> rust_micro::Result<webhook_pb::CreateEndpointResponse> {
+        if request.url == "bad" {
+            let mut fields = BTreeMap::new();
+            fields.insert("url".to_owned(), "must be an absolute URL".to_owned());
+            fields.insert(
+                "event_types".to_owned(),
+                "must list one or more event types".to_owned(),
+            );
+            return Err(webhook_error(AppError::validation(fields)));
+        }
+        Ok(webhook_pb::CreateEndpointResponse {
+            endpoint: Some(webhook_pb::WebhookEndpoint {
+                id: "ep-1".to_owned(),
+                user_id: "user-1".to_owned(),
+                url: request.url,
+                event_types: request.event_types,
+                secret: "whsec_test".to_owned(),
+                created_at: Some(webhook_timestamp()),
+            }),
+        })
+    }
+
+    async fn list_endpoints(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: webhook_pb::ListEndpointsRequest,
+    ) -> rust_micro::Result<webhook_pb::ListEndpointsResponse> {
+        Ok(webhook_pb::ListEndpointsResponse {
+            endpoints: vec![webhook_pb::EndpointSummary {
+                id: "ep-1".to_owned(),
+                url: "https://example.com/hook".to_owned(),
+                event_types: vec!["transfer.completed.v1".to_owned()],
+                created_at: Some(webhook_timestamp()),
+            }],
+        })
+    }
+
+    async fn delete_endpoint(
+        &self,
+        _ctx: rust_micro::Context,
+        request: webhook_pb::DeleteEndpointRequest,
+    ) -> rust_micro::Result<webhook_pb::DeleteEndpointResponse> {
+        if request.endpoint_id == "missing" {
+            return Err(webhook_error(AppError::not_found_message(
+                "webhook endpoint not found",
+            )));
+        }
+        Ok(webhook_pb::DeleteEndpointResponse {})
+    }
+
+    async fn list_deliveries(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: webhook_pb::ListDeliveriesRequest,
+    ) -> rust_micro::Result<webhook_pb::ListDeliveriesResponse> {
+        Ok(webhook_pb::ListDeliveriesResponse {
+            deliveries: vec![webhook_pb::DeliverySummary {
+                id: "delivery-1".to_owned(),
+                event_id: "event-1".to_owned(),
+                event_type: "transfer.completed.v1".to_owned(),
+                state: "failed".to_owned(),
+                attempts: 2,
+                last_status: 500,
+                last_error: "receiver answered 500".to_owned(),
+                last_response_ms: 42,
+                next_attempt_at: Some(webhook_timestamp()),
+                created_at: Some(webhook_timestamp()),
+            }],
+        })
+    }
+
+    async fn replay_delivery(
+        &self,
+        _ctx: rust_micro::Context,
+        request: webhook_pb::ReplayDeliveryRequest,
+    ) -> rust_micro::Result<webhook_pb::ReplayDeliveryResponse> {
+        if request.delivery_id == "missing" {
+            return Err(webhook_error(AppError::not_found_message(
+                "webhook delivery not found",
+            )));
+        }
+        Ok(webhook_pb::ReplayDeliveryResponse {
+            id: request.delivery_id,
+            state: "pending".to_owned(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn gateway_webhook_routes_translate_rust_micro_grpc() {
+    let rpc = micro_service("webhook");
+    register_webhook_service(rpc.server(), Arc::new(FakeWebhook)).unwrap();
+    rpc.start().await.unwrap();
+    let client = WebhookServiceClient::new(rpc.client().clone(), "webhook");
+    let gateway = gateway::new(GatewayConfig {
+        webhook: Some(client),
+        verifier: Some(verifier()),
+        ..Default::default()
+    });
+    let auth_token = token(Uuid::new_v4());
+
+    let created = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/webhooks/endpoints")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::from(
+                    json!({
+                        "url": "https://example.com/hook",
+                        "event_types": ["transfer.completed.v1"],
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let body = read_body(created).await;
+    assert_eq!(body["id"], "ep-1");
+    assert_eq!(body["user_id"], "user-1");
+    assert_eq!(body["url"], "https://example.com/hook");
+    assert_eq!(body["event_types"][0], "transfer.completed.v1");
+    assert_eq!(body["secret"], "whsec_test");
+    assert_eq!(body["created_at"], "2023-11-14T22:13:20Z");
+
+    let bad = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/webhooks/endpoints")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::from(
+                    json!({"url": "bad", "event_types": []}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = read_body(bad).await;
+    assert_eq!(body["error"]["fields"]["url"], "is invalid");
+    assert_eq!(body["error"]["fields"]["event_types"], "is invalid");
+
+    let listed = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/webhooks/endpoints")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = read_body(listed).await;
+    assert_eq!(body["endpoints"][0]["id"], "ep-1");
+    assert_eq!(body["endpoints"][0]["url"], "https://example.com/hook");
+    assert!(body["endpoints"][0].get("secret").is_none());
+
+    let deliveries = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/webhooks/deliveries?endpoint=11111111-1111-4111-8111-111111111111")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(deliveries.status(), StatusCode::OK);
+    let body = read_body(deliveries).await;
+    assert_eq!(body["deliveries"][0]["id"], "delivery-1");
+    assert_eq!(body["deliveries"][0]["event_id"], "event-1");
+    assert_eq!(body["deliveries"][0]["state"], "failed");
+    assert_eq!(body["deliveries"][0]["attempts"], 2);
+    assert_eq!(body["deliveries"][0]["last_status"], 500);
+    assert_eq!(body["deliveries"][0]["last_response_ms"], 42);
+    assert_eq!(body["deliveries"][0]["created_at"], "2023-11-14T22:13:20Z");
+
+    let bad_query = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/webhooks/deliveries?endpoint=nope")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_query.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        read_body(bad_query).await["error"]["fields"]["endpoint"],
+        "must be the ID of one of your endpoints"
+    );
+
+    let replayed = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/webhooks/deliveries/delivery-1/replay")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed.status(), StatusCode::ACCEPTED);
+    let body = read_body(replayed).await;
+    assert_eq!(body["id"], "delivery-1");
+    assert_eq!(body["state"], "pending");
+
+    let deleted = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/v1/webhooks/endpoints/ep-1")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    let bytes = deleted.into_body().collect().await.unwrap().to_bytes();
+    assert!(bytes.is_empty());
+
+    let missing_delete = gateway
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/v1/webhooks/endpoints/missing")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_delete.status(), StatusCode::NOT_FOUND);
+    let body = read_body(missing_delete).await;
+    assert_eq!(body["error"]["message"], "webhook endpoint not found");
+
+    let missing_replay = gateway
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/webhooks/deliveries/missing/replay")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_replay.status(), StatusCode::NOT_FOUND);
+    let body = read_body(missing_replay).await;
+    assert_eq!(body["error"]["message"], "webhook delivery not found");
 
     rpc.stop().await.unwrap();
 }

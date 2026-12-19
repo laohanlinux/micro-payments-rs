@@ -1,7 +1,5 @@
-//! The transfer service binary: HTTP API, the saga orchestrator, and the
-//! outbox relay.
-
-mod service;
+//! The transfer service binary: the saga orchestrator, the outbox relay, and
+//! the gRPC API for the gateway and review tool.
 
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
@@ -21,12 +19,16 @@ use micro_payments_rs::{
         telemetry::{self, Options},
     },
     proto::generated::services::HoldServiceClient,
-    transfer::{
-        self, Engine, HoldServiceWallet, Orchestrator, RiskScreener, Store, Velocity, Wallet,
-        WalletInfo, risk,
-    },
 };
 use tokio::sync::watch;
+use transfer::{
+    self, config,
+    domain::{
+        Engine, HoldServiceWallet, Orchestrator, RiskScreener, Service, Store, Velocity, Wallet,
+        WalletInfo, risk,
+    },
+    server,
+};
 
 #[tokio::main]
 async fn main() {
@@ -38,7 +40,7 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let mut env = Env::from_env();
-    let config = match transfer::config::load(&mut env) {
+    let config = match config::load(&mut env) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("transfer: {error}");
@@ -57,7 +59,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: service::NAME.to_owned(),
+        service: server::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -75,7 +77,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let nats_client = nats::connect(&config.nats_url, service::NAME).await?;
+    let nats_client = nats::connect(&config.nats_url, server::NAME).await?;
     let jetstream = async_nats::jetstream::new(nats_client.clone());
     nats::ensure_stream(
         &jetstream,
@@ -129,23 +131,40 @@ async fn run() -> Result<(), Box<dyn Error>> {
     ));
     let orchestrator = Arc::new(Orchestrator::new(store.clone(), wallet, screener));
     let wake = orchestrator.wake_callback();
-    let handler =
-        transfer::http::Handler::new(store.clone(), wake, verifier).with_wallet(wallet_info);
+    let service = Service::new(store, wake).with_wallet(wallet_info);
 
     let probes = Probes::new(BTreeMap::from([(
         "postgres".to_owned(),
         health::postgres_check(pool.clone()),
     )]));
     let router = metrics::instrument(http::observability(
-        handler
+        probes
+            .clone()
             .router()
-            .merge(probes.clone().router())
             .merge(metrics::router())
             .merge(mtls::allow_router(
-                debug::router(service::NAME, env!("CARGO_PKG_VERSION")),
+                debug::router(server::NAME, env!("CARGO_PKG_VERSION")),
                 &["ops"],
             )),
     ));
+
+    // rust-micro gRPC server for the gateway and the review tool, over mTLS.
+    // Only the gateway may call the public API, and only ops may review.
+    let rpc = server::rpc(
+        &micro_config,
+        &config.grpc_addr,
+        registry.clone(),
+        micro::grpc_server_transport(Some(&credentials)),
+        service,
+        verifier,
+    )?;
+    rpc.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("transfer rpc start"))?;
+    tracing::info!(
+        addr = %rpc.server().address().unwrap_or_default(),
+        "grpc server listening"
+    );
 
     let (stop_tx, stop_rx) = watch::channel(false);
 
@@ -184,25 +203,28 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = service::web(&config.http_addr, router, registry, shutdown_timeout);
-    web.start()
+    let ops = server::ops(&config.http_addr, router, registry, shutdown_timeout);
+    ops.start()
         .await
-        .map_err(|error| AppError::internal(error).context("transfer web start"))?;
-    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+        .map_err(|error| AppError::internal(error).context("transfer ops start"))?;
+    tracing::info!(addr = %ops.address().unwrap_or_default(), "listening");
 
     runtime::shutdown_signal().await;
     tracing::info!("shutting down gracefully");
     probes.drain(config.drain_delay).await;
     let _ = stop_tx.send(true);
-    web.stop()
+    ops.stop()
         .await
-        .map_err(|error| AppError::internal(error).context("transfer web stop"))?;
-    tracing::info!("server stopped");
+        .map_err(|error| AppError::internal(error).context("transfer ops stop"))?;
+    tracing::info!("http server stopped");
 
     let _ = internal_task.await;
     let _ = orchestrator_task.await;
     let _ = relay_task.await;
-    tracing::info!("orchestrator, outbox relay and internal server stopped");
+    rpc.stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("transfer rpc stop"))?;
+    tracing::info!("orchestrator, outbox relay, grpc and internal servers stopped");
 
     let _ = nats_client.flush().await;
     pool.close().await;

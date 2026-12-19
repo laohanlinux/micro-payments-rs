@@ -1,23 +1,26 @@
 //! The webhook service binary: fans transfer events out into deliveries and
-//! sends them, with retries and signatures.
-
-mod service;
+//! sends them, with retries and signatures, and serves its gRPC API.
 
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 
 use micro_payments_rs::{
-    db::{migrations, webhook::Queries},
+    db::migrations,
     platform::{
         authn::{self, Verifier},
         config::Env,
+        debug,
         errors::AppError,
         health::{self, Check, Probes},
-        http, metrics, micro, nats, postgres, runtime,
+        http, metrics, micro, mtls, nats, postgres, runtime,
         telemetry::{self, Options},
     },
-    webhook::{self, API, FanOut, Worker, new_client},
 };
 use tokio::sync::watch;
+use webhook::{
+    self, config,
+    domain::{FanOut, Service, Worker, new_client},
+    server,
+};
 
 #[tokio::main]
 async fn main() {
@@ -29,7 +32,7 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let mut env = Env::from_env();
-    let config = match webhook::config::load(&mut env) {
+    let config = match config::load(&mut env) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("webhook: {error}");
@@ -48,7 +51,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: service::NAME.to_owned(),
+        service: server::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -68,20 +71,23 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let public_key = authn::read_public_key_file(&config.public_key_file)?;
     let verifier = Verifier::from_public_key(&public_key)?;
     tracing::info!(kid = verifier.key_id(), "auth public key loaded");
+
+    let credentials = mtls::Config::load(&config.tls_dir)?;
+    let server_config = credentials.server_config()?;
     let micro_config = micro::config()?;
     let registry = micro::registry(&micro_config)?;
 
     let production = config.env == "production";
-    let queries = Queries::new(pool.clone());
-    let mut worker = Worker::new(queries.clone(), new_client(production));
+    let mut worker = Worker::new(pool.clone(), new_client(production));
     worker.schedule = config.retry_schedule.clone();
     let worker = Arc::new(worker);
     let wake = worker.wake_callback();
+    let service = Service::new(pool.clone(), production, wake.clone());
 
-    let nats_client = nats::connect(&config.nats_url, service::NAME).await?;
+    let nats_client = nats::connect(&config.nats_url, server::NAME).await?;
     let jetstream = async_nats::jetstream::new(nats_client.clone());
 
-    let fanout = FanOut::new(queries.clone(), wake.clone());
+    let fanout = FanOut::new(pool.clone(), wake);
     let consumer = fanout.consume(&jetstream).await?;
 
     let nats_check: Check = {
@@ -96,11 +102,31 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ("nats".to_owned(), nats_check),
     ]));
     let router = metrics::instrument(http::observability(
-        API::new(queries.clone(), production, wake, verifier)
+        probes
+            .clone()
             .router()
-            .merge(probes.clone().router())
-            .merge(metrics::router()),
+            .merge(metrics::router())
+            .merge(mtls::allow_router(
+                debug::router(server::NAME, env!("CARGO_PKG_VERSION")),
+                &["ops"],
+            )),
     ));
+
+    let rpc = server::rpc(
+        &micro_config,
+        &config.grpc_addr,
+        registry.clone(),
+        micro::grpc_server_transport(Some(&credentials)),
+        service,
+        verifier,
+    )?;
+    rpc.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("webhook rpc start"))?;
+    tracing::info!(
+        addr = %rpc.server().address().unwrap_or_default(),
+        "grpc server listening"
+    );
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let worker_task = tokio::spawn({
@@ -111,24 +137,46 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = service::web(&config.http_addr, router, registry, config.shutdown_timeout);
-    web.start()
+    let internal_addr = config.internal_addr.clone();
+    let internal_router = router.clone();
+    let shutdown_timeout = config.shutdown_timeout;
+    let internal_stop = stop_rx.clone();
+    let internal_task = tokio::spawn(async move {
+        if let Err(error) = runtime::serve_tls(
+            &internal_addr,
+            internal_router,
+            server_config,
+            shutdown_timeout,
+            runtime::wait_for_shutdown(internal_stop),
+        )
         .await
-        .map_err(|error| AppError::internal(error).context("webhook web start"))?;
-    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+        {
+            tracing::error!(%error, "internal server failed");
+        }
+    });
+
+    let ops = server::ops(&config.http_addr, router, registry, shutdown_timeout);
+    ops.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("webhook ops start"))?;
+    tracing::info!(addr = %ops.address().unwrap_or_default(), "listening");
 
     runtime::shutdown_signal().await;
     tracing::info!("shutting down gracefully");
     probes.drain(config.drain_delay).await;
     let _ = stop_tx.send(true);
-    web.stop()
+    ops.stop()
         .await
-        .map_err(|error| AppError::internal(error).context("webhook web stop"))?;
-    tracing::info!("server stopped");
+        .map_err(|error| AppError::internal(error).context("webhook ops stop"))?;
+    tracing::info!("http server stopped");
 
+    let _ = internal_task.await;
     consumer.drain().await;
     let _ = worker_task.await;
-    tracing::info!("consumer and worker stopped");
+    rpc.stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("webhook rpc stop"))?;
+    tracing::info!("consumer, worker, grpc and internal servers stopped");
 
     let _ = nats_client.flush().await;
     pool.close().await;

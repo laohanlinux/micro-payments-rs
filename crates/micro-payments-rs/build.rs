@@ -3,9 +3,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .include("proto")
         .compile_proto("proto/wallet/v1/wallet.proto")
         .compile_proto("proto/auth/v1/auth.proto")
+        .compile_proto("proto/transfer/v1/transfer.proto")
+        .compile_proto("proto/webhook/v1/webhook.proto")
         .emit_json(true)
         .compile()?;
     println!("cargo:rerun-if-changed=proto/wallet/v1/wallet.proto");
     println!("cargo:rerun-if-changed=proto/auth/v1/auth.proto");
+    println!("cargo:rerun-if-changed=proto/transfer/v1/transfer.proto");
+    println!("cargo:rerun-if-changed=proto/webhook/v1/webhook.proto");
     Ok(())
 }

@@ -18,10 +18,7 @@ use axum::{
 use chrono::{TimeZone as _, Utc};
 use http_body_util::BodyExt as _;
 use micro_payments_rs::{
-    db::{
-        migrations,
-        transfer::{InsertOutboxEventParams, insert_outbox_event},
-    },
+    db::migrations,
     platform::{
         health::{self, Check, Probes},
         jobs::{Elector, Job, Runner},
@@ -250,15 +247,14 @@ async fn outbox_relay_publishes_marks_published_and_cleans_up() {
     .unwrap();
 
     let event_id = Uuid::new_v4();
-    insert_outbox_event(
-        &database.pool,
-        InsertOutboxEventParams {
-            event_id,
-            subject: subject.clone(),
-            payload: json!({"id": event_id, "type": "test.v1"}).to_string(),
-            trace_context: json!({}),
-        },
+    sqlx::query(
+        "INSERT INTO outbox (event_id, subject, payload, trace_context) VALUES ($1, $2, $3::json, $4)",
     )
+    .bind(event_id)
+    .bind(&subject)
+    .bind(json!({"id": event_id, "type": "test.v1"}).to_string())
+    .bind(json!({}))
+    .execute(&database.pool)
     .await
     .unwrap();
 

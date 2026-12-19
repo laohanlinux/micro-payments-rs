@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+// Version 1 of the webhook API for our other services. A breaking change means
+// a new package, webhook.v2, served next to this one until every client has
+// moved.
+package webhook.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// WebhookService is the webhook API for the gateway. Clients outside the
+// cluster use the REST API, through the gateway.
+service WebhookService {
+  // CreateEndpoint registers a URL to receive signed transfer events.
+  rpc CreateEndpoint(CreateEndpointRequest) returns (CreateEndpointResponse);
+  // ListEndpoints returns the caller's endpoints, without their secrets.
+  rpc ListEndpoints(ListEndpointsRequest) returns (ListEndpointsResponse);
+  // DeleteEndpoint removes one of the caller's endpoints.
+  rpc DeleteEndpoint(DeleteEndpointRequest) returns (DeleteEndpointResponse);
+  // ListDeliveries returns recent deliveries to one of the caller's endpoints.
+  rpc ListDeliveries(ListDeliveriesRequest) returns (ListDeliveriesResponse);
+  // ReplayDelivery makes a delivery pending again.
+  rpc ReplayDelivery(ReplayDeliveryRequest) returns (ReplayDeliveryResponse);
+}
+
+// WebhookEndpoint is a URL a user registered, and the secret its deliveries
+// are signed with.
+message WebhookEndpoint {
+  string id = 1;
+  string user_id = 2;
+  string url = 3;
+  repeated string event_types = 4;
+  string secret = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+// EndpointSummary is an endpoint without its secret.
+message EndpointSummary {
+  string id = 1;
+  string url = 2;
+  repeated string event_types = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+message CreateEndpointRequest {
+  string url = 1;
+  repeated string event_types = 2;
+}
+
+message CreateEndpointResponse {
+  WebhookEndpoint endpoint = 1;
+}
+
+message ListEndpointsRequest {}
+
+message ListEndpointsResponse {
+  repeated EndpointSummary endpoints = 1;
+}
+
+message DeleteEndpointRequest {
+  string endpoint_id = 1;
+}
+
+message DeleteEndpointResponse {}
+
+// DeliverySummary is one attempt log of a delivery.
+message DeliverySummary {
+  string id = 1;
+  string event_id = 2;
+  string event_type = 3;
+  string state = 4;
+  int32 attempts = 5;
+  int32 last_status = 6;
+  string last_error = 7;
+  int32 last_response_ms = 8;
+  google.protobuf.Timestamp next_attempt_at = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+message ListDeliveriesRequest {
+  string endpoint_id = 1;
+}
+
+message ListDeliveriesResponse {
+  repeated DeliverySummary deliveries = 1;
+}
+
+message ReplayDeliveryRequest {
+  string delivery_id = 1;
+}
+
+message ReplayDeliveryResponse {
+  string id = 1;
+  string state = 2;
+}

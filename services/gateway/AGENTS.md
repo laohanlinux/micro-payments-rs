@@ -24,8 +24,8 @@ micro describe gateway-ops --json
 
 - `src/service.rs` builds the `gateway` and `gateway-ops` listeners with
   `rust_micro::web::Service`.
-- `src/main.rs` wires configuration, auth, rate limits, the gRPC auth and
-  wallet clients, and graceful shutdown.
+- `src/main.rs` wires configuration, auth, rate limits, the gRPC clients for
+  auth, wallet, transfer, and webhook, and graceful shutdown.
 
 ## Rules
 

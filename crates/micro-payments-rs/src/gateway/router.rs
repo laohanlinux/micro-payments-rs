@@ -10,11 +10,9 @@ use axum::{
     http::{HeaderValue, header},
     middleware::{Next, from_fn, from_fn_with_state},
     response::Response,
-    routing::{any, get, post},
+    routing::{delete, get, post},
 };
 use redis::aio::ConnectionManager;
-use reqwest::Url;
-use rust_micro::registry::Registry;
 use tower::ServiceBuilder;
 
 use crate::{
@@ -22,16 +20,19 @@ use crate::{
         auth::{self, AuthAPI},
         cors::{self, CorsState},
         errors::upstream_timeout,
-        proxy::{self, Proxy},
         ratelimit::{self, Limiter, RateLimitState, client_ip_key, user_id_key},
+        transfer::{self, TransferAPI},
         wallet::{self, WalletAPI},
+        webhook::{self, WebhookAPI},
     },
     platform::{
         authn::{self, User, Verifier},
         errors::AppError,
         http::{self as platform_http, error_response},
     },
-    proto::generated::services::{AuthServiceClient, WalletServiceClient},
+    proto::generated::services::{
+        AuthServiceClient, TransferServiceClient, WalletServiceClient, WebhookServiceClient,
+    },
 };
 
 /// How long each service gets to answer. Auth hashes passwords, slowly.
@@ -47,14 +48,12 @@ pub const REPORT_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct GatewayConfig {
     /// The auth service, over rust-micro gRPC.
     pub auth: Option<AuthServiceClient>,
-    /// The transfer service, over HTTP.
-    pub transfers: Option<Url>,
-    /// The webhook service, over HTTP.
-    pub webhooks: Option<Url>,
+    /// The transfer service, over rust-micro gRPC.
+    pub transfer: Option<TransferServiceClient>,
+    /// The webhook service, over rust-micro gRPC.
+    pub webhook: Option<WebhookServiceClient>,
     /// The wallet service, over rust-micro gRPC.
     pub wallet: Option<WalletServiceClient>,
-    /// Service discovery for the HTTP services behind the gateway.
-    pub registry: Option<Arc<dyn Registry>>,
     pub verifier: Option<Verifier>,
     /// The rate limiters' buckets.
     pub redis: Option<ConnectionManager>,
@@ -72,10 +71,9 @@ impl Default for GatewayConfig {
     fn default() -> Self {
         Self {
             auth: None,
-            transfers: None,
-            webhooks: None,
+            transfer: None,
+            webhook: None,
             wallet: None,
-            registry: None,
             verifier: None,
             redis: None,
             ip_limit: 10,
@@ -106,18 +104,8 @@ pub fn new(config: GatewayConfig) -> Router {
     let verifier = config.verifier.map(Arc::new);
 
     let auth_api = Arc::new(AuthAPI::new(config.auth));
-    let transfer_proxy = Arc::new(proxy_for(
-        &config.registry,
-        "transfer",
-        config.transfers,
-        Duration::from_secs(10),
-    ));
-    let webhook_proxy = Arc::new(proxy_for(
-        &config.registry,
-        "webhook",
-        config.webhooks,
-        Duration::from_secs(10),
-    ));
+    let transfer_api = Arc::new(TransferAPI::new(config.transfer));
+    let webhook_api = Arc::new(WebhookAPI::new(config.webhook));
     let wallet_api = Arc::new(WalletAPI::new(config.wallet));
 
     let public_auth = public(
@@ -163,17 +151,26 @@ pub fn new(config: GatewayConfig) -> Router {
     );
     let transfers = private(
         Router::new()
-            .route("/v1/transfers", post(proxy::handler))
-            .route("/v1/transfers/{id}", get(proxy::handler))
-            .with_state(transfer_proxy),
+            .route("/v1/transfers", post(transfer::create))
+            .route("/v1/transfers/{id}", get(transfer::get))
+            .with_state(transfer_api),
         verifier.clone(),
         user_limiter.clone(),
         TRANSFER_TIMEOUT,
     );
     let webhooks = private(
         Router::new()
-            .route("/v1/webhooks/{*rest}", any(proxy::handler))
-            .with_state(webhook_proxy),
+            .route(
+                "/v1/webhooks/endpoints",
+                post(webhook::create).get(webhook::list),
+            )
+            .route(
+                "/v1/webhooks/endpoints/{id}",
+                delete(webhook::delete_endpoint),
+            )
+            .route("/v1/webhooks/deliveries", get(webhook::deliveries))
+            .route("/v1/webhooks/deliveries/{id}/replay", post(webhook::replay))
+            .with_state(webhook_api),
         verifier,
         user_limiter,
         WEBHOOK_TIMEOUT,
@@ -200,18 +197,6 @@ pub fn new(config: GatewayConfig) -> Router {
             .layer(from_fn_with_state(cors_state, cors::middleware))
             .layer(from_fn(limit_body)),
     )
-}
-
-fn proxy_for(
-    registry: &Option<Arc<dyn Registry>>,
-    service: &str,
-    fallback: Option<Url>,
-    header_timeout: Duration,
-) -> Proxy {
-    match registry {
-        Some(registry) => Proxy::with_registry(registry.clone(), service, fallback, header_timeout),
-        None => Proxy::with_header_timeout(fallback, header_timeout),
-    }
 }
 
 fn public(router: Router, limiter: Arc<Limiter>, trust_proxy: bool, timeout: Duration) -> Router {

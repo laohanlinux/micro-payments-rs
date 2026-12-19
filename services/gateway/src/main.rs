@@ -16,7 +16,9 @@ use micro_payments_rs::{
         metrics, micro, mtls, redis, runtime,
         telemetry::{self, Options},
     },
-    proto::generated::services::{AuthServiceClient, WalletServiceClient},
+    proto::generated::services::{
+        AuthServiceClient, TransferServiceClient, WalletServiceClient, WebhookServiceClient,
+    },
 };
 use tokio::sync::watch;
 
@@ -70,6 +72,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         [
             ("wallet".to_owned(), config.wallet_addr.clone()),
             ("auth".to_owned(), config.auth_addr.clone()),
+            ("transfer".to_owned(), config.transfer_addr.clone()),
+            ("webhook".to_owned(), config.webhook_addr.clone()),
         ],
     ));
     let wallet_client = WalletServiceClient::new(
@@ -84,19 +88,36 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let auth_client = AuthServiceClient::new(
         micro::grpc_client(
             &micro_config,
-            client_registry,
+            client_registry.clone(),
             micro::grpc_client_transport(Some(&credentials), Some("auth")),
             Duration::from_secs(5),
         ),
         "auth",
     );
+    let transfer_client = TransferServiceClient::new(
+        micro::grpc_client(
+            &micro_config,
+            client_registry.clone(),
+            micro::grpc_client_transport(Some(&credentials), Some("transfer")),
+            Duration::from_secs(5),
+        ),
+        "transfer",
+    );
+    let webhook_client = WebhookServiceClient::new(
+        micro::grpc_client(
+            &micro_config,
+            client_registry,
+            micro::grpc_client_transport(Some(&credentials), Some("webhook")),
+            Duration::from_secs(5),
+        ),
+        "webhook",
+    );
 
     let router = metrics::instrument(gateway::new(GatewayConfig {
         auth: Some(auth_client),
-        transfers: Some(config.transfer_url.clone()),
-        webhooks: Some(config.webhook_url.clone()),
+        transfer: Some(transfer_client),
+        webhook: Some(webhook_client),
         wallet: Some(wallet_client),
-        registry: Some(registry.clone()),
         verifier: Some(verifier),
         redis: Some(redis_manager),
         ip_limit: config.ip_limit,
