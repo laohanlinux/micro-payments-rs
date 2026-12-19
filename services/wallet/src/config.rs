@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use tracing::Level;
 
-pub use crate::platform::config::LogFormat;
-use crate::platform::config::{ConfigError, Env, InvalidValue};
+pub use micro_payments_rs::platform::config::LogFormat;
+use micro_payments_rs::platform::config::{ConfigError, Env, InvalidValue};
 
 #[derive(Clone, Debug)]
 pub struct Config {

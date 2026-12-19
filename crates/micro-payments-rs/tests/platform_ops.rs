@@ -20,7 +20,7 @@ use http_body_util::BodyExt as _;
 use micro_payments_rs::{
     db::{
         migrations,
-        wallet::{InsertOutboxEventParams, insert_outbox_event},
+        transfer::{InsertOutboxEventParams, insert_outbox_event},
     },
     platform::{
         health::{self, Check, Probes},

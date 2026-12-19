@@ -4,14 +4,15 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    db::wallet::{self as dbw},
+use micro_payments_rs::{
     money::{Currency, Money as FxMoney, Rate, format as fx_format},
     platform::errors::AppError,
 };
 
-pub use crate::db::wallet::EntryDirection as Direction;
-pub use crate::db::wallet::{
+use crate::dao;
+
+pub use crate::dao::EntryDirection as Direction;
+pub use crate::dao::{
     Account, AccountBalance, AccountKind, Entry, Hold, HoldStatus, TrialBalanceRow,
 };
 
@@ -46,10 +47,10 @@ pub struct FxQuote {
     pub transaction_id: Option<Uuid>,
 }
 
-impl TryFrom<dbw::FxQuote> for FxQuote {
+impl TryFrom<dao::FxQuote> for FxQuote {
     type Error = AppError;
 
-    fn try_from(quote: dbw::FxQuote) -> Result<Self, Self::Error> {
+    fn try_from(quote: dao::FxQuote) -> Result<Self, Self::Error> {
         let rate = Rate::try_from(quote.rate)
             .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
         Ok(Self {
@@ -99,7 +100,7 @@ pub struct NewTransaction {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PostedTransaction {
-    pub transaction: dbw::Transaction,
+    pub transaction: dao::Transaction,
     pub entries: Vec<Entry>,
 }
 

@@ -1,52 +1,39 @@
-//! The wallet API over rust-micro RPC, with protobuf payloads generated from
-//! `proto/wallet/v1/wallet.proto`.
+//! `wallet.v1.WalletService` gRPC handler: maps each RPC method to the domain.
 
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 
+use chrono::{DateTime, Months, NaiveDate, TimeZone as _, Utc};
 use prost::Message as _;
-use prost_types::Timestamp;
 use rust_micro::Context;
-use tracing::Instrument as _;
 use uuid::Uuid;
 
-use crate::{
+use micro_payments_rs::{
     platform::{
-        authn::{self, Verifier},
+        authn::Verifier,
         errors::{AppError, Validation},
-        http::{generate_request_id, valid_request_id},
         idempotency::{self, Key, Store as KeyStore},
-        request_context::{self, RequestContext},
-        telemetry::{self, SpanContext, SpanKind, SpanStatus},
     },
-    wallet::{
-        model::{Account, Hold, HoldStatus, Money},
-        service::Service,
-    },
+    proto::generated::services::{WalletServiceService, register_wallet_service},
 };
 
-pub use crate::proto::generated::services::{HoldServiceClient, WalletServiceClient};
-
-pub mod pb {
-    pub use crate::proto::generated::wallet::v1::*;
-}
-
-use crate::proto::generated::services::{
-    HoldServiceService, WalletServiceService, register_hold_service, register_wallet_service,
+use super::common::{
+    caller, decode_response, from_money, micro, money_pb, parse_id, pb, replayed, scoped, timestamp,
 };
+use crate::domain::{
+    model::{Account, Entry, EntryPage, FxQuote, Money, StatementLine},
+    service::{DEFAULT_PAGE_SIZE, QuoteRequest as ServiceQuoteRequest, Service},
+};
+
+pub use micro_payments_rs::proto::generated::services::WalletServiceClient;
 
 #[derive(Clone)]
-pub struct WalletGrpc {
+pub struct WalletServiceHandler {
     service: Service,
     keys: Arc<KeyStore>,
     verifier: Arc<Verifier>,
 }
 
-#[derive(Clone)]
-pub struct HoldGrpc {
-    service: Service,
-}
-
-/// Registers `WalletService` and `HoldService` on a rust-micro server.
+/// Registers `WalletService` on a rust-micro server.
 pub fn register(
     server: &rust_micro::server::Server,
     service: Service,
@@ -55,35 +42,12 @@ pub fn register(
 ) -> rust_micro::Result<()> {
     register_wallet_service(
         server,
-        Arc::new(WalletGrpc {
-            service: service.clone(),
+        Arc::new(WalletServiceHandler {
+            service,
             keys: Arc::new(keys),
             verifier: Arc::new(verifier),
         }),
-    )?;
-    register_hold_service(server, Arc::new(HoldGrpc { service }))?;
-    Ok(())
-}
-
-fn micro(error: AppError) -> rust_micro::Error {
-    error.to_micro_error("wallet")
-}
-
-fn caller(ctx: &Context, verifier: &Verifier) -> Result<Uuid, rust_micro::Error> {
-    let value = ctx.value("authorization").unwrap_or("");
-    let token = authn::bearer(value);
-    if token.is_empty() {
-        return Err(micro(authn::missing_token()));
-    }
-    verifier.verify(token).map(|user| user.id).map_err(micro)
-}
-
-fn parse_id(field: &str, value: &str) -> Result<Uuid, rust_micro::Error> {
-    Uuid::parse_str(value).map_err(|_| {
-        let mut validation = Validation::new();
-        validation.add(field, "must be a UUID");
-        micro(validation.finish().expect("a recorded field"))
-    })
+    )
 }
 
 fn request_key(
@@ -105,33 +69,6 @@ fn request_key(
     ))
 }
 
-fn timestamp(value: chrono::DateTime<chrono::Utc>) -> Timestamp {
-    Timestamp {
-        seconds: value.timestamp(),
-        nanos: value.timestamp_subsec_nanos() as i32,
-    }
-}
-
-fn money_pb(money: &Money) -> pb::Money {
-    pb::Money {
-        amount_minor: money.amount,
-        currency: money.currency.clone(),
-    }
-}
-
-fn from_money(money: Option<&pb::Money>) -> Money {
-    match money {
-        Some(money) => Money {
-            amount: money.amount_minor,
-            currency: money.currency.clone(),
-        },
-        None => Money {
-            amount: 0,
-            currency: String::new(),
-        },
-    }
-}
-
 fn wallet_pb(account: Account) -> pb::Wallet {
     pb::Wallet {
         id: account.id.to_string(),
@@ -145,86 +82,92 @@ fn wallet_pb(account: Account) -> pb::Wallet {
     }
 }
 
-fn hold_pb(hold: Hold) -> pb::Hold {
-    pb::Hold {
-        id: hold.id.to_string(),
-        wallet_id: hold.wallet_id.to_string(),
+fn entry_pb(entry: &Entry) -> pb::Entry {
+    pb::Entry {
+        id: entry.id,
+        transaction_id: entry.transaction_id.to_string(),
+        direction: entry.direction.as_str().to_owned(),
         amount: Some(money_pb(&Money {
-            amount: hold.amount,
-            currency: hold.currency.clone(),
+            amount: entry.amount,
+            currency: entry.currency.clone(),
         })),
-        status: match hold.status {
-            HoldStatus::Held => "held",
-            HoldStatus::Captured => "captured",
-            HoldStatus::Released => "released",
-        }
-        .to_owned(),
+        create_time: Some(timestamp(entry.created_at)),
     }
 }
 
-fn decode_response<T: prost::Message + Default>(body: &[u8]) -> Result<T, rust_micro::Error> {
-    T::decode(body)
-        .map_err(|error| rust_micro::Error::internal_server_error("wallet", error.to_string()))
+fn statement_line_pb(line: &StatementLine) -> pb::StatementLine {
+    pb::StatementLine {
+        posted_at: Some(timestamp(line.posted_at)),
+        transaction_id: line.transaction_id.to_string(),
+        description: line.description.clone(),
+        amount_minor: line.amount,
+        balance_minor: line.balance,
+        currency: line.currency.clone(),
+    }
 }
 
-fn context_from(ctx: &Context) -> RequestContext {
-    let sent = ctx.value("x-request-id").unwrap_or("");
-    let request_id = if valid_request_id(sent) {
-        sent.to_owned()
-    } else if !ctx.id().is_empty() {
-        ctx.id().to_owned()
-    } else {
-        generate_request_id()
+fn quote_pb(quote: &FxQuote) -> pb::Quote {
+    pb::Quote {
+        id: quote.id.to_string(),
+        sell: Some(pb::Money {
+            amount_minor: quote.sell_amount,
+            currency: quote.sell_currency.clone(),
+        }),
+        buy: Some(pb::Money {
+            amount_minor: quote.buy_amount,
+            currency: quote.buy_currency.clone(),
+        }),
+        fee: Some(pb::Money {
+            amount_minor: quote.fee,
+            currency: quote.sell_currency.clone(),
+        }),
+        rate: quote.rate.to_string(),
+        expires_at: Some(timestamp(quote.expires_at)),
+        transaction_id: quote
+            .transaction_id
+            .map(|id| id.to_string())
+            .unwrap_or_default(),
+    }
+}
+
+fn entries_pb(page: EntryPage) -> pb::ListEntriesResponse {
+    pb::ListEntriesResponse {
+        entries: page.entries.iter().map(entry_pb).collect(),
+        next_cursor: page.next_cursor,
+    }
+}
+
+fn parse_date(value: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()
+}
+
+fn midnight(date: NaiveDate) -> DateTime<Utc> {
+    Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight is a valid time"))
+}
+
+fn period(from: &str, to: &str) -> Result<(NaiveDate, NaiveDate), AppError> {
+    let mut validation = Validation::new();
+    let from_date = parse_date(from).or_else(|| {
+        validation.add("from", "must be a date, like 2026-11-30");
+        None
+    });
+    let to_date = parse_date(to).or_else(|| {
+        validation.add("to", "must be a date, like 2026-11-30");
+        None
+    });
+    let (Some(from_date), Some(to_date)) = (from_date, to_date) else {
+        return Err(validation.finish().expect("a recorded field"));
     };
-    let parent = ctx
-        .value("traceparent")
-        .and_then(SpanContext::parse)
-        .or_else(|| {
-            let trace_id = ctx.value("Micro-Trace-Id")?;
-            let span_id = ctx.value("Micro-Span-Id")?;
-            SpanContext::parse(&format!("00-{trace_id}-{span_id}-01"))
-        });
-    let peer = ctx.value("peer").unwrap_or("").to_owned();
-    request_context::from_trace(parent, request_id, peer)
-}
-
-async fn scoped<T, F>(ctx: &Context, method: &str, future: F) -> rust_micro::Result<T>
-where
-    F: Future<Output = rust_micro::Result<T>>,
-{
-    let context = context_from(ctx);
-    ctx.set_response_value("x-request-id", context.request_id.clone());
-    let trace = context
-        .trace
-        .clone()
-        .unwrap_or_else(|| SpanContext::new(telemetry::should_sample()));
-    let mut telemetry_span =
-        telemetry::Span::start(method, SpanKind::Server, &trace, context.parent_span_id)
-            .attribute("rpc.system", "grpc")
-            .attribute("rpc.method", method.to_owned());
-    if !context.peer.is_empty() {
-        telemetry_span.set_attribute("peer.service", context.peer.clone());
+    let limit = from_date.checked_add_months(Months::new(12));
+    if to_date < from_date || limit.is_none_or(|limit| to_date > limit) {
+        validation.add("to", "must be on or after from, and at most a year later");
+        return Err(validation.finish().expect("a recorded field"));
     }
-    let trace_id = trace.trace_id_hex();
-    let span = tracing::info_span!(
-        "rpc",
-        request_id = %context.request_id,
-        trace_id = %trace_id
-    );
-    let result = request_context::scope(context, future.instrument(span)).await;
-    match &result {
-        Ok(_) => telemetry_span.set_status(SpanStatus::Ok),
-        Err(error) => {
-            telemetry_span.set_attribute("rpc.grpc.status_code", error.code.to_string());
-            telemetry_span.set_status(SpanStatus::Error(error.detail.clone()));
-        }
-    }
-    telemetry_span.finish();
-    result
+    Ok((from_date, to_date))
 }
 
 #[rust_micro::async_trait]
-impl WalletServiceService for WalletGrpc {
+impl WalletServiceService for WalletServiceHandler {
     async fn create_wallet(
         &self,
         ctx: Context,
@@ -326,6 +269,7 @@ impl WalletServiceService for WalletGrpc {
                 })
                 .await
                 .map_err(micro)?;
+            replayed(&ctx, stored.replayed);
             decode_response(&stored.body)
         })
         .await
@@ -369,78 +313,117 @@ impl WalletServiceService for WalletGrpc {
                 })
                 .await
                 .map_err(micro)?;
+            replayed(&ctx, stored.replayed);
             decode_response(&stored.body)
         })
         .await
     }
-}
 
-#[rust_micro::async_trait]
-impl HoldServiceService for HoldGrpc {
-    async fn hold(
+    async fn list_entries(
         &self,
         ctx: Context,
-        request: pb::HoldRequest,
-    ) -> rust_micro::Result<pb::HoldResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/Hold", async {
-            let id = parse_id("hold_id", &request.hold_id)?;
-            let owner = parse_id("owner_id", &request.owner_id)?;
-            let wallet = parse_id("wallet_id", &request.wallet_id)?;
-            let hold = self
+        request: pb::ListEntriesRequest,
+    ) -> rust_micro::Result<pb::ListEntriesResponse> {
+        scoped(&ctx, "/wallet.v1.WalletService/ListEntries", async {
+            let caller = caller(&ctx, &self.verifier)?;
+            let id = parse_id("wallet_id", &request.wallet_id)?;
+            let limit = if request.limit == 0 {
+                DEFAULT_PAGE_SIZE
+            } else {
+                request.limit
+            };
+            let page = self
                 .service
-                .as_user(owner)
-                .hold(id, wallet, from_money(request.amount.as_ref()))
+                .as_user(caller)
+                .entries(id, &request.cursor, limit)
                 .await
                 .map_err(micro)?;
-            Ok(pb::HoldResponse {
-                hold: Some(hold_pb(hold)),
-            })
+            Ok(entries_pb(page))
         })
         .await
     }
 
-    async fn capture(
+    async fn get_statement(
         &self,
         ctx: Context,
-        request: pb::CaptureRequest,
-    ) -> rust_micro::Result<pb::CaptureResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/Capture", async {
-            let id = parse_id("hold_id", &request.hold_id)?;
-            let to = parse_id("to_wallet_id", &request.to_wallet_id)?;
-            let hold = self.service.capture(id, to).await.map_err(micro)?;
-            Ok(pb::CaptureResponse {
-                hold: Some(hold_pb(hold)),
-            })
-        })
-        .await
-    }
-
-    async fn release(
-        &self,
-        ctx: Context,
-        request: pb::ReleaseRequest,
-    ) -> rust_micro::Result<pb::ReleaseResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/Release", async {
-            let id = parse_id("hold_id", &request.hold_id)?;
-            let hold = self.service.release(id).await.map_err(micro)?;
-            Ok(pb::ReleaseResponse {
-                hold: Some(hold_pb(hold)),
-            })
-        })
-        .await
-    }
-
-    async fn describe_wallet(
-        &self,
-        ctx: Context,
-        request: pb::DescribeWalletRequest,
-    ) -> rust_micro::Result<pb::DescribeWalletResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/DescribeWallet", async {
+        request: pb::GetStatementRequest,
+    ) -> rust_micro::Result<pb::GetStatementResponse> {
+        scoped(&ctx, "/wallet.v1.WalletService/GetStatement", async {
+            let caller = caller(&ctx, &self.verifier)?;
             let id = parse_id("wallet_id", &request.wallet_id)?;
-            let account = self.service.wallet(id).await.map_err(micro)?;
-            Ok(pb::DescribeWalletResponse {
-                wallet: Some(wallet_pb(account)),
+            let (from, to) = period(&request.from, &request.to).map_err(micro)?;
+            let lines = self
+                .service
+                .as_user(caller)
+                .statement(id, midnight(from), midnight(to))
+                .await
+                .map_err(micro)?;
+            Ok(pb::GetStatementResponse {
+                lines: lines.iter().map(statement_line_pb).collect(),
             })
+        })
+        .await
+    }
+
+    async fn quote(
+        &self,
+        ctx: Context,
+        request: pb::QuoteRequest,
+    ) -> rust_micro::Result<pb::QuoteResponse> {
+        scoped(&ctx, "/wallet.v1.WalletService/Quote", async {
+            let caller = caller(&ctx, &self.verifier)?;
+            let quote = self
+                .service
+                .quote(
+                    caller,
+                    ServiceQuoteRequest {
+                        from: request.from_currency,
+                        to: request.to_currency,
+                        sell_amount: request.sell_amount_minor,
+                        buy_amount: request.buy_amount_minor,
+                    },
+                )
+                .await
+                .map_err(micro)?;
+            Ok(pb::QuoteResponse {
+                quote: Some(quote_pb(&quote)),
+            })
+        })
+        .await
+    }
+
+    async fn convert(
+        &self,
+        ctx: Context,
+        request: pb::ConvertRequest,
+    ) -> rust_micro::Result<pb::ConvertResponse> {
+        scoped(&ctx, "/wallet.v1.WalletService/Convert", async {
+            let scope = caller(&ctx, &self.verifier)?;
+            let id = parse_id("quote_id", &request.quote_id)?;
+            let key = request_key(
+                scope,
+                &request.idempotency_key,
+                "/wallet.v1.WalletService/Convert",
+                &request,
+            )?;
+            let service = self.service.clone();
+            let stored = self
+                .keys
+                .run(&key, async move |transaction| {
+                    let used = service.convert_in(&mut *transaction, scope, id).await?;
+                    let response = pb::ConvertResponse {
+                        quote: Some(quote_pb(&used)),
+                    };
+                    Ok(idempotency::Response {
+                        status: 0,
+                        body: response.encode_to_vec(),
+                        replayed: false,
+                    })
+                })
+                .await
+                .map_err(micro)?;
+            replayed(&ctx, stored.replayed);
+            decode_response(&stored.body)
         })
         .await
     }

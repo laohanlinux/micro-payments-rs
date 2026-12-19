@@ -27,7 +27,6 @@ pub struct Config {
     pub auth_addr: String,
     pub transfer_url: Url,
     pub webhook_url: Url,
-    pub wallet_url: Url,
     pub tls_dir: String,
     pub internal_addr: String,
 }
@@ -95,11 +94,6 @@ pub fn load<F: Fn(&str) -> Option<String>>(env: &mut Env<F>) -> Result<Config, C
         webhook_url: env.parse(
             "GATEWAY_WEBHOOK_URL",
             default_url("http://localhost:8085"),
-            parse_url,
-        ),
-        wallet_url: env.parse(
-            "GATEWAY_WALLET_URL",
-            default_url("http://localhost:8081"),
             parse_url,
         ),
         tls_dir: env.string("GATEWAY_TLS_DIR", "secrets/tls/gateway"),

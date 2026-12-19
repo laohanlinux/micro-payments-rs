@@ -20,11 +20,11 @@ use micro_payments_rs::{
         postgres, redis, runtime,
         telemetry::{self, Options},
     },
+    proto::generated::services::HoldServiceClient,
     transfer::{
         self, Engine, HoldServiceWallet, Orchestrator, RiskScreener, Store, Velocity, Wallet,
         WalletInfo, risk,
     },
-    wallet::grpc::HoldServiceClient,
 };
 use tokio::sync::watch;
 

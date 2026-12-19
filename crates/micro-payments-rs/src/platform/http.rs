@@ -11,7 +11,7 @@ use axum::{
     response::Response,
 };
 use futures_util::FutureExt as _;
-use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
+use http::{HeaderValue, StatusCode, header, header::CONTENT_TYPE};
 use serde::{Serialize, de::DeserializeOwned};
 use tower::ServiceBuilder;
 use tracing::Instrument as _;
@@ -57,6 +57,45 @@ pub fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response {
             build(status, body)
         }
         Err(error) => error_response(&AppError::internal(error), None),
+    }
+}
+
+/// Sends CSV records as an attachment, never cached.
+pub fn csv_response(records: Vec<Vec<String>>, filename: &str) -> Response {
+    let mut body = String::new();
+    for record in records {
+        body.push_str(
+            &record
+                .iter()
+                .map(|field| csv_field(field))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        body.push('\n');
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "text/csv; charset=utf-8")
+        .header(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+                .expect("a date-based filename is a valid header"),
+        )
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(body))
+        .expect("a valid response")
+}
+
+fn csv_field(field: &str) -> String {
+    let needs_quotes = field.contains([',', '"', '\r', '\n'])
+        || field
+            .chars()
+            .next()
+            .is_some_and(|first| first == ' ' || first == '\t');
+    if needs_quotes {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_owned()
     }
 }
 

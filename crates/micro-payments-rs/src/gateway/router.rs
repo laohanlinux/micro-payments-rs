@@ -31,8 +31,7 @@ use crate::{
         errors::AppError,
         http::{self as platform_http, error_response},
     },
-    proto::generated::services::AuthServiceClient,
-    wallet::grpc::WalletServiceClient,
+    proto::generated::services::{AuthServiceClient, WalletServiceClient},
 };
 
 /// How long each service gets to answer. Auth hashes passwords, slowly.
@@ -52,8 +51,6 @@ pub struct GatewayConfig {
     pub transfers: Option<Url>,
     /// The webhook service, over HTTP.
     pub webhooks: Option<Url>,
-    /// The wallet's REST API, for entries and conversions.
-    pub wallet_api: Option<Url>,
     /// The wallet service, over rust-micro gRPC.
     pub wallet: Option<WalletServiceClient>,
     /// Service discovery for the HTTP services behind the gateway.
@@ -77,7 +74,6 @@ impl Default for GatewayConfig {
             auth: None,
             transfers: None,
             webhooks: None,
-            wallet_api: None,
             wallet: None,
             registry: None,
             verifier: None,
@@ -110,18 +106,6 @@ pub fn new(config: GatewayConfig) -> Router {
     let verifier = config.verifier.map(Arc::new);
 
     let auth_api = Arc::new(AuthAPI::new(config.auth));
-    let wallet_proxy = Arc::new(proxy_for(
-        &config.registry,
-        "wallet-web",
-        config.wallet_api.clone(),
-        Duration::from_secs(10),
-    ));
-    let statement_proxy = Arc::new(proxy_for(
-        &config.registry,
-        "wallet-web",
-        config.wallet_api,
-        REPORT_TIMEOUT,
-    ));
     let transfer_proxy = Arc::new(proxy_for(
         &config.registry,
         "transfer",
@@ -161,34 +145,21 @@ pub fn new(config: GatewayConfig) -> Router {
             .route("/v1/wallets/{id}", get(wallet::get))
             .route("/v1/wallets/{id}/balance", get(wallet::balance))
             .route("/v1/wallets/{id}/deposits", post(wallet::deposit))
-            .with_state(wallet_api),
-        verifier.clone(),
-        user_limiter.clone(),
-        WALLET_TIMEOUT,
-    );
-    let entries = private(
-        Router::new()
-            .route("/v1/wallets/{id}/entries", get(proxy::handler))
-            .with_state(wallet_proxy.clone()),
+            .route("/v1/wallets/{id}/entries", get(wallet::entries))
+            .route("/v1/fx/quotes", post(wallet::quote))
+            .route("/v1/fx/conversions", post(wallet::convert))
+            .with_state(wallet_api.clone()),
         verifier.clone(),
         user_limiter.clone(),
         WALLET_TIMEOUT,
     );
     let statement = private(
         Router::new()
-            .route("/v1/wallets/{id}/statement.csv", get(proxy::handler))
-            .with_state(statement_proxy),
+            .route("/v1/wallets/{id}/statement.csv", get(wallet::statement))
+            .with_state(wallet_api),
         verifier.clone(),
         user_limiter.clone(),
         REPORT_TIMEOUT,
-    );
-    let fx = private(
-        Router::new()
-            .route("/v1/fx/{*rest}", any(proxy::handler))
-            .with_state(wallet_proxy),
-        verifier.clone(),
-        user_limiter.clone(),
-        WALLET_TIMEOUT,
     );
     let transfers = private(
         Router::new()
@@ -212,9 +183,7 @@ pub fn new(config: GatewayConfig) -> Router {
         .merge(public_auth)
         .merge(private_auth)
         .merge(wallet_rpc)
-        .merge(entries)
         .merge(statement)
-        .merge(fx)
         .merge(transfers)
         .merge(webhooks)
         .fallback(not_found);

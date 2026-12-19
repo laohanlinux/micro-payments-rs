@@ -29,7 +29,11 @@ use micro_payments_rs::{
     platform::{authn::Verifier, config::Env, errors::AppError},
     proto::generated::{
         auth::v1 as pb,
-        services::{AuthServiceClient, AuthServiceService, register_auth_service},
+        services::{
+            AuthServiceClient, AuthServiceService, WalletServiceClient, WalletServiceService,
+            register_auth_service, register_wallet_service,
+        },
+        wallet::v1 as wallet_pb,
     },
 };
 use rust_micro::{
@@ -61,7 +65,6 @@ fn config_has_the_go_defaults() {
     assert_eq!(config.auth_addr, "dns:///localhost:9082");
     assert_eq!(config.transfer_url.as_str(), "http://localhost:8083/");
     assert_eq!(config.webhook_url.as_str(), "http://localhost:8085/");
-    assert_eq!(config.wallet_url.as_str(), "http://localhost:8081/");
     assert_eq!(config.tls_dir, "secrets/tls/gateway");
     assert_eq!(config.internal_addr, ":9088");
 }
@@ -349,7 +352,7 @@ async fn read_body(response: Response) -> Value {
 #[tokio::test]
 async fn proxy_forwards_request_id_and_client_address() {
     let upstream = Router::new().route(
-        "/v1/wallets/abc/entries",
+        "/v1/transfers/abc",
         any(|headers: axum::http::HeaderMap| async move {
             let request_id = headers
                 .get("x-request-id")
@@ -376,7 +379,7 @@ async fn proxy_forwards_request_id_and_client_address() {
         axum::serve(listener, upstream).await.unwrap();
     });
     let gateway = gateway::new(GatewayConfig {
-        wallet_api: Some(format!("http://{addr}").parse().unwrap()),
+        transfers: Some(format!("http://{addr}").parse().unwrap()),
         verifier: Some(verifier()),
         ..Default::default()
     });
@@ -384,7 +387,7 @@ async fn proxy_forwards_request_id_and_client_address() {
 
     let mut request = Request::builder()
         .method("GET")
-        .uri("/v1/wallets/abc/entries")
+        .uri("/v1/transfers/abc")
         .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
         .header("x-request-id", "req-42")
         .header("x-forwarded-for", "6.6.6.6")
@@ -413,7 +416,7 @@ async fn proxy_forwards_request_id_and_client_address() {
 #[tokio::test]
 async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
     let upstream = Router::new().route(
-        "/v1/wallets/abc/entries",
+        "/v1/transfers/abc",
         any(|headers: axum::http::HeaderMap| async move {
             let auth = headers
                 .get(header::AUTHORIZATION)
@@ -422,7 +425,7 @@ async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
             (
                 StatusCode::OK,
                 [(header::CONTENT_TYPE, "application/json")],
-                json!({"auth": auth, "entries": [], "next_cursor": ""}).to_string(),
+                json!({"auth": auth, "transfers": []}).to_string(),
             )
         }),
     );
@@ -432,7 +435,7 @@ async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
         axum::serve(listener, upstream).await.unwrap();
     });
     let gateway = gateway::new(GatewayConfig {
-        wallet_api: Some(format!("http://{addr}").parse().unwrap()),
+        transfers: Some(format!("http://{addr}").parse().unwrap()),
         verifier: Some(verifier()),
         ..Default::default()
     });
@@ -443,7 +446,7 @@ async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/v1/wallets/abc/entries?limit=2")
+                .uri("/v1/transfers/abc")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -455,20 +458,20 @@ async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
         "Bearer"
     );
 
-    let entries = gateway
+    let transfers = gateway
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/v1/wallets/abc/entries?limit=2")
+                .uri("/v1/transfers/abc")
                 .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(entries.status(), StatusCode::OK);
-    let body = read_body(entries).await;
-    assert_eq!(body["entries"], json!([]));
+    assert_eq!(transfers.status(), StatusCode::OK);
+    let body = read_body(transfers).await;
+    assert_eq!(body["transfers"], json!([]));
     assert_eq!(body["auth"], format!("Bearer {auth_token}"));
 
     let oversized = gateway
@@ -749,3 +752,274 @@ async fn gateway_auth_routes_translate_rust_micro_grpc() {
 
 #[allow(dead_code)]
 fn _assert_app_error(_: AppError) {}
+
+struct FakeWallet;
+
+fn wallet_money(amount: i64, currency: &str) -> wallet_pb::Money {
+    wallet_pb::Money {
+        amount_minor: amount,
+        currency: currency.to_owned(),
+    }
+}
+
+fn wallet_quote(transaction_id: &str) -> wallet_pb::Quote {
+    wallet_pb::Quote {
+        id: "quote-1".to_owned(),
+        sell: Some(wallet_money(10_000, "USD")),
+        buy: Some(wallet_money(9_215, "EUR")),
+        fee: Some(wallet_money(50, "USD")),
+        rate: "0.9215".to_owned(),
+        expires_at: Some(prost_types::Timestamp {
+            seconds: 1_700_000_000,
+            nanos: 0,
+        }),
+        transaction_id: transaction_id.to_owned(),
+    }
+}
+
+#[rust_micro::async_trait]
+impl WalletServiceService for FakeWallet {
+    async fn create_wallet(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::CreateWalletRequest,
+    ) -> rust_micro::Result<wallet_pb::CreateWalletResponse> {
+        Ok(wallet_pb::CreateWalletResponse { wallet: None })
+    }
+
+    async fn get_wallet(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::GetWalletRequest,
+    ) -> rust_micro::Result<wallet_pb::GetWalletResponse> {
+        Ok(wallet_pb::GetWalletResponse { wallet: None })
+    }
+
+    async fn get_balance(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::GetBalanceRequest,
+    ) -> rust_micro::Result<wallet_pb::GetBalanceResponse> {
+        Ok(wallet_pb::GetBalanceResponse {
+            wallet_id: String::new(),
+            balance: None,
+        })
+    }
+
+    async fn deposit(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::DepositRequest,
+    ) -> rust_micro::Result<wallet_pb::DepositResponse> {
+        Ok(wallet_pb::DepositResponse {
+            transaction_id: String::new(),
+            wallet_id: String::new(),
+            amount: None,
+            create_time: None,
+        })
+    }
+
+    async fn transfer(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::TransferRequest,
+    ) -> rust_micro::Result<wallet_pb::TransferResponse> {
+        Ok(wallet_pb::TransferResponse {
+            transaction_id: String::new(),
+            from_wallet_id: String::new(),
+            to_wallet_id: String::new(),
+            amount: None,
+            create_time: None,
+        })
+    }
+
+    async fn list_entries(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::ListEntriesRequest,
+    ) -> rust_micro::Result<wallet_pb::ListEntriesResponse> {
+        Ok(wallet_pb::ListEntriesResponse {
+            entries: vec![wallet_pb::Entry {
+                id: 7,
+                transaction_id: "tx-1".to_owned(),
+                direction: "credit".to_owned(),
+                amount: Some(wallet_money(1500, "USD")),
+                create_time: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_000,
+                    nanos: 0,
+                }),
+            }],
+            next_cursor: "next".to_owned(),
+        })
+    }
+
+    async fn get_statement(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::GetStatementRequest,
+    ) -> rust_micro::Result<wallet_pb::GetStatementResponse> {
+        Ok(wallet_pb::GetStatementResponse {
+            lines: vec![wallet_pb::StatementLine {
+                posted_at: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_000,
+                    nanos: 0,
+                }),
+                transaction_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+                description: "=HYPERLINK(evil)".to_owned(),
+                amount_minor: 1500,
+                balance_minor: 1500,
+                currency: "USD".to_owned(),
+            }],
+        })
+    }
+
+    async fn quote(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: wallet_pb::QuoteRequest,
+    ) -> rust_micro::Result<wallet_pb::QuoteResponse> {
+        Ok(wallet_pb::QuoteResponse {
+            quote: Some(wallet_quote("")),
+        })
+    }
+
+    async fn convert(
+        &self,
+        ctx: rust_micro::Context,
+        request: wallet_pb::ConvertRequest,
+    ) -> rust_micro::Result<wallet_pb::ConvertResponse> {
+        if request.idempotency_key == "replay" {
+            ctx.set_response_value("Idempotent-Replayed", "true");
+        }
+        Ok(wallet_pb::ConvertResponse {
+            quote: Some(wallet_quote("tx-2")),
+        })
+    }
+}
+
+fn wallet_request(
+    method: &str,
+    uri: &str,
+    token: &str,
+    key: Option<&str>,
+    body: Value,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    if let Some(key) = key {
+        builder = builder.header("idempotency-key", key);
+    }
+    builder.body(Body::from(body.to_string())).unwrap()
+}
+
+#[tokio::test]
+async fn gateway_wallet_entries_statements_and_fx_translate_proto() {
+    let rpc = MicroService::builder()
+        .name("wallet")
+        .registry(Arc::new(MemoryRegistry::new()))
+        .transport(Arc::new(MemoryTransport::new()))
+        .broker(Arc::new(MemoryBroker::new()))
+        .from_config(MicroConfig {
+            server_address: "127.0.0.1:0".to_owned(),
+            ..MicroConfig::default()
+        })
+        .build()
+        .unwrap();
+    register_wallet_service(rpc.server(), Arc::new(FakeWallet)).unwrap();
+    rpc.start().await.unwrap();
+    let client = WalletServiceClient::new(rpc.client().clone(), "wallet");
+    let gateway = gateway::new(GatewayConfig {
+        wallet: Some(client),
+        verifier: Some(verifier()),
+        ..Default::default()
+    });
+    let auth = token(Uuid::new_v4());
+
+    let entries = gateway
+        .clone()
+        .oneshot(wallet_request(
+            "GET",
+            "/v1/wallets/abc/entries?limit=2",
+            &auth,
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(entries.status(), StatusCode::OK);
+    let body = read_body(entries).await;
+    assert_eq!(body["entries"][0]["id"], 7);
+    assert_eq!(body["entries"][0]["direction"], "credit");
+    assert_eq!(body["entries"][0]["amount"]["amount"], 1500);
+    assert_eq!(body["entries"][0]["created_at"], "2023-11-14T22:13:20Z");
+    assert_eq!(body["next_cursor"], "next");
+
+    let statement = gateway
+        .clone()
+        .oneshot(wallet_request(
+            "GET",
+            "/v1/wallets/abc/statement.csv?from=2026-12-19&to=2026-12-19",
+            &auth,
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(statement.status(), StatusCode::OK);
+    assert_eq!(
+        statement
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap(),
+        "attachment; filename=\"statement-2026-12-19-to-2026-12-19.csv\""
+    );
+    let bytes = statement.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert_eq!(
+        text,
+        "date,description,amount,balance,currency,transaction_id\n\
+         2023-11-14T22:13:20Z,'=HYPERLINK(evil),15.00,15.00,USD,11111111-1111-4111-8111-111111111111\n"
+    );
+
+    let quoted = gateway
+        .clone()
+        .oneshot(wallet_request(
+            "POST",
+            "/v1/fx/quotes",
+            &auth,
+            None,
+            json!({"from": "USD", "to": "EUR", "sell_amount": 10000, "buy_amount": 0}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(quoted.status(), StatusCode::CREATED);
+    let body = read_body(quoted).await;
+    assert_eq!(body["id"], "quote-1");
+    assert_eq!(body["rate"], "0.9215");
+    assert_eq!(body["buy"]["amount"], 9215);
+    assert!(body.get("transaction_id").is_none());
+
+    let converted = gateway
+        .clone()
+        .oneshot(wallet_request(
+            "POST",
+            "/v1/fx/conversions",
+            &auth,
+            Some("replay"),
+            json!({"quote_id": "11111111-1111-4111-8111-111111111111"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(converted.status(), StatusCode::CREATED);
+    assert_eq!(
+        converted.headers().get("Idempotent-Replayed").unwrap(),
+        "true"
+    );
+    let body = read_body(converted).await;
+    assert_eq!(body["transaction_id"], "tx-2");
+
+    rpc.stop().await.unwrap();
+}

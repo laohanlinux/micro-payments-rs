@@ -4,12 +4,15 @@ use serde::Serialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{
-    db::wallet::{InsertOutboxEventParams, insert_outbox_event},
+use micro_payments_rs::{
     events::{Event, wallet as wallet_events},
     money::Currency,
     platform::{errors::AppError, request_context},
-    wallet::model::Account,
+};
+
+use crate::{
+    dao::{InsertOutboxEventParams, insert_outbox_event},
+    domain::model::Account,
 };
 
 /// The wallet an event describes.

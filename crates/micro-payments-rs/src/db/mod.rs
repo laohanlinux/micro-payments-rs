@@ -6,11 +6,9 @@
 pub mod migrations;
 pub mod notification;
 pub mod transfer;
-pub mod wallet;
 pub mod webhook;
 
 pub use migrations::{MigrateError, Migration, Service};
 pub use notification::Queries as NotificationQueries;
 pub use transfer::Queries as TransferQueries;
-pub use wallet::Queries as WalletQueries;
 pub use webhook::Queries as WebhookQueries;

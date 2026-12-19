@@ -1,7 +1,4 @@
-//! Wallet service coverage: config, ledger rules, holds, FX, reports, and HTTP.
-
-mod common;
-use common::Signer;
+//! Wallet service coverage: config, ledger rules, holds, FX, and reports.
 
 use std::{
     collections::BTreeMap,
@@ -10,47 +7,31 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use axum::{
-    Router,
-    body::Body,
-    http::{Request, StatusCode, header},
-};
-use base64::Engine as _;
-use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, TimeZone as _, Utc};
-use http_body_util::BodyExt;
-use micro_payments_rs::{
-    db::migrations,
-    money::provider::Static,
-    platform::{authn::Verifier, config::Env, idempotency::Store as KeyStore},
-    wallet::{
-        self, MAX_AMOUNT, Money, Service, Store,
-        config::{self, LogFormat},
-        model::{
-            HoldStatus, NewTransaction, PostedTransaction, Posting, STATEMENT_HEADER, StatementLine,
-        },
-        service::{QuoteRequest, SETTLEMENT_ACCOUNT},
-    },
-};
+use chrono::{Duration as ChronoDuration, TimeZone as _, Utc};
+use micro_payments_rs::{db::migrations, money::provider::Static, platform::config::Env};
 use serde_json::{Value, json};
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
-use tower::ServiceExt as _;
 use uuid::Uuid;
+use wallet::{
+    self, MAX_AMOUNT, Money, Service, Store,
+    config::{self, LogFormat},
+    dao::{
+        AccountKind, BalanceBeforeParams, CreateAccountParams, CreateEntryParams, CreateHoldParams,
+        CreateQuoteParams, EntryDirection, GetSystemAccountParams, GetWalletByCurrencyParams,
+        HoldStatus, ListEntriesByAccountParams, LockQuoteParams, SettleHoldParams,
+        StatementPageParams, UseQuoteParams,
+    },
+    domain::{
+        model::{NewTransaction, PostedTransaction, Posting, STATEMENT_HEADER, StatementLine},
+        service::{QuoteRequest, SETTLEMENT_ACCOUNT},
+    },
+};
 
 const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
 const RATES: &str = r#"{"USD/EUR":"0.9215","EUR/USD":"1.0852","USD/GBP":"0.7893","GBP/USD":"1.2669","USD/JPY":"151.37","JPY/USD":"0.0066063","JPY/EUR":"0.0060879","EUR/JPY":"164.26"}"#;
-
-fn key_pem(seed: u8) -> Vec<u8> {
-    let mut der = vec![
-        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
-        0x20,
-    ];
-    der.extend(std::iter::repeat_n(seed, 32));
-    let body = base64::engine::general_purpose::STANDARD.encode(der);
-    format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n").into_bytes()
-}
 
 fn service(pool: &PgPool) -> Service {
     Service::new(Store::new(pool.clone())).with_fx(
@@ -692,7 +673,7 @@ async fn the_ledger_rejects_an_unbalanced_transaction() {
             description: "unbalanced".to_owned(),
             postings: vec![Posting {
                 account_id: wallet,
-                direction: wallet::model::Direction::Debit,
+                direction: wallet::domain::model::Direction::Debit,
                 amount: 100,
                 currency: "USD".to_owned(),
             }],
@@ -1045,357 +1026,283 @@ async fn reconcile_finds_a_hand_edited_ledger() {
     database.cleanup().await;
 }
 
-// ---------- HTTP ----------
-
-fn app(pool: &PgPool) -> (Router, String, Uuid) {
-    let signer = Signer::from_pem(&key_pem(9), Duration::from_secs(900)).unwrap();
-    let verifier = Verifier::from_public_key(signer.public_key()).unwrap();
-    let user = Uuid::new_v4();
-    let token = signer.issue(user, Utc::now(), &[]).unwrap();
-    let keys = KeyStore::new(pool.clone());
-    (
-        wallet::http::router(service(pool), keys, verifier),
-        token,
-        user,
+#[tokio::test]
+async fn wallet_queries_cover_ledger_holds_fx_and_reports() {
+    let Some(db) = TestSchema::new("wallet").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let settlement = wallet::dao::get_system_account(
+        &db.pool,
+        GetSystemAccountParams {
+            name: "settlement".to_owned(),
+            currency: "USD".to_owned(),
+        },
     )
-}
+    .await
+    .expect("find settlement account")
+    .expect("migrations seeded settlement USD");
+    assert_eq!(settlement.kind, AccountKind::System);
+    assert_eq!(settlement.normal_balance, EntryDirection::Debit);
+    assert!(settlement.owner_id.is_none());
 
-fn request(
-    method: &str,
-    uri: &str,
-    token: Option<&str>,
-    idempotency_key: Option<&str>,
-    body: Value,
-) -> Request<Body> {
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json");
-    if let Some(token) = token {
-        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
-    }
-    if let Some(key) = idempotency_key {
-        builder = builder.header("Idempotency-Key", key);
-    }
-    builder
-        .body(Body::from(serde_json::to_vec(&body).unwrap()))
-        .unwrap()
-}
-
-async fn read_body(response: axum::response::Response) -> Value {
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-}
-
-#[tokio::test]
-async fn routes_require_a_bearer_token_and_create_wallets() {
-    let Some(database) = TestSchema::new("http-create").await else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let (app, token, user) = app(&database.pool);
-
-    let anonymous = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/wallets",
-            None,
-            None,
-            json!({"currency": "USD"}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let owner_id = Uuid::new_v4();
+    let account = wallet::dao::create_account(
+        &db.pool,
+        CreateAccountParams {
+            kind: AccountKind::Wallet,
+            owner_id: Some(owner_id),
+            name: "main".to_owned(),
+            currency: "USD".to_owned(),
+            normal_balance: EntryDirection::Debit,
+        },
+    )
+    .await
+    .expect("create wallet account");
+    assert_eq!(account.kind, AccountKind::Wallet);
+    assert_eq!(account.owner_id, Some(owner_id));
+    assert!(!account.frozen);
     assert_eq!(
-        anonymous.headers().get(header::WWW_AUTHENTICATE).unwrap(),
-        "Bearer"
-    );
-
-    let created = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/wallets",
-            Some(&token),
-            None,
-            json!({"currency": "USD"}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let location = created
-        .headers()
-        .get(header::LOCATION)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_owned();
-    assert!(location.starts_with("/v1/wallets/"));
-    let body = read_body(created).await;
-    assert_eq!(body["currency"], "USD");
-    assert_eq!(body["owner_id"], user.to_string());
-
-    let balance = app
-        .oneshot(request(
-            "GET",
-            &format!("{location}/balance"),
-            Some(&token),
-            None,
-            json!({}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(balance.status(), StatusCode::OK);
-    let body = read_body(balance).await;
-    assert_eq!(
-        body["wallet_id"],
-        location.trim_start_matches("/v1/wallets/")
-    );
-    assert_eq!(body["balance"]["amount"], 0);
-    assert_eq!(body["balance"]["currency"], "USD");
-
-    database.cleanup().await;
-}
-
-#[tokio::test]
-async fn deposits_and_transfers_run_once_per_idempotency_key() {
-    let Some(database) = TestSchema::new("http-idem").await else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let (app, token, user) = app(&database.pool);
-    let service = service(&database.pool);
-    let from = service
-        .create_wallet(&user.to_string(), "USD")
-        .await
-        .unwrap()
-        .id;
-    let to = service
-        .create_wallet(&Uuid::new_v4().to_string(), "USD")
-        .await
-        .unwrap()
-        .id;
-
-    let deposit = request(
-        "POST",
-        &format!("/v1/wallets/{from}/deposits"),
-        Some(&token),
-        Some("deposit-1"),
-        json!({"amount": 1050, "currency": "USD"}),
-    );
-    let first = app.clone().oneshot(deposit).await.unwrap();
-    assert_eq!(first.status(), StatusCode::CREATED);
-    let first_body = read_body(first).await;
-    assert_eq!(first_body["amount"]["amount"], 1050);
-
-    let replay = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            &format!("/v1/wallets/{from}/deposits"),
-            Some(&token),
-            Some("deposit-1"),
-            json!({"amount": 1050, "currency": "USD"}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(replay.status(), StatusCode::CREATED);
-    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
-    assert_eq!(read_body(replay).await, first_body);
-    assert_eq!(service.balance(from).await.unwrap().balance, 1050);
-
-    let missing = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            &format!("/v1/wallets/{from}/deposits"),
-            Some(&token),
-            None,
-            json!({"amount": 100, "currency": "USD"}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        read_body(missing).await["error"]["code"],
-        "idempotency_key_required"
-    );
-
-    let transfer = request(
-        "POST",
-        "/v1/transfers",
-        Some(&token),
-        Some("transfer-1"),
-        json!({"from": from, "to": to, "amount": 300, "currency": "USD"}),
-    );
-    let first = app.clone().oneshot(transfer).await.unwrap();
-    assert_eq!(first.status(), StatusCode::CREATED);
-    let first_body = read_body(first).await;
-    let replay = app
-        .oneshot(request(
-            "POST",
-            "/v1/transfers",
-            Some(&token),
-            Some("transfer-1"),
-            json!({"from": from, "to": to, "amount": 300, "currency": "USD"}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
-    assert_eq!(read_body(replay).await, first_body);
-    assert_eq!(service.balance(from).await.unwrap().balance, 750);
-    assert_eq!(service.balance(to).await.unwrap().balance, 300);
-
-    database.cleanup().await;
-}
-
-#[tokio::test]
-async fn owners_cannot_read_each_others_wallets() {
-    let Some(database) = TestSchema::new("http-owners").await else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let (app, _, _) = app(&database.pool);
-    let service = service(&database.pool);
-    let owner = Uuid::new_v4();
-    let wallet = service
-        .create_wallet(&owner.to_string(), "USD")
-        .await
-        .unwrap()
-        .id;
-
-    let stranger = Signer::from_pem(&key_pem(9), Duration::from_secs(900)).unwrap();
-    let token = stranger.issue(Uuid::new_v4(), Utc::now(), &[]).unwrap();
-    let response = app
-        .oneshot(request(
-            "GET",
-            &format!("/v1/wallets/{wallet}"),
-            Some(&token),
-            None,
-            json!({}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        read_body(response).await["error"]["message"],
-        "wallet not found"
-    );
-
-    database.cleanup().await;
-}
-
-#[tokio::test]
-async fn quotes_and_conversions_work_over_http() {
-    let Some(database) = TestSchema::new("http-fx").await else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let (app, token, user) = app(&database.pool);
-    let service = service(&database.pool);
-    let usd = service
-        .create_wallet(&user.to_string(), "USD")
-        .await
-        .unwrap()
-        .id;
-    let _eur = service
-        .create_wallet(&user.to_string(), "EUR")
-        .await
-        .unwrap()
-        .id;
-    service.deposit(usd, usd_money(20_000)).await.unwrap();
-
-    let quoted = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/fx/quotes",
-            Some(&token),
-            None,
-            json!({"from": "USD", "to": "EUR", "sell_amount": 10000, "buy_amount": 0}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(quoted.status(), StatusCode::CREATED);
-    let quoted = read_body(quoted).await;
-    assert_eq!(quoted["rate"], "0.9215");
-    assert_eq!(quoted["buy"]["amount"], 9215);
-    let quote_id = quoted["id"].as_str().unwrap();
-
-    let converted = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/fx/conversions",
-            Some(&token),
-            Some("convert-1"),
-            json!({"quote_id": quote_id}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(converted.status(), StatusCode::CREATED);
-    let converted_body = read_body(converted).await;
-    assert!(converted_body["transaction_id"].is_string());
-
-    let replay = app
-        .oneshot(request(
-            "POST",
-            "/v1/fx/conversions",
-            Some(&token),
-            Some("convert-1"),
-            json!({"quote_id": quote_id}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
-    assert_eq!(read_body(replay).await, converted_body);
-
-    database.cleanup().await;
-}
-
-#[tokio::test]
-async fn statements_download_as_csv() {
-    let Some(database) = TestSchema::new("http-csv").await else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let (app, token, user) = app(&database.pool);
-    let service = service(&database.pool);
-    let wallet = service
-        .create_wallet(&user.to_string(), "USD")
-        .await
-        .unwrap()
-        .id;
-    service.deposit(wallet, usd_money(1500)).await.unwrap();
-
-    let today: NaiveDate = Utc::now().date_naive();
-    let response = app
-        .oneshot(request(
-            "GET",
-            &format!("/v1/wallets/{wallet}/statement.csv?from={today}&to={today}"),
-            Some(&token),
-            None,
-            json!({}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers().get(header::CONTENT_TYPE).unwrap(),
-        "text/csv; charset=utf-8"
+        wallet::dao::get_account(&db.pool, account.id)
+            .await
+            .expect("get account")
+            .expect("account exists")
+            .id,
+        account.id
     );
     assert_eq!(
-        response.headers().get(header::CACHE_CONTROL).unwrap(),
-        "no-store"
+        wallet::dao::list_accounts_by_owner(&db.pool, owner_id)
+            .await
+            .expect("list owner accounts")
+            .len(),
+        1
     );
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let text = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(text.starts_with("date,description,amount,balance,currency,transaction_id\n"));
-    assert!(text.contains("deposit,15.00,15.00,USD,"));
+    assert_eq!(
+        wallet::dao::get_wallet_by_currency(
+            &db.pool,
+            GetWalletByCurrencyParams {
+                owner_id: Some(owner_id),
+                currency: "USD".to_owned(),
+            },
+        )
+        .await
+        .expect("find wallet by currency")
+        .expect("wallet exists")
+        .id,
+        account.id
+    );
+    assert_eq!(
+        wallet::dao::lock_account(&db.pool, account.id)
+            .await
+            .expect("lock account"),
+        Some(account.id)
+    );
 
-    database.cleanup().await;
+    let mut transaction = db.pool.begin().await.expect("begin ledger transaction");
+    let journal = wallet::dao::create_transaction(&mut *transaction, "deposit")
+        .await
+        .expect("create journal transaction");
+    let debit = wallet::dao::create_entry(
+        &mut *transaction,
+        CreateEntryParams {
+            transaction_id: journal.id,
+            account_id: account.id,
+            direction: EntryDirection::Debit,
+            amount: 100,
+            currency: "USD".to_owned(),
+        },
+    )
+    .await
+    .expect("debit wallet");
+    wallet::dao::create_entry(
+        &mut *transaction,
+        CreateEntryParams {
+            transaction_id: journal.id,
+            account_id: settlement.id,
+            direction: EntryDirection::Credit,
+            amount: 100,
+            currency: "USD".to_owned(),
+        },
+    )
+    .await
+    .expect("credit settlement");
+    transaction
+        .commit()
+        .await
+        .expect("commit balanced transaction");
+    assert_eq!(debit.amount, 100);
+
+    let balance = wallet::dao::get_account_balance(&db.pool, account.id)
+        .await
+        .expect("read account balance")
+        .expect("account balance exists");
+    assert_eq!(balance.balance, 100);
+    assert_eq!(
+        wallet::dao::list_entries_by_account(
+            &db.pool,
+            ListEntriesByAccountParams {
+                account_id: account.id,
+                before_id: i64::MAX,
+                page_size: 10,
+            },
+        )
+        .await
+        .expect("list entries")
+        .len(),
+        1
+    );
+    assert_eq!(
+        wallet::dao::balance_before(
+            &db.pool,
+            BalanceBeforeParams {
+                account_id: account.id,
+                before: Utc::now() + ChronoDuration::seconds(5),
+            },
+        )
+        .await
+        .expect("balance before"),
+        100
+    );
+    let statement = wallet::dao::statement_page(
+        &db.pool,
+        StatementPageParams {
+            account_id: account.id,
+            after_at: Utc::now() - ChronoDuration::hours(1),
+            after_id: 0,
+            until: Utc::now() + ChronoDuration::hours(1),
+            page_size: 10,
+        },
+    )
+    .await
+    .expect("statement page");
+    assert_eq!(statement.len(), 1);
+    assert_eq!(statement[0].description, "deposit");
+    assert_eq!(statement[0].direction, EntryDirection::Debit);
+
+    let trial = wallet::dao::trial_balance(&db.pool, Utc::now() + ChronoDuration::hours(1))
+        .await
+        .expect("trial balance");
+    let total = trial
+        .iter()
+        .find(|row| row.currency == "USD" && row.account == "total")
+        .expect("USD total row");
+    assert_eq!(total.debits, total.credits);
+    assert_eq!(total.debits, 100);
+
+    let hold_id = Uuid::new_v4();
+    let hold = wallet::dao::create_hold(
+        &db.pool,
+        CreateHoldParams {
+            id: hold_id,
+            wallet_id: account.id,
+            amount: 25,
+            currency: "USD".to_owned(),
+            hold_tx_id: journal.id,
+        },
+    )
+    .await
+    .expect("create hold");
+    assert_eq!(hold.status, HoldStatus::Held);
+    assert_eq!(
+        wallet::dao::lock_hold(&db.pool, hold_id)
+            .await
+            .expect("lock hold")
+            .expect("hold exists")
+            .id,
+        hold_id
+    );
+    let settled = wallet::dao::settle_hold(
+        &db.pool,
+        SettleHoldParams {
+            id: hold_id,
+            status: HoldStatus::Captured,
+            settled_to: Some(account.id),
+            settle_tx_id: Some(journal.id),
+        },
+    )
+    .await
+    .expect("settle hold")
+    .expect("hold was still held");
+    assert_eq!(settled.status, HoldStatus::Captured);
+    assert_eq!(settled.settle_tx_id, Some(journal.id));
+    assert!(settled.settled_at.is_some());
+    assert!(
+        wallet::dao::settle_hold(
+            &db.pool,
+            SettleHoldParams {
+                id: hold_id,
+                status: HoldStatus::Released,
+                settled_to: None,
+                settle_tx_id: None,
+            },
+        )
+        .await
+        .expect("settle already settled hold")
+        .is_none()
+    );
+
+    let quote_id = Uuid::new_v4();
+    let quote = wallet::dao::create_quote(
+        &db.pool,
+        CreateQuoteParams {
+            id: quote_id,
+            owner_id,
+            sell_currency: "USD".to_owned(),
+            sell_amount: 1_000,
+            buy_currency: "EUR".to_owned(),
+            buy_amount: 900,
+            fee: 10,
+            rate: 9_000_000_000,
+            ttl_seconds: 60.0,
+        },
+    )
+    .await
+    .expect("create quote");
+    assert_eq!(quote.rate, 9_000_000_000);
+    let locked = wallet::dao::lock_quote(
+        &db.pool,
+        LockQuoteParams {
+            id: quote_id,
+            owner_id,
+        },
+    )
+    .await
+    .expect("lock quote")
+    .expect("quote exists");
+    assert!(!locked.expired);
+    assert!(locked.transaction_id.is_none());
+    let used = wallet::dao::use_quote(
+        &db.pool,
+        UseQuoteParams {
+            id: quote_id,
+            transaction_id: Some(journal.id),
+        },
+    )
+    .await
+    .expect("use quote")
+    .expect("quote exists");
+    assert_eq!(used.transaction_id, Some(journal.id));
+
+    let event_id = Uuid::new_v4();
+    let payload = r#"{"b":1,"a":2}"#.to_owned();
+    wallet::dao::insert_outbox_event(
+        &db.pool,
+        wallet::dao::InsertOutboxEventParams {
+            event_id,
+            subject: "wallet.events.credited".to_owned(),
+            payload: payload.clone(),
+            trace_context: json!({"traceparent": "00-wallet-01"}),
+        },
+    )
+    .await
+    .expect("insert wallet outbox event");
+    let stored: (String, serde_json::Value) =
+        sqlx::query_as("SELECT payload::text, trace_context FROM outbox WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("read wallet outbox event");
+    assert_eq!(stored.0, payload);
+    assert_eq!(stored.1, json!({"traceparent": "00-wallet-01"}));
+    db.cleanup().await;
 }
-
-#[allow(dead_code)]
-fn _assert_types(_: DateTime<Utc>) {}

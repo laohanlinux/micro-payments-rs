@@ -6,11 +6,14 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{
-    db::wallet::CreateQuoteParams,
+use micro_payments_rs::{
     money::{Currency, Money as FxMoney, Provider, Rounding, convert, cost, fee},
     platform::errors::{AppError, Validation},
-    wallet::{
+};
+
+use crate::{
+    dao::CreateQuoteParams,
+    domain::{
         fx::Fx,
         model::{
             Account, AccountBalance, AccountKind, Direction, EntryPage, FxQuote, Hold, Money,
@@ -103,7 +106,7 @@ impl Service {
 
         match self
             .store
-            .create_account(crate::db::wallet::CreateAccountParams {
+            .create_account(crate::dao::CreateAccountParams {
                 kind: AccountKind::Wallet,
                 owner_id: owner,
                 name: format!("{currency} wallet"),

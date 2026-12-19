@@ -7,20 +7,23 @@ use rand::Rng as _;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::{
-    db::wallet::{
-        self as dbw, BalanceBeforeParams, CreateAccountParams, CreateEntryParams, CreateHoldParams,
-        CreateQuoteParams, GetSystemAccountParams, GetWalletByCurrencyParams,
-        ListEntriesByAccountParams, LockQuoteParams, SettleHoldParams, StatementPageParams,
-        UseQuoteParams,
-    },
+use micro_payments_rs::{
     events::wallet as wallet_events,
     money::Rate,
     platform::{
         errors::AppError,
         postgres::{MAX_ATTEMPTS, Retryable as _},
     },
-    wallet::{
+};
+
+use crate::{
+    dao::{
+        self as dbw, BalanceBeforeParams, CreateAccountParams, CreateEntryParams, CreateHoldParams,
+        CreateQuoteParams, GetSystemAccountParams, GetWalletByCurrencyParams,
+        ListEntriesByAccountParams, LockQuoteParams, SettleHoldParams, StatementPageParams,
+        UseQuoteParams,
+    },
+    domain::{
         events::{enqueue, event_wallet},
         model::{
             Account, AccountBalance, AccountKind, Direction, Discrepancy, Entry, FxQuote, Hold,

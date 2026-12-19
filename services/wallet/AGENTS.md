@@ -1,8 +1,8 @@
 # AGENTS.md
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service `wallet`
-in the `micro-payments-rs` workspace. Shared domain and platform code lives in
-`crates/micro-payments-rs`.
+in the `micro-payments-rs` workspace. Shared platform code and proto contracts
+live in `crates/micro-payments-rs`; the wallet domain lives here.
 
 ## Commands
 
@@ -12,29 +12,45 @@ cargo test -p wallet
 cargo run -p wallet
 ```
 
-The service exposes `WalletService.*` and `HoldService.*` over mTLS gRPC from
-`proto/wallet/v1/wallet.proto` and serves its HTTP API as `wallet-web`. With
-the `micro` CLI:
+The service exposes `WalletService` (wallets, deposits, entries, statements,
+FX, and transfers) and `HoldService` over mTLS gRPC from
+`proto/wallet/v1/wallet.proto`, and serves probes, metrics, debug, and the
+internal trial-balance CSV as `wallet-ops`. With the `micro` CLI:
 
 ```bash
 micro describe wallet --json
-micro describe wallet-web --json
+micro describe wallet-ops --json
 ```
 
 The generated RPC stubs use protobuf payloads; use the typed clients in
-`micro_payments_rs::wallet::grpc` for calls. `micro call` and `micro stream`
-send JSON payloads, while these generated handlers decode protobuf.
+`wallet::handler` (`WalletServiceClient`, `HoldServiceClient`) for calls.
+`micro call` and `micro stream` send JSON payloads, while these generated
+handlers decode protobuf.
 
 Over mTLS, `WalletService.*` accepts client certificates from `gateway` and
 `HoldService.*` from `transfer`.
 
 ## Structure
 
-- `src/service.rs` builds the rust-micro gRPC service and the `wallet-web`
+- `src/handler/wallet_service.rs` implements `WalletService` and registers its
+  generated handlers.
+- `src/handler/hold_service.rs` implements `HoldService` and registers its
+  generated handlers.
+- `src/handler/ops.rs` serves the internal trial-balance CSV over mTLS for
+  `ops`.
+- `src/domain` holds accounts, ledger postings, holds, FX quotes, events, and
+  the transactional store.
+- `src/dao` holds the SQL access for accounts, ledger, holds, FX quotes, and
+  the outbox.
+- `src/lib.rs` exposes the layers, the wallet migrations, and
+  `reconcile_job`.
+- `src/server.rs` builds the rust-micro gRPC service and the `wallet-ops`
   listener with `rust_micro::service::Service::builder()` and
   `rust_micro::web::Service`.
 - `src/main.rs` wires configuration, PostgreSQL, JetStream, the outbox relay,
   the reconciliation job, and graceful shutdown.
+- `tests/wallet.rs`, `tests/grpc.rs`, and `tests/gateway_wallet.rs` cover the
+  domain, DAO, gRPC handlers, and gateway translation.
 
 ## Rules
 

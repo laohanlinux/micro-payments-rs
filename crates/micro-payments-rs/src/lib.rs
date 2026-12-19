@@ -8,5 +8,4 @@ pub mod notification;
 pub mod platform;
 pub mod proto;
 pub mod transfer;
-pub mod wallet;
 pub mod webhook;

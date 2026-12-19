@@ -16,8 +16,7 @@ use micro_payments_rs::{
         metrics, micro, mtls, redis, runtime,
         telemetry::{self, Options},
     },
-    proto::generated::services::AuthServiceClient,
-    wallet::grpc::WalletServiceClient,
+    proto::generated::services::{AuthServiceClient, WalletServiceClient},
 };
 use tokio::sync::watch;
 
@@ -96,7 +95,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
         auth: Some(auth_client),
         transfers: Some(config.transfer_url.clone()),
         webhooks: Some(config.webhook_url.clone()),
-        wallet_api: Some(config.wallet_url.clone()),
         wallet: Some(wallet_client),
         registry: Some(registry.clone()),
         verifier: Some(verifier),

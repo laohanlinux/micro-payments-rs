@@ -13,8 +13,8 @@ cargo run -p gateway
 
 ## Layout
 
-- `crates/micro-payments-rs`: shared domain, platform, DB migrations, proto
-  contracts, and integration tests.
+- `crates/micro-payments-rs`: shared platform, DB migrations, proto
+  contracts, and integration tests; service domains live in `services/<name>`.
 - `services/<name>`: one crate and binary per service (`auth`, `gateway`,
   `notification`, `transfer`, `wallet`, `webhook`), each scaffolded as a
   `micro-cli` rust-micro project with its own `AGENTS.md`,
@@ -62,3 +62,17 @@ micro describe gateway --json
 - API docs: https://docs.rs/rust-micro
 - Architecture: https://github.com/rust-infra/rust-micro/blob/main/docs/ARCHITECTURE.md
 - Examples: https://github.com/rust-infra/rust-micro/tree/main/examples
+
+## Checkpoint
+
+- 2026-12-19: Wallet gRPC migration and service reorganization. `WalletService`
+  now serves create/get/balance/deposit/transfer/entries/statement/FX quotes
+  and conversions; the gateway reaches wallet only over gRPC and preserves the
+  public JSON/CSV responses, including `Idempotent-Replayed`. The wallet domain
+  moved from `crates/micro-payments-rs` into `services/wallet` with `handler`
+  (`WalletService` and `HoldService`), `domain`, and `dao` layers. The public
+  wallet HTTP API is removed; `wallet-web` became `wallet-ops` for probes,
+  metrics, debug, and the internal trial balance. Verified with `cargo fmt`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and
+  `cargo test --workspace`; database-backed tests skip without
+  `MICRO_PAYMENTS_TEST_DATABASE_URL`.

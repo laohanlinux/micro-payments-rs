@@ -23,6 +23,14 @@ service WalletService {
   // once per idempotency key: a retry with the same key returns the first
   // response, and moves nothing.
   rpc Transfer(TransferRequest) returns (TransferResponse);
+  // ListEntries returns a page of a wallet's ledger entries, newest first.
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+  // GetStatement returns a wallet's statement lines for a date range.
+  rpc GetStatement(GetStatementRequest) returns (GetStatementResponse);
+  // Quote prices an FX conversion and holds the rate for a short time.
+  rpc Quote(QuoteRequest) returns (QuoteResponse);
+  // Convert executes an FX quote, once per idempotency key.
+  rpc Convert(ConvertRequest) returns (ConvertResponse);
 }
 
 // HoldService sets money aside for operations that take several steps, like
@@ -112,6 +120,82 @@ message TransferResponse {
   string to_wallet_id = 3;
   Money amount = 4;
   google.protobuf.Timestamp create_time = 5;
+}
+
+message Entry {
+  int64 id = 1;
+  string transaction_id = 2;
+  // debit or credit
+  string direction = 3;
+  Money amount = 4;
+  google.protobuf.Timestamp create_time = 5;
+}
+
+message ListEntriesRequest {
+  string wallet_id = 1;
+  // The next_cursor of the previous page; empty for the first page.
+  string cursor = 2;
+  // 1 to 100; 0 uses the default page size.
+  int64 limit = 3;
+}
+
+message ListEntriesResponse {
+  repeated Entry entries = 1;
+  // Pass as cursor for the next page; empty on the last page.
+  string next_cursor = 2;
+}
+
+message StatementLine {
+  google.protobuf.Timestamp posted_at = 1;
+  string transaction_id = 2;
+  string description = 3;
+  // Money in is positive, money out negative, in minor units.
+  int64 amount_minor = 4;
+  int64 balance_minor = 5;
+  string currency = 6;
+}
+
+message GetStatementRequest {
+  string wallet_id = 1;
+  // A date, YYYY-MM-DD.
+  string from = 2;
+  string to = 3;
+}
+
+message GetStatementResponse {
+  repeated StatementLine lines = 1;
+}
+
+message Quote {
+  string id = 1;
+  Money sell = 2;
+  Money buy = 3;
+  Money fee = 4;
+  // The exact decimal rate, like "0.9215".
+  string rate = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  // Set once the quote has been converted.
+  string transaction_id = 7;
+}
+
+message QuoteRequest {
+  string from_currency = 1;
+  string to_currency = 2;
+  int64 sell_amount_minor = 3;
+  int64 buy_amount_minor = 4;
+}
+
+message QuoteResponse {
+  Quote quote = 1;
+}
+
+message ConvertRequest {
+  string idempotency_key = 1;
+  string quote_id = 2;
+}
+
+message ConvertResponse {
+  Quote quote = 1;
 }
 
 // Hold is money set aside, until it's captured or released.

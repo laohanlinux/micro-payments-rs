@@ -1,29 +1,25 @@
-//! Wallet service: accounts, ledger postings, holds, FX quotes, and reports.
+//! The wallet service: accounts, ledger postings, holds, FX quotes, and reports.
 
 pub mod config;
-pub mod events;
-pub mod fx;
-pub mod grpc;
-pub mod http;
-pub mod model;
-pub mod service;
-pub mod store;
+pub mod dao;
+pub mod domain;
+pub mod handler;
+pub mod server;
 
 pub use config::Config;
-pub use model::Money;
-pub use service::{MAX_AMOUNT, Service};
-pub use store::Store;
+pub use domain::{MAX_AMOUNT, Money, Service, Store};
 
 /// Forward-only migrations for the wallet database.
-pub const MIGRATIONS: &[crate::db::Migration] = crate::db::migrations::WALLET;
+pub const MIGRATIONS: &[micro_payments_rs::db::Migration] =
+    micro_payments_rs::db::migrations::WALLET;
 
 /// The daily ledger reconciliation, as a scheduled job.
 pub fn reconcile_job(
     store: Store,
     every: std::time::Duration,
     at: std::time::Duration,
-) -> crate::platform::jobs::Job {
-    crate::platform::jobs::Job {
+) -> micro_payments_rs::platform::jobs::Job {
+    micro_payments_rs::platform::jobs::Job {
         name: "reconcile".to_owned(),
         every,
         at,
@@ -42,7 +38,7 @@ pub fn reconcile_job(
                     );
                 }
                 serde_json::to_value(&reconciliation)
-                    .map_err(crate::platform::errors::AppError::internal)
+                    .map_err(micro_payments_rs::platform::errors::AppError::internal)
             })
         }),
     }

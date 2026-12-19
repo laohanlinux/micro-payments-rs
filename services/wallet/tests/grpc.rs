@@ -14,10 +14,9 @@ use chrono::Utc;
 use micro_payments_rs::{
     db::migrations,
     money::provider::Static,
-    platform::{authn::Verifier, idempotency::Store as KeyStore},
-    wallet::{
-        self, Service as WalletService, Store as WalletStore,
-        grpc::{HoldServiceClient, WalletServiceClient, pb},
+    platform::{
+        authn::Verifier,
+        idempotency::{REPLAYED_HEADER, Store as KeyStore},
     },
 };
 use rust_micro::{
@@ -29,6 +28,11 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use uuid::Uuid;
+use wallet::{
+    self,
+    domain::{Service as WalletService, Store as WalletStore},
+    handler::{HoldServiceClient, WalletServiceClient, pb},
+};
 
 const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
 const RATES: &str = r#"{"USD/EUR":"0.9215","EUR/USD":"1.0852"}"#;
@@ -155,13 +159,15 @@ async fn start(pool: &PgPool) -> Harness {
         })
         .build()
         .unwrap();
-    wallet::grpc::register(
+    let service_value = wallet_service(pool);
+    wallet::handler::wallet_service::register(
         service.server(),
-        wallet_service(pool),
+        service_value.clone(),
         KeyStore::new(pool.clone()),
         verifier,
     )
     .unwrap();
+    wallet::handler::hold_service::register(service.server(), service_value).unwrap();
     service.start().await.unwrap();
 
     let client = service.client().clone();
@@ -576,6 +582,226 @@ async fn grpc_unary_handlers_return_request_id_response_metadata() {
         missing.response_value("x-request-id").as_deref(),
         Some("grpc-req-2")
     );
+
+    harness.service.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn grpc_entries_and_statements_round_trip() {
+    let Some(database) = TestSchema::new("ledger").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let harness = start(&database.pool).await;
+
+    let wallet_id = harness
+        .wallet
+        .create_wallet(
+            &authorized(&harness.token),
+            &pb::CreateWalletRequest {
+                currency: "USD".to_owned(),
+            },
+        )
+        .await
+        .unwrap()
+        .wallet
+        .unwrap()
+        .id;
+
+    for (key, amount) in [("deposit-1", 1000), ("deposit-2", 500)] {
+        harness
+            .wallet
+            .deposit(
+                &authorized(&harness.token),
+                &pb::DepositRequest {
+                    idempotency_key: key.to_owned(),
+                    wallet_id: wallet_id.clone(),
+                    amount: Some(pb::Money {
+                        amount_minor: amount,
+                        currency: "USD".to_owned(),
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let first = harness
+        .wallet
+        .list_entries(
+            &authorized(&harness.token),
+            &pb::ListEntriesRequest {
+                wallet_id: wallet_id.clone(),
+                cursor: String::new(),
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.entries.len(), 1);
+    assert_eq!(first.entries[0].direction, "credit");
+    assert_eq!(first.entries[0].amount.as_ref().unwrap().amount_minor, 500);
+    assert!(!first.next_cursor.is_empty());
+
+    let second = harness
+        .wallet
+        .list_entries(
+            &authorized(&harness.token),
+            &pb::ListEntriesRequest {
+                wallet_id: wallet_id.clone(),
+                cursor: first.next_cursor,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.entries.len(), 1);
+    assert_eq!(
+        second.entries[0].amount.as_ref().unwrap().amount_minor,
+        1000
+    );
+    assert!(second.next_cursor.is_empty());
+
+    let today = Utc::now().date_naive().to_string();
+    let statement = harness
+        .wallet
+        .get_statement(
+            &authorized(&harness.token),
+            &pb::GetStatementRequest {
+                wallet_id: wallet_id.clone(),
+                from: today.clone(),
+                to: today,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(statement.lines.len(), 2);
+    assert_eq!(statement.lines[0].amount_minor, 1000);
+    assert_eq!(statement.lines[0].balance_minor, 1000);
+    assert_eq!(statement.lines[1].amount_minor, 500);
+    assert_eq!(statement.lines[1].balance_minor, 1500);
+
+    let invalid = harness
+        .wallet
+        .get_statement(
+            &authorized(&harness.token),
+            &pb::GetStatementRequest {
+                wallet_id,
+                from: "2026-12-19".to_owned(),
+                to: "2026-12-18".to_owned(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(invalid.code, 422);
+    assert_eq!(invalid.detail, "invalid input: to");
+
+    harness.service.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn grpc_quotes_and_conversions_are_idempotent() {
+    let Some(database) = TestSchema::new("fx").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let harness = start(&database.pool).await;
+    let service = wallet_service(&database.pool);
+    let usd = service
+        .create_wallet(&harness.user.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    let eur = service
+        .create_wallet(&harness.user.to_string(), "EUR")
+        .await
+        .unwrap()
+        .id;
+    service
+        .deposit(
+            usd,
+            wallet::domain::Money {
+                amount: 20_000,
+                currency: "USD".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let quote = harness
+        .wallet
+        .quote(
+            &authorized(&harness.token),
+            &pb::QuoteRequest {
+                from_currency: "USD".to_owned(),
+                to_currency: "EUR".to_owned(),
+                sell_amount_minor: 10_000,
+                buy_amount_minor: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .quote
+        .unwrap();
+    assert_eq!(quote.rate, "0.9215");
+    assert_eq!(quote.sell.as_ref().unwrap().amount_minor, 10_000);
+    assert_eq!(quote.buy.as_ref().unwrap().amount_minor, 9_215);
+    assert_eq!(quote.fee.as_ref().unwrap().amount_minor, 50);
+    assert!(quote.transaction_id.is_empty());
+
+    let convert = pb::ConvertRequest {
+        idempotency_key: "convert-1".to_owned(),
+        quote_id: quote.id,
+    };
+    let first_ctx = authorized(&harness.token);
+    let first = harness
+        .wallet
+        .convert(&first_ctx, &convert)
+        .await
+        .unwrap()
+        .quote
+        .unwrap();
+    assert!(!first.transaction_id.is_empty());
+    assert!(first_ctx.response_value(REPLAYED_HEADER).is_none());
+
+    let replay_ctx = authorized(&harness.token);
+    let replay = harness
+        .wallet
+        .convert(&replay_ctx, &convert)
+        .await
+        .unwrap()
+        .quote
+        .unwrap();
+    assert_eq!(replay.transaction_id, first.transaction_id);
+    assert_eq!(
+        replay_ctx.response_value(REPLAYED_HEADER).as_deref(),
+        Some("true")
+    );
+
+    let usd_balance = harness
+        .wallet
+        .get_balance(
+            &authorized(&harness.token),
+            &pb::GetBalanceRequest {
+                wallet_id: usd.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(usd_balance.balance.unwrap().amount_minor, 10_000);
+    let eur_balance = harness
+        .wallet
+        .get_balance(
+            &authorized(&harness.token),
+            &pb::GetBalanceRequest {
+                wallet_id: eur.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(eur_balance.balance.unwrap().amount_minor, 9_215);
 
     harness.service.stop().await.unwrap();
     database.cleanup().await;

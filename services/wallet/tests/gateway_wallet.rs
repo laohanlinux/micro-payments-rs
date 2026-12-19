@@ -22,7 +22,6 @@ use micro_payments_rs::{
     gateway::{self, GatewayConfig},
     money::provider::Static,
     platform::{authn::Verifier, idempotency::Store as KeyStore},
-    wallet::{self, Service as WalletService, Store as WalletStore, grpc::WalletServiceClient},
 };
 use rust_micro::{
     broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
@@ -35,6 +34,11 @@ use sqlx::{
 };
 use tower::ServiceExt as _;
 use uuid::Uuid;
+use wallet::{
+    self,
+    domain::{Service as WalletService, Store as WalletStore},
+    handler::WalletServiceClient,
+};
 
 const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
 const RATES: &str = r#"{"USD/EUR":"0.9215","EUR/USD":"1.0852"}"#;
@@ -187,13 +191,14 @@ async fn gateway_wallet_routes_translate_rust_micro_grpc() {
         })
         .build()
         .unwrap();
-    wallet::grpc::register(
+    wallet::handler::wallet_service::register(
         micro.server(),
-        wallet_service,
+        wallet_service.clone(),
         KeyStore::new(database.pool.clone()),
         verifier(),
     )
     .unwrap();
+    wallet::handler::hold_service::register(micro.server(), wallet_service).unwrap();
     micro.start().await.unwrap();
     let client = WalletServiceClient::new(micro.client().clone(), "wallet");
     let gateway = gateway::new(GatewayConfig {
@@ -306,6 +311,194 @@ async fn gateway_wallet_routes_translate_rust_micro_grpc() {
         .await
         .unwrap();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    micro.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn gateway_wallet_entries_statements_and_fx_translate_rust_micro_grpc() {
+    let Some(database) = TestSchema::new("wallet-extra").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let wallet_service = WalletService::new(WalletStore::new(database.pool.clone())).with_fx(
+        Arc::new(Static::from_json(RATES).unwrap()),
+        Duration::from_secs(60),
+        50,
+    );
+    let micro = MicroService::builder()
+        .name("wallet")
+        .registry(Arc::new(MemoryRegistry::new()))
+        .transport(Arc::new(MemoryTransport::new()))
+        .broker(Arc::new(MemoryBroker::new()))
+        .from_config(MicroConfig {
+            server_address: "127.0.0.1:0".to_owned(),
+            ..MicroConfig::default()
+        })
+        .build()
+        .unwrap();
+    wallet::handler::wallet_service::register(
+        micro.server(),
+        wallet_service.clone(),
+        KeyStore::new(database.pool.clone()),
+        verifier(),
+    )
+    .unwrap();
+    wallet::handler::hold_service::register(micro.server(), wallet_service).unwrap();
+    micro.start().await.unwrap();
+    let client = WalletServiceClient::new(micro.client().clone(), "wallet");
+    let gateway = gateway::new(GatewayConfig {
+        wallet: Some(client),
+        verifier: Some(verifier()),
+        ..Default::default()
+    });
+
+    let user = Uuid::new_v4();
+    let auth = token(user);
+
+    let created = gateway
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/wallets",
+            Some(&auth),
+            None,
+            json!({"currency": "USD"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let usd = read_body(created).await["id"].as_str().unwrap().to_owned();
+    let created = gateway
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/wallets",
+            Some(&auth),
+            None,
+            json!({"currency": "EUR"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let deposit = |key: &str| {
+        request(
+            "POST",
+            &format!("/v1/wallets/{usd}/deposits"),
+            Some(&auth),
+            Some(key),
+            json!({"amount": 20000, "currency": "USD"}),
+        )
+    };
+    let first = gateway.clone().oneshot(deposit("deposit-1")).await.unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert!(first.headers().get("Idempotent-Replayed").is_none());
+    let first_body = read_body(first).await;
+    let replay = gateway.clone().oneshot(deposit("deposit-1")).await.unwrap();
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
+    assert_eq!(read_body(replay).await, first_body);
+
+    let entries = gateway
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/wallets/{usd}/entries"),
+            Some(&auth),
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(entries.status(), StatusCode::OK);
+    let body = read_body(entries).await;
+    let rows = body["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["direction"], "credit");
+    assert_eq!(rows[0]["amount"]["amount"], 20000);
+    assert_eq!(rows[0]["amount"]["currency"], "USD");
+    assert!(rows[0]["transaction_id"].is_string());
+    assert!(rows[0]["created_at"].is_string());
+    assert!(body.get("next_cursor").is_none());
+
+    let today = Utc::now().date_naive().to_string();
+    let statement = gateway
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/wallets/{usd}/statement.csv?from={today}&to={today}"),
+            Some(&auth),
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(statement.status(), StatusCode::OK);
+    assert_eq!(
+        statement.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/csv; charset=utf-8"
+    );
+    assert_eq!(
+        statement.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    assert_eq!(
+        statement
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        format!("attachment; filename=\"statement-{today}-to-{today}.csv\"")
+    );
+    let bytes = statement.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.starts_with("date,description,amount,balance,currency,transaction_id\n"));
+    assert!(text.contains("deposit,200.00,200.00,USD,"), "{text}");
+
+    let quoted = gateway
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/fx/quotes",
+            Some(&auth),
+            None,
+            json!({"from": "USD", "to": "EUR", "sell_amount": 10000, "buy_amount": 0}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(quoted.status(), StatusCode::CREATED);
+    let quoted_body = read_body(quoted).await;
+    assert_eq!(quoted_body["rate"], "0.9215");
+    assert_eq!(quoted_body["sell"]["amount"], 10000);
+    assert_eq!(quoted_body["buy"]["amount"], 9215);
+    assert_eq!(quoted_body["fee"]["amount"], 50);
+    assert!(quoted_body["id"].is_string());
+    assert!(quoted_body["expires_at"].is_string());
+    assert!(quoted_body.get("transaction_id").is_none());
+    let quote_id = quoted_body["id"].as_str().unwrap().to_owned();
+
+    let convert = || {
+        request(
+            "POST",
+            "/v1/fx/conversions",
+            Some(&auth),
+            Some("convert-1"),
+            json!({"quote_id": quote_id}),
+        )
+    };
+    let converted = gateway.clone().oneshot(convert()).await.unwrap();
+    assert_eq!(converted.status(), StatusCode::CREATED);
+    assert!(converted.headers().get("Idempotent-Replayed").is_none());
+    let converted_body = read_body(converted).await;
+    assert!(converted_body["transaction_id"].is_string());
+    assert_eq!(converted_body["id"], quote_id);
+    let replay = gateway.clone().oneshot(convert()).await.unwrap();
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
+    assert_eq!(read_body(replay).await, converted_body);
 
     micro.stop().await.unwrap();
     database.cleanup().await;

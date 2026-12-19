@@ -1,22 +1,26 @@
 //! The wallet rust-micro services: `WalletService` and `HoldService` over mTLS
-//! gRPC plus the `wallet-web` HTTP listener.
+//! gRPC plus the `wallet-ops` HTTP listener.
 
 use std::{sync::Arc, time::Duration};
 
 use axum::Router;
-use micro_payments_rs::{
-    platform::{authn::Verifier, errors::AppError, idempotency::Store as KeyStore, micro, mtls},
-    wallet::{self, Service as WalletApi},
+use micro_payments_rs::platform::{
+    authn::Verifier, errors::AppError, idempotency::Store as KeyStore, micro, mtls,
 };
 use rust_micro::{
     cmd::Config, registry::Registry, service::Service as MicroService, transport::Transport, web,
 };
 
+use crate::{
+    domain::Service as WalletApi,
+    handler::{hold_service, wallet_service},
+};
+
 /// Canonical rust-micro service name.
 pub const NAME: &str = "wallet";
 
-/// Public HTTP listener name.
-pub const WEB_NAME: &str = "wallet-web";
+/// Ops HTTP listener name.
+pub const OPS_NAME: &str = "wallet-ops";
 
 /// Builds the mTLS gRPC service that exposes `WalletService` and `HoldService`.
 ///
@@ -48,20 +52,22 @@ pub fn rpc(
         .wrap_handler(authorizer)
         .build()
         .map_err(|error| AppError::internal(error).context("wallet rpc service"))?;
-    wallet::grpc::register(rpc.server(), service, keys, verifier)
+    wallet_service::register(rpc.server(), service.clone(), keys, verifier)
         .map_err(|error| AppError::internal(error).context("wallet rpc handlers"))?;
+    hold_service::register(rpc.server(), service)
+        .map_err(|error| AppError::internal(error).context("hold rpc handlers"))?;
     Ok(rpc)
 }
 
-/// Builds the HTTP listener registered as `wallet-web`.
-pub fn web(
+/// Builds the HTTP listener registered as `wallet-ops`.
+pub fn ops(
     address: &str,
     router: Router,
     registry: Arc<dyn Registry>,
     shutdown_timeout: Duration,
 ) -> web::Service {
     let (bind, advertise) = micro::listen_address(address);
-    let mut service = web::Service::new(WEB_NAME, router)
+    let mut service = web::Service::new(OPS_NAME, router)
         .with_registry(registry)
         .with_version(env!("CARGO_PKG_VERSION"))
         .with_address(bind)

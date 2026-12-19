@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::{
     platform::{errors::AppError, request_context},
+    proto::generated::{services::HoldServiceClient, wallet::v1 as pb},
     transfer::{model::Transfer, model::rejection},
-    wallet::grpc::{HoldServiceClient, pb},
 };
 
 /// The small part of the wallet's HoldService the API needs to reject

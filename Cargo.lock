@@ -4552,11 +4552,25 @@ version = "0.1.0"
 dependencies = [
  "async-nats",
  "axum",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek 3.0.0",
+ "http-body-util",
+ "jsonwebtoken",
  "micro-payments-rs",
+ "prost 0.14.6",
+ "prost-types 0.14.6",
+ "rand 0.9.5",
  "redis",
  "rust-micro",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
  "tokio",
+ "tower",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
