@@ -1,6 +1,6 @@
 //! gRPC transport driver compatible with the go-micro gRPC transport protocol.
 
-use std::{net::SocketAddr, pin::Pin, sync::Arc};
+use std::{collections::BTreeMap, net::SocketAddr, pin::Pin, sync::Arc};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -242,10 +242,28 @@ fn wire(message: Message) -> WireMessage {
     }
 }
 
-fn frame(message: WireMessage) -> Message {
+fn frame(message: WireMessage, peer: Option<&str>, sanitize_peer_headers: bool) -> Message {
+    let mut header = BTreeMap::new();
+    for (key, value) in message.header {
+        if sanitize_peer_headers && is_peer_header(&key) {
+            continue;
+        }
+        header.insert(key, value);
+    }
+    if let Some(peer) = peer {
+        header.insert("Peer".to_owned(), peer.to_owned());
+    }
     Message {
-        header: message.header.into_iter().collect(),
+        header,
         body: Bytes::from(message.body),
+    }
+}
+
+fn is_peer_header(key: &str) -> bool {
+    match key.len() {
+        4 => key.eq_ignore_ascii_case("peer"),
+        10 => key.eq_ignore_ascii_case("micro-peer"),
+        _ => false,
     }
 }
 
@@ -254,6 +272,8 @@ struct GrpcSocket {
     outgoing: mpsc::Sender<WireMessage>,
     local: String,
     remote: String,
+    peer: Option<String>,
+    sanitize_peer_headers: bool,
     _channel: Option<Channel>,
 }
 
@@ -267,11 +287,14 @@ impl Socket for GrpcSocket {
     }
 
     async fn recv(&mut self) -> Result<Message> {
-        self.incoming
-            .recv()
-            .await
-            .map(frame)
-            .ok_or_else(|| Error::service_unavailable("go.micro.transport.grpc", "stream closed"))
+        let message = self.incoming.recv().await.ok_or_else(|| {
+            Error::service_unavailable("go.micro.transport.grpc", "stream closed")
+        })?;
+        Ok(frame(
+            message,
+            self.peer.as_deref(),
+            self.sanitize_peer_headers,
+        ))
     }
 
     async fn close(&mut self) -> Result<()> {
@@ -362,6 +385,8 @@ impl TransportService for GrpcService {
                 outgoing: out_tx,
                 local: "grpc".to_owned(),
                 remote: "grpc".to_owned(),
+                peer,
+                sanitize_peer_headers: true,
                 _channel: None,
             }))
             .await
@@ -369,15 +394,9 @@ impl TransportService for GrpcService {
         tokio::spawn(tracing::Instrument::instrument(
             async move {
                 while let Some(message) = incoming.next().await {
-                    let Ok(mut message) = message else {
+                    let Ok(message) = message else {
                         break;
                     };
-                    message.header.retain(|key, _| {
-                        !key.eq_ignore_ascii_case("peer") && !key.eq_ignore_ascii_case("micro-peer")
-                    });
-                    if let Some(peer) = &peer {
-                        message.header.insert("Peer".to_owned(), peer.clone());
-                    }
                     if in_tx.send(message).await.is_err() {
                         break;
                     }
@@ -437,6 +456,8 @@ impl Transport for GrpcTransport {
             outgoing: out_tx,
             local: "grpc".to_owned(),
             remote: address,
+            peer: None,
+            sanitize_peer_headers: false,
             _channel: Some(channel),
         }))
     }

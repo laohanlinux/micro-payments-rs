@@ -656,7 +656,9 @@ async fn grpc_mtls_transport_passes_peer_and_enforces_authorizer() {
         micro::grpc_client_transport(Some(&gateway_creds), Some("localhost")),
         Duration::from_secs(3),
     );
-    let ctx = rust_micro::Context::new("req-1");
+    let mut ctx = rust_micro::Context::new("req-1");
+    ctx.set_value("Peer", "transfer");
+    ctx.set_value("Micro-Peer", "transfer");
     let body = gateway
         .call_raw(
             &ctx,
