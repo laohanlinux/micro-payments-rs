@@ -16,15 +16,15 @@ use redis::aio::ConnectionManager;
 use tower::ServiceBuilder;
 
 use crate::{
-    gateway::{
-        auth::{self, AuthAPI},
-        cors::{self, CorsState},
-        errors::upstream_timeout,
-        ratelimit::{self, Limiter, RateLimitState, client_ip_key, user_id_key},
-        transfer::{self, TransferAPI},
-        wallet::{self, WalletAPI},
-        webhook::{self, WebhookAPI},
-    },
+    auth::{self, AuthAPI},
+    cors::{self, CorsState},
+    errors::upstream_timeout,
+    ratelimit::{self, Limiter, RateLimitState, client_ip_key, user_id_key},
+    transfer::{self, TransferAPI},
+    wallet::{self, WalletAPI},
+    webhook::{self, WebhookAPI},
+};
+use micro_payments_rs::{
     platform::{
         authn::{self, User, Verifier},
         errors::AppError,

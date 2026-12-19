@@ -1,12 +1,10 @@
 //! The gateway binary: the public HTTP API, with auth, rate limits, CORS, and
 //! the ops listener for probes, metrics, and debug endpoints.
 
-mod service;
-
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
+use gateway::{self, GatewayConfig, server};
 use micro_payments_rs::{
-    gateway::{self, GatewayConfig},
     platform::{
         authn::{self, Verifier},
         config::Env,
@@ -51,7 +49,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: service::NAME.to_owned(),
+        service: server::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -135,14 +133,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .router()
         .merge(metrics::router())
         .merge(mtls::allow_router(
-            debug::router(service::NAME, env!("CARGO_PKG_VERSION")),
+            debug::router(server::NAME, env!("CARGO_PKG_VERSION")),
             &["ops"],
         ));
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let shutdown_timeout = config.shutdown_timeout;
-    let ops_web = service::web(
-        service::OPS_NAME,
+    let ops_web = server::web(
+        server::OPS_NAME,
         &config.metrics_addr,
         ops_router.clone(),
         registry.clone(),
@@ -171,8 +169,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = service::web(
-        service::NAME,
+    let web = server::web(
+        server::NAME,
         &config.http_addr,
         router,
         registry,

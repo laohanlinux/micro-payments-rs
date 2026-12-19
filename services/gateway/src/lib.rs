@@ -6,6 +6,7 @@ pub mod cors;
 pub mod errors;
 pub mod ratelimit;
 pub mod router;
+pub mod server;
 pub mod transfer;
 pub mod wallet;
 pub mod webhook;

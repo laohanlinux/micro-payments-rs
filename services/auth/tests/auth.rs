@@ -26,10 +26,10 @@ use axum::{
 };
 use base64::Engine as _;
 use chrono::{TimeDelta, Utc};
+use gateway::{self, GatewayConfig};
 use http_body_util::BodyExt;
 use micro_payments_rs::{
     db::{self, migrations},
-    gateway::{self, GatewayConfig},
     platform::{authn::Verifier, config::Env, micro, postgres::connect},
 };
 use notification::{AuthRpcUsers, Users as _, is_permanent};

@@ -16,10 +16,10 @@ use axum::{
 };
 use base64::Engine as _;
 use chrono::Utc;
+use gateway::{self, GatewayConfig};
 use http_body_util::BodyExt;
 use micro_payments_rs::{
     db::migrations,
-    gateway::{self, GatewayConfig},
     money::provider::Static,
     platform::{authn::Verifier, idempotency::Store as KeyStore},
 };

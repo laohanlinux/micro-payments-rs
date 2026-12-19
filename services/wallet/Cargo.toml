@@ -22,6 +22,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+gateway = { path = "../gateway" }
 ed25519-dalek.workspace = true
 http-body-util.workspace = true
 jsonwebtoken.workspace = true

@@ -1,8 +1,7 @@
-//! `micro-payments-rs` service, shared domain, and infrastructure modules.
+//! Shared platform, contracts, and infrastructure modules for the payments services.
 
 pub mod db;
 pub mod events;
-pub mod gateway;
 pub mod money;
 pub mod platform;
 pub mod proto;

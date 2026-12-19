@@ -14,8 +14,8 @@ use prost_types::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    gateway::errors::from_rpc,
+use crate::errors::from_rpc;
+use micro_payments_rs::{
     money::{Currency, Money as FxMoney, format as fx_format},
     platform::{
         errors::AppError,

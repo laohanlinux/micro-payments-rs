@@ -1,7 +1,7 @@
 //! Errors the gateway answers with itself, and the mapping from service
 //! errors to HTTP.
 
-use crate::platform::errors::AppError;
+use micro_payments_rs::platform::errors::AppError;
 
 pub fn rate_limited() -> AppError {
     AppError::request(

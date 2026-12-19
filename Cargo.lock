@@ -204,6 +204,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek 3.0.0",
+ "gateway",
  "getrandom 0.4.4",
  "http-body-util",
  "jsonwebtoken",
@@ -1195,10 +1196,23 @@ name = "gateway"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek 3.0.0",
+ "futures-util",
+ "http-body-util",
+ "jsonwebtoken",
  "micro-payments-rs",
+ "prost-types 0.14.6",
+ "redis",
  "rust-micro",
+ "serde",
+ "serde_json",
+ "thiserror",
  "tokio",
+ "tower",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -4579,6 +4593,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek 3.0.0",
+ "gateway",
  "http-body-util",
  "jsonwebtoken",
  "micro-payments-rs",

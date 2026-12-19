@@ -10,10 +10,8 @@ use axum::{
 };
 use redis::{Script, aio::ConnectionManager};
 
-use crate::{
-    gateway::errors::rate_limited,
-    platform::{authn::User, errors::AppError, http::error_response},
-};
+use crate::errors::rate_limited;
+use micro_payments_rs::platform::{authn::User, errors::AppError, http::error_response};
 
 /// A token bucket. KEYS[1] holds up to ARGV[1] tokens, refilled evenly over
 /// ARGV[2] milliseconds, and every request takes one.
