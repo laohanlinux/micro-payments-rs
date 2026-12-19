@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rust_micro::Context;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     platform::{
         authn::Verifier,
         errors::{AppError, Validation},
@@ -20,7 +20,7 @@ use crate::domain::{
     service::{CreateTransfer, Service},
 };
 
-pub use micro_payments_rs::proto::generated::services::TransferServiceClient;
+pub use payments_shared::proto::generated::services::TransferServiceClient;
 
 #[derive(Clone)]
 pub struct TransferServiceHandler {
@@ -58,7 +58,7 @@ fn transfer_pb(transfer: &Transfer) -> pb::Transfer {
 }
 
 fn require_reviewer(
-    user: &micro_payments_rs::platform::authn::User,
+    user: &payments_shared::platform::authn::User,
 ) -> Result<(), rust_micro::Error> {
     if user.roles.iter().any(|role| role == "reviewer") {
         Ok(())

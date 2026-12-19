@@ -7,7 +7,7 @@ use prost::Message as _;
 use rust_micro::Context;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     platform::{
         authn::Verifier,
         errors::{AppError, Validation},
@@ -24,7 +24,7 @@ use crate::domain::{
     service::{DEFAULT_PAGE_SIZE, QuoteRequest as ServiceQuoteRequest, Service},
 };
 
-pub use micro_payments_rs::proto::generated::services::WalletServiceClient;
+pub use payments_shared::proto::generated::services::WalletServiceClient;
 
 #[derive(Clone)]
 pub struct WalletServiceHandler {

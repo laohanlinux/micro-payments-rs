@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use micro_payments_rs::platform::metrics::{CounterVec, counter_vec};
+use payments_shared::platform::metrics::{CounterVec, counter_vec};
 
 use crate::domain::{risk::Decision, state::State};
 

@@ -24,7 +24,7 @@ use axum::{
 };
 use base64::Engine as _;
 use chrono::{TimeDelta, Utc};
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     events::{Event, transfer as transfer_events},
     money::Currency,
@@ -467,7 +467,7 @@ async fn fan_out_consumes_transfer_events_from_jetstream() {
         eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
         return;
     };
-    let client = micro_payments_rs::platform::nats::connect(&url, "webhook-test")
+    let client = payments_shared::platform::nats::connect(&url, "webhook-test")
         .await
         .unwrap();
     let jetstream = jetstream::new(client);

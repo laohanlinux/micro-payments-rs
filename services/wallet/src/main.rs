@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     events,
     money::provider::dev_rates,

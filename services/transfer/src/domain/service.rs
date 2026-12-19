@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     errors::{AppError, Validation},
     idempotency, request_context,
 };

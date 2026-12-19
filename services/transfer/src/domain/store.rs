@@ -7,7 +7,7 @@ use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     events::{self, transfer as transfer_events},
     money::Currency,
     platform::{errors::AppError, request_context},

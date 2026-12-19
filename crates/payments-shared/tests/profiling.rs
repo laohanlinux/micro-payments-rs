@@ -7,7 +7,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use http_body_util::BodyExt as _;
-use micro_payments_rs::platform::{config::LogFormat, debug, profiling, runtime};
+use payments_shared::platform::{config::LogFormat, debug, profiling, runtime};
 use serde_json::Value;
 use tower::ServiceExt as _;
 

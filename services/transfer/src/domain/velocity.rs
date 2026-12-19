@@ -5,7 +5,7 @@ use std::time::Duration;
 use redis::{Script, aio::ConnectionManager};
 use uuid::Uuid;
 
-use micro_payments_rs::platform::errors::AppError;
+use payments_shared::platform::errors::AppError;
 
 use crate::domain::risk::Recent;
 
@@ -55,7 +55,7 @@ impl Velocity {
         count_window: Duration,
         amount_window: Duration,
     ) -> Result<Self, AppError> {
-        let manager = micro_payments_rs::platform::redis::connection_manager(url)?;
+        let manager = payments_shared::platform::redis::connection_manager(url)?;
         Ok(Self::new(manager, count_window, amount_window))
     }
 

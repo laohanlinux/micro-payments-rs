@@ -11,7 +11,7 @@ use std::{
 
 use base64::Engine as _;
 use chrono::Utc;
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     money::provider::Static,
     platform::{

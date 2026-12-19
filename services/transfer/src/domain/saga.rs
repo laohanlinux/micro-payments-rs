@@ -7,7 +7,7 @@ use tokio::sync::Notify;
 
 use tracing::Instrument as _;
 
-use micro_payments_rs::platform::{errors::AppError, request_context, telemetry};
+use payments_shared::platform::{errors::AppError, request_context, telemetry};
 
 use crate::domain::{
     model::{Step, Transfer, is_stale, rejection, rejection_reason},

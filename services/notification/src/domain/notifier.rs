@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use micro_payments_rs::{events, platform::errors::AppError};
+use payments_shared::{events, platform::errors::AppError};
 
 use crate::domain::{
     message::{compose, is_permanent, permanent},

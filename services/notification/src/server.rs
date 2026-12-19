@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::Router;
-use micro_payments_rs::platform::micro;
+use payments_shared::platform::micro;
 use rust_micro::{registry::Registry, web};
 
 /// Canonical rust-micro service name.

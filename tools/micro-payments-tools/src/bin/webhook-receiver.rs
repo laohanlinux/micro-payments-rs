@@ -4,7 +4,7 @@
 
 use std::{error::Error, time::Duration};
 
-use micro_payments_rs::platform::{config::LogFormat, runtime};
+use payments_shared::platform::{config::LogFormat, runtime};
 use tracing::Level;
 
 #[tokio::main]

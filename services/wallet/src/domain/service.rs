@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     money::{Currency, Money as FxMoney, Provider, Rounding, convert, cost, fee},
     platform::errors::{AppError, Validation},
 };

@@ -47,7 +47,7 @@ impl Checker {
             .max_connections(4)
             .connect(transfer_url)
             .await?;
-        let client = micro_payments_rs::platform::nats::connect(nats_url, "chaos").await?;
+        let client = payments_shared::platform::nats::connect(nats_url, "chaos").await?;
         let jetstream = jetstream::new(client);
         Ok(Self {
             wallet,

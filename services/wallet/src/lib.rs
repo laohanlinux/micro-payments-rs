@@ -11,8 +11,7 @@ pub use config::Config;
 pub use domain::{MAX_AMOUNT, Money, Service, Store};
 
 /// Forward-only migrations for the wallet database.
-pub const MIGRATIONS: &[micro_payments_rs::db::Migration] =
-    micro_payments_rs::db::migrations::WALLET;
+pub const MIGRATIONS: &[payments_shared::db::Migration] = payments_shared::db::migrations::WALLET;
 
 /// The daily ledger reconciliation, as a scheduled job.
 pub fn reconcile_job(
@@ -39,7 +38,7 @@ pub fn reconcile_job(
                     );
                 }
                 serde_json::to_value(&reconciliation)
-                    .map_err(micro_payments_rs::platform::errors::AppError::internal)
+                    .map_err(payments_shared::platform::errors::AppError::internal)
             })
         }),
     }

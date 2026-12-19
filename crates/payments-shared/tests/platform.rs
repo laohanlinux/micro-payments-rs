@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     AppError, Env, MAX_ATTEMPTS, Retryable,
     config::{InvalidValue, parse_bool, parse_duration},
     connect, retry,
@@ -227,7 +227,7 @@ fn app_errors_map_status_codes_messages_and_micro_envelopes() {
     assert_eq!(not_found.code(), "not_found");
     assert_eq!(not_found.client_message(), "not found");
 
-    let mut validation = micro_payments_rs::platform::Validation::new();
+    let mut validation = payments_shared::platform::Validation::new();
     validation.add("b", "must be present");
     validation.add("a", "must be positive");
     let validation_error = validation.finish().expect("validation error");

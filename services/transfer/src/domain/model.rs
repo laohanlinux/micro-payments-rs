@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use micro_payments_rs::platform::errors::AppError;
+use payments_shared::platform::errors::AppError;
 
 use crate::{dao::TransferRow, domain::state::State};
 

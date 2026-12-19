@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use micro_payments_rs::money::Provider;
+use payments_shared::money::Provider;
 
 #[derive(Clone)]
 pub struct Fx {

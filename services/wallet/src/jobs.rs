@@ -8,7 +8,7 @@ use sqlx::{Connection as _, PgConnection, PgPool};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     errors::AppError,
     metrics::{self, CounterVec, Gauge},
 };

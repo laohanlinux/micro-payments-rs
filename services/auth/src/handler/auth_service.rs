@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use micro_payments_rs::{
+use payments_shared::{
     platform::{
         authn::{self, Verifier},
         errors::AppError,
@@ -17,10 +17,10 @@ use uuid::Uuid;
 use crate::domain::{Service, Tokens, User};
 
 pub mod pb {
-    pub use micro_payments_rs::proto::generated::auth::v1::*;
+    pub use payments_shared::proto::generated::auth::v1::*;
 }
 
-pub use micro_payments_rs::proto::generated::services::AuthServiceClient;
+pub use payments_shared::proto::generated::services::AuthServiceClient;
 
 #[derive(Clone)]
 pub struct AuthServiceHandler {

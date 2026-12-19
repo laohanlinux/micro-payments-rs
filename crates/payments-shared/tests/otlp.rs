@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
-use micro_payments_rs::platform::telemetry::{self, Options, SpanContext, SpanKind, SpanStatus};
+use payments_shared::platform::telemetry::{self, Options, SpanContext, SpanKind, SpanStatus};
 use serde_json::Value;
 use tokio::sync::Mutex;
 

@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use micro_payments_rs::proto::generated::services::{HoldServiceService, register_hold_service};
+use payments_shared::proto::generated::services::{HoldServiceService, register_hold_service};
 use rust_micro::Context;
 
 use super::common::{from_money, micro, parse_id, pb, scoped};
 use crate::domain::{model::Hold, service::Service};
 
-pub use micro_payments_rs::proto::generated::services::HoldServiceClient;
+pub use payments_shared::proto::generated::services::HoldServiceClient;
 
 #[derive(Clone)]
 pub struct HoldServiceHandler {

@@ -18,7 +18,7 @@ use base64::Engine as _;
 use chrono::Utc;
 use gateway::{self, GatewayConfig};
 use http_body_util::BodyExt;
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     money::provider::Static,
     platform::{authn::Verifier, idempotency::Store as KeyStore},

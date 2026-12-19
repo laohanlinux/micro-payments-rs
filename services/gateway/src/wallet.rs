@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::errors::from_rpc;
-use micro_payments_rs::{
+use payments_shared::{
     money::{Currency, Money as FxMoney, format as fx_format},
     platform::{
         errors::AppError,

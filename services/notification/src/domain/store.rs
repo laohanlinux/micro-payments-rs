@@ -5,7 +5,7 @@ use std::{future::Future, time::Duration};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use micro_payments_rs::platform::errors::AppError;
+use payments_shared::platform::errors::AppError;
 
 use crate::{
     dao::notification::{self as dbn, DeadLetter, InsertDeadLetterParams, MarkReplayedParams},

@@ -2,7 +2,7 @@
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service `wallet`
 in the `micro-payments-rs` workspace. Shared platform code and proto contracts
-live in `crates/micro-payments-rs`; the wallet domain lives here.
+live in `crates/payments-shared`; the wallet domain lives here.
 
 ## Commands
 

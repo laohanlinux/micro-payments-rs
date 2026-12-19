@@ -5,7 +5,7 @@
 
 use std::{error::Error, time::Duration};
 
-use micro_payments_rs::platform::{config::parse_duration, mtls::Ca};
+use payments_shared::platform::{config::parse_duration, mtls::Ca};
 
 #[tokio::main]
 async fn main() {

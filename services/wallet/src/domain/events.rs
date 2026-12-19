@@ -4,7 +4,7 @@ use serde::Serialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     events::{Event, wallet as wallet_events},
     money::Currency,
     platform::{errors::AppError, request_context},

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rust_micro::Context;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     platform::{authn::Verifier, errors::Validation},
     proto::generated::services::{WebhookServiceService, register_webhook_service},
 };
@@ -17,7 +17,7 @@ use crate::{
     domain::service::{Service, delivery_not_found, endpoint_not_found},
 };
 
-pub use micro_payments_rs::proto::generated::services::WebhookServiceClient;
+pub use payments_shared::proto::generated::services::WebhookServiceClient;
 
 #[derive(Clone)]
 pub struct WebhookServiceHandler {

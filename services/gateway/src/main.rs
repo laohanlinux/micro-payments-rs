@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use gateway::{self, GatewayConfig, server};
-use micro_payments_rs::{
+use payments_shared::{
     platform::{
         authn::{self, Verifier},
         config::Env,

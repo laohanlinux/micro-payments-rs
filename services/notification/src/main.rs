@@ -3,7 +3,8 @@
 
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
-use micro_payments_rs::{
+use notification::{self, AuthRpcUsers, CachedUsers, Notifier, Sender, Smtp, Store, Users, server};
+use payments_shared::{
     db::migrations,
     events,
     platform::{
@@ -15,7 +16,6 @@ use micro_payments_rs::{
     },
     proto::generated::services::AuthServiceClient,
 };
-use notification::{self, AuthRpcUsers, CachedUsers, Notifier, Sender, Smtp, Store, Users, server};
 
 #[tokio::main]
 async fn main() {

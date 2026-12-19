@@ -4,7 +4,7 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::{Router, extract::ConnectInfo, http::StatusCode, routing::get};
-use micro_payments_rs::platform::micro;
+use payments_shared::platform::micro;
 use rust_micro::{
     registry::{Registry, memory::MemoryRegistry},
     web::Service as WebService,

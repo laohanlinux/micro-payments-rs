@@ -1,4 +1,4 @@
-use micro_payments_rs::money::{
+use payments_shared::money::{
     Currency, FxError, Money, MoneyError, Provider as _, Rate, Rounding, Static, convert, cost,
     dev_rates, fee, format as format_money,
 };
@@ -236,7 +236,7 @@ async fn static_provider_and_dev_rates_resolve_pairs() {
     );
     assert!(matches!(
         static_rates.rate(currency("GBP"), currency("USD")).await,
-        Err(micro_payments_rs::money::ProviderError::NoRate { .. })
+        Err(payments_shared::money::ProviderError::NoRate { .. })
     ));
 
     let development = dev_rates("development").expect("development rates");
@@ -249,7 +249,7 @@ async fn static_provider_and_dev_rates_resolve_pairs() {
     );
     assert!(matches!(
         dev_rates("production"),
-        Err(micro_payments_rs::money::ProviderError::DevRatesInProduction)
+        Err(payments_shared::money::ProviderError::DevRatesInProduction)
     ));
     assert!(Static::from_json("not json").is_err());
     assert!(Static::from_json(r#"{"USD":"0.9215"}"#).is_err());

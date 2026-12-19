@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     platform::{
         authn::{self, Verifier},

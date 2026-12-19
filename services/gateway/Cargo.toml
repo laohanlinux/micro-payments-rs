@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 axum.workspace = true
 chrono.workspace = true
-micro-payments-rs.workspace = true
+payments-shared.workspace = true
 prost-types.workspace = true
 redis.workspace = true
 rust-micro.workspace = true

@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     platform::{errors::AppError, micro},
     proto::generated::{auth::v1 as pb, services::AuthServiceClient},
 };

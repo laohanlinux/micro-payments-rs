@@ -15,7 +15,7 @@ use axum::{
     routing::get,
 };
 use http_body_util::BodyExt as _;
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     debug,
     errors::AppError,
     http,

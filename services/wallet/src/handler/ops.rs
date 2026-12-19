@@ -10,7 +10,7 @@ use axum::{
 };
 use chrono::{NaiveDate, TimeZone as _, Utc};
 
-use micro_payments_rs::{
+use payments_shared::{
     money::{Currency, Money as FxMoney, format as fx_format},
     platform::{
         errors::{AppError, Validation},

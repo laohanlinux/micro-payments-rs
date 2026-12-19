@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     events::{self, transfer as transfer_events},
     platform::{
         errors::AppError,

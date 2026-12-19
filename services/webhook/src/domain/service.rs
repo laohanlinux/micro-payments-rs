@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     events::transfer as transfer_events,
     platform::errors::{AppError, Validation},
 };

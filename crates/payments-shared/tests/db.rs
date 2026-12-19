@@ -8,7 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use micro_payments_rs::db::{MigrateError, migrations};
+use payments_shared::db::{MigrateError, migrations};
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -36,11 +36,7 @@ impl TestSchema {
             .duration_since(UNIX_EPOCH)
             .expect("the clock is after the epoch")
             .as_nanos();
-        let name = format!(
-            "micro_payments_rs_{prefix}_{}_{}",
-            std::process::id(),
-            nanos
-        );
+        let name = format!("payments_shared_{prefix}_{}_{}", std::process::id(), nanos);
         let create = format!(r#"CREATE SCHEMA "{name}""#);
         sqlx::query(&create)
             .execute(&admin)

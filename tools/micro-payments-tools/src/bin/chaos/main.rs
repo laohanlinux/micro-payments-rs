@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use micro_payments_rs::platform::config::parse_duration;
+use payments_shared::platform::config::parse_duration;
 use tokio::{
     io::{AsyncBufReadExt as _, BufReader},
     task::JoinSet,

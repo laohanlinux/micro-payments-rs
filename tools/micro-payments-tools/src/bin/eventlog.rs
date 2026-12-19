@@ -8,7 +8,7 @@ use async_nats::jetstream::{
     consumer::{AckPolicy, DeliverPolicy, pull},
 };
 use futures_util::StreamExt as _;
-use micro_payments_rs::{
+use payments_shared::{
     events,
     platform::{config::LogFormat, nats, runtime},
 };

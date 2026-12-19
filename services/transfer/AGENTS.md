@@ -2,7 +2,7 @@
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service `transfer`
 in the `micro-payments-rs` workspace. Shared platform code and proto contracts
-live in `crates/micro-payments-rs`; the transfer domain lives here.
+live in `crates/payments-shared`; the transfer domain lives here.
 
 ## Commands
 

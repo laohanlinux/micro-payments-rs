@@ -14,7 +14,7 @@ use axum::{
 };
 use chrono::Utc;
 use http_body_util::BodyExt as _;
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     platform::{
         health::{self, Check, Probes},

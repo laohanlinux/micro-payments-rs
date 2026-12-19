@@ -4,7 +4,7 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::Router;
-use micro_payments_rs::platform::{authn::Verifier, errors::AppError, micro, mtls};
+use payments_shared::platform::{authn::Verifier, errors::AppError, micro, mtls};
 
 use crate::{domain::Service, handler::auth_service};
 use rust_micro::{

@@ -2,7 +2,7 @@
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service
 `notification` in the `micro-payments-rs` workspace. Shared platform code and
-proto contracts live in `crates/micro-payments-rs`; the notification domain
+proto contracts live in `crates/payments-shared`; the notification domain
 lives here.
 
 ## Commands

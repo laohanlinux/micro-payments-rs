@@ -13,7 +13,7 @@ cargo run -p gateway
 
 ## Layout
 
-- `crates/micro-payments-rs`: shared platform, DB migrations, proto
+- `crates/payments-shared`: shared platform, DB migrations, proto
   contracts, and integration tests; service domains live in `services/<name>`.
 - `services/<name>`: one crate and binary per service (`auth`, `gateway`,
   `notification`, `transfer`, `wallet`, `webhook`), each scaffolded as a

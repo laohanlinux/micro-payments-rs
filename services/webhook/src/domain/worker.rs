@@ -9,7 +9,7 @@ use std::{
 use chrono::Utc;
 use tokio::sync::Notify;
 
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     errors::AppError,
     metrics::{self, CounterVec},
 };

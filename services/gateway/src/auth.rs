@@ -14,7 +14,7 @@ use prost_types::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::errors::from_rpc;
-use micro_payments_rs::{
+use payments_shared::{
     platform::{
         errors::AppError,
         http::{decode_json, error_response, json_response},

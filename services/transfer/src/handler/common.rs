@@ -6,7 +6,7 @@ use prost_types::Timestamp;
 use rust_micro::Context;
 use tracing::Instrument as _;
 
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     authn::{self, Verifier},
     errors::AppError,
     http::{generate_request_id, valid_request_id},

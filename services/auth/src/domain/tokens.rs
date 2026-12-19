@@ -11,7 +11,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use micro_payments_rs::platform::authn::{self, AUDIENCE, ISSUER};
+use payments_shared::platform::authn::{self, AUDIENCE, ISSUER};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TokenError {

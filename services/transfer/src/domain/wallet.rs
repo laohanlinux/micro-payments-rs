@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     platform::{errors::AppError, request_context},
     proto::generated::{services::HoldServiceClient, wallet::v1 as pb},
 };

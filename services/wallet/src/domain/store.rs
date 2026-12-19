@@ -7,7 +7,7 @@ use rand::Rng as _;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     events::wallet as wallet_events,
     money::Rate,
     platform::{

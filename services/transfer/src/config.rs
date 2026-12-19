@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use tracing::Level;
 
-use micro_payments_rs::platform::config::{ConfigError, Env, InvalidValue};
+use payments_shared::platform::config::{ConfigError, Env, InvalidValue};
 
-pub use micro_payments_rs::platform::config::LogFormat;
+pub use payments_shared::platform::config::LogFormat;
 
 use crate::domain::risk::Limits;
 

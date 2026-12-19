@@ -4,7 +4,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     money::{Currency, Money as FxMoney, Rate, format as fx_format},
     platform::errors::AppError,
 };

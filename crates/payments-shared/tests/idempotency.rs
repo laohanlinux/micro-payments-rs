@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     platform::{
         errors::AppError,

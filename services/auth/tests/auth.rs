@@ -28,11 +28,11 @@ use base64::Engine as _;
 use chrono::{TimeDelta, Utc};
 use gateway::{self, GatewayConfig};
 use http_body_util::BodyExt;
-use micro_payments_rs::{
+use notification::{AuthRpcUsers, Users as _, is_permanent};
+use payments_shared::{
     db::{self, migrations},
     platform::{authn::Verifier, config::Env, micro, postgres::connect},
 };
-use notification::{AuthRpcUsers, Users as _, is_permanent};
 use rust_micro::{
     broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
     service::Service as MicroService, transport::memory::MemoryTransport,

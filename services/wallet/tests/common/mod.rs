@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use micro_payments_rs::platform::authn::{self, AUDIENCE, ISSUER};
+use payments_shared::platform::authn::{self, AUDIENCE, ISSUER};
 use serde::Serialize;
 use uuid::Uuid;
 

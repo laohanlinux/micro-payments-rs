@@ -1,4 +1,4 @@
-use micro_payments_rs::{
+use payments_shared::{
     events::{Envelope, Event, transfer, wallet},
     money::Currency,
 };
@@ -98,7 +98,7 @@ fn wallet_contract_matches_streams_subjects_and_conversion_payload() {
         sold: 1_000,
         fee: 10,
         bought: 900,
-        rate: micro_payments_rs::money::Rate::parse("0.9").unwrap(),
+        rate: payments_shared::money::Rate::parse("0.9").unwrap(),
     };
     let value = serde_json::to_value(&conversion).expect("serialize conversion");
     assert_eq!(value["rate"], "0.9");

@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     events::{self, transfer as transfer_events, wallet as wallet_events},
     platform::errors::AppError,
 };

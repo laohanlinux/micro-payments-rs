@@ -12,7 +12,11 @@ use std::{
 };
 
 use async_nats::jetstream::{self, stream::Config as StreamConfig};
-use micro_payments_rs::{
+use notification::{
+    CachedUsers, Config, Message, Notifier, Sender, Smtp, Store, Users, compose, config,
+    connect_nats, dao, is_permanent, money, permanent, transient,
+};
+use payments_shared::{
     db::migrations,
     events::{self, Event, transfer as transfer_events, wallet as wallet_events},
     money::Currency,
@@ -21,10 +25,6 @@ use micro_payments_rs::{
         auth::v1 as pb,
         services::{AuthServiceClient, AuthServiceService, register_auth_service},
     },
-};
-use notification::{
-    CachedUsers, Config, Message, Notifier, Sender, Smtp, Store, Users, compose, config,
-    connect_nats, dao, is_permanent, money, permanent, transient,
 };
 use rust_micro::{cmd::Config as MicroConfig, registry::memory::MemoryRegistry};
 use serde_json::json;

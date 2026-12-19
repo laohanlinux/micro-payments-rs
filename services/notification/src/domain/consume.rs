@@ -12,7 +12,7 @@ use futures_util::StreamExt as _;
 use tokio::{sync::watch, task::JoinHandle};
 use tracing::Instrument as _;
 
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     errors::AppError,
     metrics::{self, CounterVec},
     nats, request_context,

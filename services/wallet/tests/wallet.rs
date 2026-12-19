@@ -11,7 +11,7 @@ use std::{
 };
 
 use chrono::{Duration as ChronoDuration, TimeZone as _, Utc};
-use micro_payments_rs::{db::migrations, money::provider::Static, platform::config::Env};
+use payments_shared::{db::migrations, money::provider::Static, platform::config::Env};
 use serde_json::{Value, json};
 use sqlx::{
     PgPool,

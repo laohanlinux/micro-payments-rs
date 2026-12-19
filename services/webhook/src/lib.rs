@@ -17,5 +17,4 @@ pub use domain::{
 pub use domain::{client, signature};
 
 /// Forward-only migrations for the webhook database.
-pub const MIGRATIONS: &[micro_payments_rs::db::Migration] =
-    micro_payments_rs::db::migrations::WEBHOOK;
+pub const MIGRATIONS: &[payments_shared::db::Migration] = payments_shared::db::migrations::WEBHOOK;

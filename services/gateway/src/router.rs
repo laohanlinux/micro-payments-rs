@@ -24,7 +24,7 @@ use crate::{
     wallet::{self, WalletAPI},
     webhook::{self, WebhookAPI},
 };
-use micro_payments_rs::{
+use payments_shared::{
     platform::{
         authn::{self, User, Verifier},
         errors::AppError,

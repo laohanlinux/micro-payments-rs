@@ -23,7 +23,7 @@ use base64::Engine as _;
 use chrono::Utc;
 use gateway::{self, GatewayConfig, Limiter, from_rpc, ratelimit};
 use http_body_util::BodyExt;
-use micro_payments_rs::{
+use payments_shared::{
     platform::{authn::Verifier, config::Env, errors::AppError},
     proto::generated::{
         auth::v1 as pb,
@@ -481,9 +481,7 @@ impl AuthServiceService for FakeAuth {
     ) -> rust_micro::Result<pb::MeResponse> {
         let header = ctx.value("authorization").unwrap_or("").to_owned();
         if header.is_empty() {
-            return Err(auth_error(
-                micro_payments_rs::platform::authn::missing_token(),
-            ));
+            return Err(auth_error(payments_shared::platform::authn::missing_token()));
         }
         Ok(pb::MeResponse {
             user: Some(fake_user(header)),

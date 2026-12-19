@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use chrono::Utc;
 use uuid::Uuid;
 
-use micro_payments_rs::{
+use payments_shared::{
     money::{Currency, FxError, Money, Provider, ProviderError, Rounding, convert},
     platform::errors::AppError,
 };

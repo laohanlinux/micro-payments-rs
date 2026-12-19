@@ -13,7 +13,7 @@ use crate::{
         tokens::{Signer, Tokens, hash_token, new_refresh_token},
     },
 };
-use micro_payments_rs::platform::errors::{AppError, Validation};
+use payments_shared::platform::errors::{AppError, Validation};
 
 #[derive(Clone)]
 pub struct Service {

@@ -2,7 +2,7 @@
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service `webhook`
 in the `micro-payments-rs` workspace. Shared platform code and proto contracts
-live in `crates/micro-payments-rs`; the webhook domain lives here.
+live in `crates/payments-shared`; the webhook domain lives here.
 
 ## Commands
 

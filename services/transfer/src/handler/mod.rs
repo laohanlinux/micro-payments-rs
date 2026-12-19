@@ -5,7 +5,7 @@ mod common;
 pub mod transfer_service;
 
 pub mod pb {
-    pub use micro_payments_rs::proto::generated::transfer::v1::*;
+    pub use payments_shared::proto::generated::transfer::v1::*;
 }
 
 pub use transfer_service::TransferServiceClient;

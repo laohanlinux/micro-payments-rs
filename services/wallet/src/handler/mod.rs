@@ -8,7 +8,7 @@ pub mod ops;
 pub mod wallet_service;
 
 pub mod pb {
-    pub use micro_payments_rs::proto::generated::wallet::v1::*;
+    pub use payments_shared::proto::generated::wallet::v1::*;
 }
 
 pub use hold_service::HoldServiceClient;

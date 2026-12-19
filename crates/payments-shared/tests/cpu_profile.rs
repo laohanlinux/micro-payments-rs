@@ -14,7 +14,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt as _;
-use micro_payments_rs::platform::{debug, profiling};
+use payments_shared::platform::{debug, profiling};
 use pprof::protos::Message as _;
 use tower::ServiceExt as _;
 

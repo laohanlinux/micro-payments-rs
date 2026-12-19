@@ -473,7 +473,7 @@ fn export_payload(exporter: &Exporter, spans: &[SpanData]) -> serde_json::Value 
             },
             "scopeSpans": [{
                 "scope": {
-                    "name": "micro-payments-rs",
+                    "name": "payments-shared",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
                 "spans": spans,

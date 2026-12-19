@@ -7,7 +7,7 @@ use auth::{
     domain::{Service, tokens::Signer},
     server,
 };
-use micro_payments_rs::{
+use payments_shared::{
     db::migrations,
     platform::{
         authn::Verifier,
@@ -95,7 +95,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         verifier,
     )?;
     rpc.start().await.map_err(|error| {
-        micro_payments_rs::platform::errors::AppError::internal(error).context("auth rpc start")
+        payments_shared::platform::errors::AppError::internal(error).context("auth rpc start")
     })?;
     tracing::info!(
         addr = %rpc.server().address().unwrap_or_default(),
@@ -122,7 +122,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let ops = server::ops(&config.http_addr, router, registry, shutdown_timeout);
     ops.start().await.map_err(|error| {
-        micro_payments_rs::platform::errors::AppError::internal(error).context("auth ops start")
+        payments_shared::platform::errors::AppError::internal(error).context("auth ops start")
     })?;
     tracing::info!(addr = %ops.address().unwrap_or_default(), "listening");
 
@@ -132,10 +132,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let _ = stop_tx.send(true);
     let _ = internal_task.await;
     ops.stop().await.map_err(|error| {
-        micro_payments_rs::platform::errors::AppError::internal(error).context("auth ops stop")
+        payments_shared::platform::errors::AppError::internal(error).context("auth ops stop")
     })?;
     rpc.stop().await.map_err(|error| {
-        micro_payments_rs::platform::errors::AppError::internal(error).context("auth rpc stop")
+        payments_shared::platform::errors::AppError::internal(error).context("auth rpc stop")
     })?;
     tracing::info!("server stopped");
 

@@ -11,7 +11,7 @@ use chrono::Utc;
 use http::{StatusCode, header::CONTENT_TYPE};
 use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use micro_payments_rs::platform::{
+use payments_shared::platform::{
     AppError,
     authn::{self, Verifier},
     http::{self as api, decode_json, error_response, json_response, query_int},
@@ -261,7 +261,7 @@ async fn read_error(response: Response) -> (StatusCode, String, serde_json::Valu
 
 #[tokio::test]
 async fn errors_map_to_the_go_http_contract() {
-    let mut invalid = micro_payments_rs::platform::Validation::new();
+    let mut invalid = payments_shared::platform::Validation::new();
     invalid.add("amount", "must be positive");
     let invalid = invalid.finish().expect("a validation error");
 

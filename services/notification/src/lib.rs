@@ -12,5 +12,5 @@ pub use domain::{
 };
 
 /// Forward-only migrations for the notification database.
-pub const MIGRATIONS: &[micro_payments_rs::db::Migration] =
-    micro_payments_rs::db::migrations::NOTIFICATION;
+pub const MIGRATIONS: &[payments_shared::db::Migration] =
+    payments_shared::db::migrations::NOTIFICATION;

@@ -16,5 +16,4 @@ pub use domain::{
 };
 
 /// Forward-only migrations for the transfer database.
-pub const MIGRATIONS: &[micro_payments_rs::db::Migration] =
-    micro_payments_rs::db::migrations::TRANSFER;
+pub const MIGRATIONS: &[payments_shared::db::Migration] = payments_shared::db::migrations::TRANSFER;

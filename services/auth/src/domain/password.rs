@@ -8,7 +8,7 @@ use argon2::{
 };
 use tokio::sync::Semaphore;
 
-use micro_payments_rs::platform::errors::AppError;
+use payments_shared::platform::errors::AppError;
 
 const MEMORY_KIB: u32 = 64 * 1024;
 const PASSES: u32 = 3;
