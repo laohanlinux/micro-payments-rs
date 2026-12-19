@@ -1,0 +1,547 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../app_services.dart';
+import '../../core/api/api_exception.dart';
+import '../../core/format.dart';
+import '../../core/idempotency.dart';
+import '../../core/money.dart';
+import '../../core/widgets/amount_field.dart';
+import '../../core/widgets/app_card.dart';
+import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/info_note.dart';
+import '../../core/widgets/primary_button.dart';
+import '../wallet/wallet_registry.dart';
+import 'models.dart';
+
+enum FxSide { sell, buy }
+
+class FxScreen extends StatefulWidget {
+  const FxScreen({super.key});
+
+  @override
+  State<FxScreen> createState() => _FxScreenState();
+}
+
+class _FxScreenState extends State<FxScreen> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final TextEditingController _amountController = TextEditingController();
+
+  bool _started = false;
+  WalletRegistry? _registry;
+  List<String> _availableCurrencies = const [];
+
+  String _from = 'USD';
+  String _to = 'EUR';
+  FxSide _side = FxSide.sell;
+
+  FxQuote? _quote;
+  bool _quoteLoading = false;
+  bool _convertLoading = false;
+  String _error = '';
+  String? _convertKey;
+  Timer? _countdownTimer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    _registry = AppScope.of(context).walletRegistry;
+    _registry!.addListener(_handleWalletsChanged);
+    _loadAvailableCurrencies();
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    _registry?.removeListener(_handleWalletsChanged);
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  void _handleWalletsChanged() {
+    _loadAvailableCurrencies();
+  }
+
+  Future<void> _loadAvailableCurrencies() async {
+    final services = AppScope.of(context);
+    final user = services.session.user;
+    if (user == null) return;
+    final wallets = await services.walletRegistry.walletsFor(user.id);
+    if (!mounted) return;
+    final currencies = wallets.map((wallet) => wallet.currency).toSet().toList()
+      ..sort();
+    setState(() => _availableCurrencies = currencies);
+  }
+
+  void _clearQuoteState() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _quote = null;
+    _error = '';
+    _convertKey = null;
+  }
+
+  void _swapCurrencies() {
+    if (_quoteLoading || _convertLoading) return;
+    setState(() {
+      final previousFrom = _from;
+      _from = _to;
+      _to = previousFrom;
+      _clearQuoteState();
+    });
+  }
+
+  void _startCountdown() {
+    _countdownTimer?.cancel();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final quote = _quote;
+      if (quote == null ||
+          quote.isConverted ||
+          quote.isExpiredAt(DateTime.now())) {
+        _countdownTimer?.cancel();
+        _countdownTimer = null;
+      }
+      setState(() {});
+    });
+  }
+
+  Future<void> _requestQuote() async {
+    if (_quoteLoading) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_from == _to) {
+      setState(() => _error = '卖出与买入币种必须不同');
+      return;
+    }
+    final inputCurrency = _side == FxSide.sell ? _from : _to;
+    final Money amount;
+    try {
+      amount = parseMoneyInput(_amountController.text, inputCurrency);
+    } on FormatException {
+      return;
+    }
+    final services = AppScope.of(context);
+    setState(() {
+      _clearQuoteState();
+      _quoteLoading = true;
+    });
+    try {
+      final quote = await services.fxRepository.quote(
+        from: _from,
+        to: _to,
+        sellAmountMinor: _side == FxSide.sell ? amount.amountMinor : 0,
+        buyAmountMinor: _side == FxSide.buy ? amount.amountMinor : 0,
+      );
+      if (!mounted) return;
+      setState(() {
+        _quote = quote;
+        _quoteLoading = false;
+      });
+      _startCountdown();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.displayMessage;
+        _quoteLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = '获取报价失败，请稍后重试';
+        _quoteLoading = false;
+      });
+    }
+  }
+
+  Future<void> _convert() async {
+    final quote = _quote;
+    if (quote == null || _convertLoading || quote.isConverted) return;
+    if (quote.isExpiredAt(DateTime.now())) {
+      setState(() => _error = '报价已过期，请重新询价');
+      return;
+    }
+    final services = AppScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final key = _convertKey ??= newIdempotencyKey();
+    setState(() {
+      _convertLoading = true;
+      _error = '';
+    });
+    try {
+      final converted = await services.fxRepository.convert(
+        quoteId: quote.id,
+        idempotencyKey: key,
+      );
+      if (!mounted) return;
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+      setState(() {
+        _quote = converted;
+        _convertLoading = false;
+      });
+      messenger.showSnackBar(const SnackBar(content: Text('兑换成功')));
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.displayMessage;
+        _convertLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = '兑换失败，请稍后重试';
+        _convertLoading = false;
+      });
+    }
+  }
+
+  Widget _currencyDropdown({
+    required Key key,
+    required String label,
+    required String value,
+    required ValueChanged<String> onChanged,
+  }) {
+    return DropdownButtonFormField<String>(
+      key: key,
+      value: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        for (final currency in fxCurrencies)
+          DropdownMenuItem<String>(value: currency, child: Text(currency)),
+      ],
+      onChanged: (_quoteLoading || _convertLoading)
+          ? null
+          : (next) {
+              if (next == null || next == value) return;
+              onChanged(next);
+            },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final inputCurrency = _side == FxSide.sell ? _from : _to;
+    final quote = _quote;
+    final now = DateTime.now();
+    final expired = quote != null && quote.isExpiredAt(now);
+    final remaining = quote == null ? Duration.zero : quote.remainingAt(now);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('货币兑换'),
+        actions: [
+          IconButton(
+            tooltip: '刷新可用钱包',
+            onPressed: _loadAvailableCurrencies,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        children: [
+          AppCard(
+            padding: const EdgeInsets.all(18),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    '可用钱包',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_availableCurrencies.isEmpty)
+                    const Text(
+                      '尚未在本机发现钱包。兑换前请先在「钱包」页开通卖出与买入币种的钱包。',
+                      style: TextStyle(
+                          fontSize: 12, color: Color(0xFF92400E), height: 1.4),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final currency in _availableCurrencies)
+                          Chip(
+                            label: Text(currency),
+                            backgroundColor: scheme.primary.withAlpha(16),
+                            side: BorderSide.none,
+                            labelStyle: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.primary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _currencyDropdown(
+                          key: const Key('fx-from'),
+                          label: '卖出币种',
+                          value: _from,
+                          onChanged: (next) {
+                            setState(() {
+                              _from = next;
+                              if (_to == next) {
+                                _to = fxCurrencies
+                                    .firstWhere((currency) => currency != next);
+                              }
+                              _clearQuoteState();
+                            });
+                          },
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: IconButton(
+                          key: const Key('fx-swap'),
+                          tooltip: '交换币种',
+                          onPressed: (_quoteLoading || _convertLoading)
+                              ? null
+                              : _swapCurrencies,
+                          icon: const Icon(Icons.swap_horiz),
+                        ),
+                      ),
+                      Expanded(
+                        child: _currencyDropdown(
+                          key: const Key('fx-to'),
+                          label: '买入币种',
+                          value: _to,
+                          onChanged: (next) {
+                            setState(() {
+                              _to = next;
+                              if (_from == next) {
+                                _from = fxCurrencies
+                                    .firstWhere((currency) => currency != next);
+                              }
+                              _clearQuoteState();
+                            });
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SegmentedButton<FxSide>(
+                    key: const Key('fx-side'),
+                    segments: const [
+                      ButtonSegment<FxSide>(
+                          value: FxSide.sell, label: Text('卖出金额')),
+                      ButtonSegment<FxSide>(
+                          value: FxSide.buy, label: Text('买入金额')),
+                    ],
+                    selected: {_side},
+                    onSelectionChanged: (_quoteLoading || _convertLoading)
+                        ? null
+                        : (selection) {
+                            final next = selection.first;
+                            if (next == _side) return;
+                            setState(() {
+                              _side = next;
+                              _clearQuoteState();
+                            });
+                          },
+                  ),
+                  const SizedBox(height: 14),
+                  AmountField(
+                    key: const Key('fx-amount'),
+                    controller: _amountController,
+                    currency: inputCurrency,
+                    label: _side == FxSide.sell ? '卖出金额' : '买入金额',
+                    enabled: !_quoteLoading && !_convertLoading,
+                    validator: (value) =>
+                        validateAmountText(value, inputCurrency),
+                    onChanged: (_) {
+                      if (_quote != null || _error.isNotEmpty) {
+                        setState(_clearQuoteState);
+                      }
+                    },
+                  ),
+                  if (_error.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    ErrorBanner(message: _error),
+                  ],
+                  const SizedBox(height: 18),
+                  PrimaryButton(
+                    key: const Key('fx-quote-submit'),
+                    label: '获取报价',
+                    loading: _quoteLoading,
+                    loadingLabel: '询价中…',
+                    onPressed: _requestQuote,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (quote != null) ...[
+            const SizedBox(height: 14),
+            AppCard(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        '报价详情',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                      const Spacer(),
+                      if (quote.isConverted)
+                        const _Tag(
+                            text: '已完成',
+                            color: Color(0xFF15803D),
+                            background: Color(0xFFE7F6EC))
+                      else if (expired)
+                        const _Tag(
+                            text: '已过期',
+                            color: Color(0xFFB91C1C),
+                            background: Color(0xFFFDECEC))
+                      else
+                        _Tag(
+                          text: '剩余 ${formatCountdown(remaining)}',
+                          color: const Color(0xFF2358E8),
+                          background: const Color(0xFFE8F1FF),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _QuoteRow(
+                      label: '卖出',
+                      value: formatMoney(quote.sell, showCurrencyCode: true)),
+                  _QuoteRow(
+                      label: '买入',
+                      value: formatMoney(quote.buy, showCurrencyCode: true)),
+                  _QuoteRow(
+                      label: '手续费',
+                      value: formatMoney(quote.fee, showCurrencyCode: true)),
+                  _QuoteRow(
+                    label: '汇率',
+                    value:
+                        '1 ${quote.sell.currency} = ${quote.rate} ${quote.buy.currency}',
+                  ),
+                  const SizedBox(height: 6),
+                  if (quote.isConverted)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE7F6EC),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.check_circle,
+                              color: Color(0xFF15803D), size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '兑换成功 · 交易号 ${shortId(quote.transactionId!)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF15803D),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    PrimaryButton(
+                      key: const Key('fx-convert-submit'),
+                      label: expired ? '报价已过期' : '确认兑换',
+                      loading: _convertLoading,
+                      loadingLabel: '兑换中…',
+                      onPressed: expired ? null : _convert,
+                    ),
+                    if (expired) ...[
+                      const SizedBox(height: 10),
+                      SecondaryButton(
+                        label: '重新询价',
+                        onPressed: _requestQuote,
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          const InfoNote(
+            message:
+                '报价由服务端按精确十进制汇率生成并在短时内有效；确认兑换时提交报价 ID 与幂等键。兑换要求已开通卖出和买入币种的钱包。',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag(
+      {required this.text, required this.color, required this.background});
+
+  final String text;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style:
+            TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+class _QuoteRow extends StatelessWidget {
+  const _QuoteRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
