@@ -38,6 +38,7 @@ Over mTLS, only `gateway` may call `WebhookService.*`.
 - `src/receiver.rs` is the example merchant-side receiver used by the
   `webhook-receiver` tool.
 - `src/dao` holds the SQL access for endpoints and deliveries.
+- `db/migrations` holds the service's forward-only SQL migrations.
 - `src/lib.rs` exposes the layers, the webhook migrations, and the signing
   helpers.
 - `src/server.rs` builds the rust-micro gRPC service and the `webhook-ops`

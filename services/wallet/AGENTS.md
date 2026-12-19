@@ -43,6 +43,7 @@ Over mTLS, `WalletService.*` accepts client certificates from `gateway` and
 - `src/dao` holds the SQL access for accounts, ledger, holds, FX quotes, and
   the outbox.
 - `src/jobs.rs` holds scheduled job runs and leader election.
+- `db/migrations` holds the service's forward-only SQL migrations.
 - `src/lib.rs` exposes the layers, the wallet migrations, and
   `reconcile_job`.
 - `src/server.rs` builds the rust-micro gRPC service and the `wallet-ops`

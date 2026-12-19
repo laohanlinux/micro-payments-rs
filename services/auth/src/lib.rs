@@ -13,5 +13,26 @@ pub use domain::{
     invalid_refresh_token, user_not_found,
 };
 
+use payments_shared::db::Migration;
+
 /// Forward-only migrations for the auth database.
-pub const MIGRATIONS: &[payments_shared::db::Migration] = payments_shared::db::migrations::AUTH;
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "users",
+        up: include_str!("../db/migrations/000001_users.up.sql"),
+        down: include_str!("../db/migrations/000001_users.down.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "refresh_tokens",
+        up: include_str!("../db/migrations/000002_refresh_tokens.up.sql"),
+        down: include_str!("../db/migrations/000002_refresh_tokens.down.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "roles",
+        up: include_str!("../db/migrations/000003_roles.up.sql"),
+        down: include_str!("../db/migrations/000003_roles.down.sql"),
+    },
+];

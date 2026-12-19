@@ -1,5 +1,6 @@
-//! Every service's migrations compiled into the binary, plus a runner that
-//! keeps golang-migrate's `schema_migrations` table and locking behavior.
+//! Migration runner for the payments services, keeping golang-migrate's
+//! `schema_migrations` table and locking behavior. Each service embeds its own
+//! forward-only migrations from its `db/migrations` directory.
 
 use std::{fmt, time::Duration};
 
@@ -8,59 +9,13 @@ use sqlx::{Acquire as _, PgConnection, PgPool};
 const ADVISORY_LOCK_KEY: i64 = 0x006d_6967_7261_7465;
 const LOCK_RETRY: Duration = Duration::from_millis(50);
 
-/// One numbered migration pair from `db/<service>/migrations`.
+/// One numbered migration pair from a service's `db/migrations`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Migration {
     pub version: i64,
     pub name: &'static str,
     pub up: &'static str,
     pub down: &'static str,
-}
-
-/// A service whose database migrations are embedded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Service {
-    Auth,
-    Notification,
-    Transfer,
-    Wallet,
-    Webhook,
-}
-
-impl Service {
-    pub const ALL: [Self; 5] = [
-        Self::Auth,
-        Self::Notification,
-        Self::Transfer,
-        Self::Wallet,
-        Self::Webhook,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auth => "auth",
-            Self::Notification => "notification",
-            Self::Transfer => "transfer",
-            Self::Wallet => "wallet",
-            Self::Webhook => "webhook",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|service| service.as_str() == value)
-    }
-
-    pub const fn migrations(self) -> &'static [Migration] {
-        match self {
-            Self::Auth => AUTH,
-            Self::Notification => NOTIFICATION,
-            Self::Transfer => TRANSFER,
-            Self::Wallet => WALLET,
-            Self::Webhook => WEBHOOK,
-        }
-    }
 }
 
 /// Errors from applying or rolling back migrations.
@@ -71,7 +26,6 @@ pub enum MigrateError {
     InvalidVersion(i64),
     NoAppliedMigrations,
     UnknownMigration(i64),
-    UnknownService(String),
     Migration { version: i64, source: sqlx::Error },
 }
 
@@ -89,9 +43,6 @@ impl fmt::Display for MigrateError {
             Self::NoAppliedMigrations => write!(formatter, "no applied migrations to roll back"),
             Self::UnknownMigration(version) => {
                 write!(formatter, "unknown migration version {version}")
-            }
-            Self::UnknownService(service) => {
-                write!(formatter, "unknown database service {service:?}")
             }
             Self::Migration { version, source } => {
                 write!(formatter, "migration {version} failed: {source}")
@@ -114,11 +65,6 @@ impl From<sqlx::Error> for MigrateError {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
     }
-}
-
-/// Returns one service's migrations, equivalent to Go's `db.Migrations`.
-pub fn migrations(service: &str) -> Option<&'static [Migration]> {
-    Service::parse(service).map(Service::migrations)
 }
 
 /// Applies every migration newer than the recorded version and returns the
@@ -306,183 +252,5 @@ fn finish<T>(result: Result<T, MigrateError>, unlock: sqlx::Result<()>) -> Resul
         (Err(error), _) => Err(error),
         (Ok(value), Ok(())) => Ok(value),
         (Ok(_), Err(error)) => Err(MigrateError::Database(error)),
-    }
-}
-
-pub const AUTH: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "users",
-        up: include_str!("../../db/auth/migrations/000001_users.up.sql"),
-        down: include_str!("../../db/auth/migrations/000001_users.down.sql"),
-    },
-    Migration {
-        version: 2,
-        name: "refresh_tokens",
-        up: include_str!("../../db/auth/migrations/000002_refresh_tokens.up.sql"),
-        down: include_str!("../../db/auth/migrations/000002_refresh_tokens.down.sql"),
-    },
-    Migration {
-        version: 3,
-        name: "roles",
-        up: include_str!("../../db/auth/migrations/000003_roles.up.sql"),
-        down: include_str!("../../db/auth/migrations/000003_roles.down.sql"),
-    },
-];
-
-pub const NOTIFICATION: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "notifications",
-        up: include_str!("../../db/notification/migrations/000001_notifications.up.sql"),
-        down: include_str!("../../db/notification/migrations/000001_notifications.down.sql"),
-    },
-    Migration {
-        version: 2,
-        name: "delivery_state",
-        up: include_str!("../../db/notification/migrations/000002_delivery_state.up.sql"),
-        down: include_str!("../../db/notification/migrations/000002_delivery_state.down.sql"),
-    },
-];
-
-pub const TRANSFER: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "transfers",
-        up: include_str!("../../db/transfer/migrations/000001_transfers.up.sql"),
-        down: include_str!("../../db/transfer/migrations/000001_transfers.down.sql"),
-    },
-    Migration {
-        version: 2,
-        name: "outbox",
-        up: include_str!("../../db/transfer/migrations/000002_outbox.up.sql"),
-        down: include_str!("../../db/transfer/migrations/000002_outbox.down.sql"),
-    },
-    Migration {
-        version: 3,
-        name: "trace_context",
-        up: include_str!("../../db/transfer/migrations/000003_trace_context.up.sql"),
-        down: include_str!("../../db/transfer/migrations/000003_trace_context.down.sql"),
-    },
-    Migration {
-        version: 4,
-        name: "risk",
-        up: include_str!("../../db/transfer/migrations/000004_risk.up.sql"),
-        down: include_str!("../../db/transfer/migrations/000004_risk.down.sql"),
-    },
-    Migration {
-        version: 5,
-        name: "audit_log",
-        up: include_str!("../../db/transfer/migrations/000005_audit_log.up.sql"),
-        down: include_str!("../../db/transfer/migrations/000005_audit_log.down.sql"),
-    },
-    Migration {
-        version: 6,
-        name: "outbox_published_idx",
-        up: include_str!("../../db/transfer/migrations/000006_outbox_published_idx.up.sql"),
-        down: include_str!("../../db/transfer/migrations/000006_outbox_published_idx.down.sql"),
-    },
-];
-
-pub const WALLET: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "init_ledger",
-        up: include_str!("../../db/wallet/migrations/000001_init_ledger.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000001_init_ledger.down.sql"),
-    },
-    Migration {
-        version: 2,
-        name: "wallets",
-        up: include_str!("../../db/wallet/migrations/000002_wallets.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000002_wallets.down.sql"),
-    },
-    Migration {
-        version: 3,
-        name: "idempotency_keys",
-        up: include_str!("../../db/wallet/migrations/000003_idempotency_keys.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000003_idempotency_keys.down.sql"),
-    },
-    Migration {
-        version: 4,
-        name: "outbox",
-        up: include_str!("../../db/wallet/migrations/000004_outbox.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000004_outbox.down.sql"),
-    },
-    Migration {
-        version: 5,
-        name: "holds",
-        up: include_str!("../../db/wallet/migrations/000005_holds.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000005_holds.down.sql"),
-    },
-    Migration {
-        version: 6,
-        name: "trace_context",
-        up: include_str!("../../db/wallet/migrations/000006_trace_context.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000006_trace_context.down.sql"),
-    },
-    Migration {
-        version: 7,
-        name: "fx",
-        up: include_str!("../../db/wallet/migrations/000007_fx.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000007_fx.down.sql"),
-    },
-    Migration {
-        version: 8,
-        name: "job_runs",
-        up: include_str!("../../db/wallet/migrations/000008_job_runs.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000008_job_runs.down.sql"),
-    },
-    Migration {
-        version: 9,
-        name: "append_only",
-        up: include_str!("../../db/wallet/migrations/000009_append_only.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000009_append_only.down.sql"),
-    },
-    Migration {
-        version: 10,
-        name: "entries_by_time",
-        up: include_str!("../../db/wallet/migrations/000010_entries_by_time.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000010_entries_by_time.down.sql"),
-    },
-    Migration {
-        version: 11,
-        name: "outbox_published_idx",
-        up: include_str!("../../db/wallet/migrations/000011_outbox_published_idx.up.sql"),
-        down: include_str!("../../db/wallet/migrations/000011_outbox_published_idx.down.sql"),
-    },
-];
-
-pub const WEBHOOK: &[Migration] = &[Migration {
-    version: 1,
-    name: "webhooks",
-    up: include_str!("../../db/webhook/migrations/000001_webhooks.up.sql"),
-    down: include_str!("../../db/webhook/migrations/000001_webhooks.down.sql"),
-}];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn services_expose_their_migrations_in_version_order() {
-        let expected = [
-            (Service::Auth, 3),
-            (Service::Notification, 2),
-            (Service::Transfer, 6),
-            (Service::Wallet, 11),
-            (Service::Webhook, 1),
-        ];
-
-        for (service, count) in expected {
-            let set = migrations(service.as_str()).expect("a known service");
-            assert_eq!(set.len(), count, "{}", service.as_str());
-            for (index, migration) in set.iter().enumerate() {
-                assert_eq!(migration.version, (index + 1) as i64);
-                assert!(!migration.up.trim().is_empty());
-                assert!(!migration.down.trim().is_empty());
-            }
-        }
-        assert!(migrations("missing").is_none());
     }
 }

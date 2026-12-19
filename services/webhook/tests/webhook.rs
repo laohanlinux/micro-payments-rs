@@ -107,7 +107,7 @@ impl TestSchema {
             .connect_with(options)
             .await
             .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
-        migrations::run(&pool, migrations::WEBHOOK)
+        migrations::run(&pool, webhook::MIGRATIONS)
             .await
             .expect("apply webhook migrations");
         Some(Self { pool, admin, name })

@@ -1,9 +1,9 @@
-//! Embedded PostgreSQL migrations for the payments services.
+//! PostgreSQL migration runner for the payments services.
 //!
-//! The migration SQL under `db/<service>/migrations` is embedded here. Each
-//! service owns its typed DAO modules and shares this migration catalog and
-//! runner.
+//! Each service owns its forward-only migration SQL under
+//! `services/<name>/db/migrations`; this module embeds the runner that keeps
+//! golang-migrate's `schema_migrations` table and locking behavior.
 
 pub mod migrations;
 
-pub use migrations::{MigrateError, Migration, Service};
+pub use migrations::{MigrateError, Migration};

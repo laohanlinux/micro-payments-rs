@@ -16,5 +16,12 @@ pub use domain::{
 };
 pub use domain::{client, signature};
 
+use payments_shared::db::Migration;
+
 /// Forward-only migrations for the webhook database.
-pub const MIGRATIONS: &[payments_shared::db::Migration] = payments_shared::db::migrations::WEBHOOK;
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "webhooks",
+    up: include_str!("../db/migrations/000001_webhooks.up.sql"),
+    down: include_str!("../db/migrations/000001_webhooks.down.sql"),
+}];

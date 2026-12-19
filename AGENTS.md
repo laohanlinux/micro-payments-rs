@@ -13,12 +13,14 @@ cargo run -p gateway
 
 ## Layout
 
-- `crates/payments-shared`: shared platform, DB migrations, proto
-  contracts, and integration tests; service domains live in `services/<name>`.
+- `crates/payments-shared`: shared platform, migration runner, proto
+  contracts, event/money contracts, and integration tests; service domains live
+  in `services/<name>`.
 - `services/<name>`: one crate and binary per service (`auth`, `gateway`,
   `notification`, `transfer`, `wallet`, `webhook`), each scaffolded as a
   `micro-cli` rust-micro project with its own `AGENTS.md`,
-  `.claude/skills/rust-micro/SKILL.md`, and rust-micro service definitions.
+  `.claude/skills/rust-micro/SKILL.md`, `db/migrations` for its database
+  migrations, and rust-micro service definitions.
 - `tools/micro-payments-tools`: development and operations binaries (`devca`,
   `eventlog`, `webhook-receiver`, `chaos`).
 

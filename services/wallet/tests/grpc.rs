@@ -120,7 +120,7 @@ impl TestSchema {
             .connect_with(options)
             .await
             .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
-        migrations::run(&pool, migrations::WALLET)
+        migrations::run(&pool, wallet::MIGRATIONS)
             .await
             .expect("apply wallet migrations");
         Some(Self { pool, admin, name })

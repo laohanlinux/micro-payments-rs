@@ -115,7 +115,7 @@ impl TestSchema {
             .connect_with(options)
             .await
             .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
-        migrations::run(&pool, migrations::TRANSFER)
+        migrations::run(&pool, transfer::MIGRATIONS)
             .await
             .expect("apply transfer migrations");
         Some(Self { pool, admin, name })

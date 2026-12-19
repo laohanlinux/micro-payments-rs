@@ -28,6 +28,7 @@ micro describe notification --json
   lookup, SMTP delivery, the delivery store and notifier, and JetStream
   consumption.
 - `src/dao` holds the SQL access for notifications and dead letters.
+- `db/migrations` holds the service's forward-only SQL migrations.
 - `src/lib.rs` exposes the layers and the notification migrations.
 - `src/server.rs` builds the `notification` listener with
   `rust_micro::web::Service`.

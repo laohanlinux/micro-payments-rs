@@ -11,6 +11,20 @@ pub use domain::{
     compose, connect_nats, is_permanent, money, permanent, transient,
 };
 
+use payments_shared::db::Migration;
+
 /// Forward-only migrations for the notification database.
-pub const MIGRATIONS: &[payments_shared::db::Migration] =
-    payments_shared::db::migrations::NOTIFICATION;
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "notifications",
+        up: include_str!("../db/migrations/000001_notifications.up.sql"),
+        down: include_str!("../db/migrations/000001_notifications.down.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "delivery_state",
+        up: include_str!("../db/migrations/000002_delivery_state.up.sql"),
+        down: include_str!("../db/migrations/000002_delivery_state.down.sql"),
+    },
+];

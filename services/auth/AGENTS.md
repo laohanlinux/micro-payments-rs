@@ -31,6 +31,7 @@ and only the `notification` service may call `AuthService.GetUser`.
 - `src/domain` holds users, token signing and rotation (`tokens`), and
   password hashing.
 - `src/dao` holds the SQL access for users and refresh tokens.
+- `db/migrations` holds the service's forward-only SQL migrations.
 - `src/lib.rs` exposes the layers and the auth migrations.
 - `src/server.rs` builds the rust-micro gRPC service and the `auth-ops`
   listener with `rust_micro::service::Service::builder()` and

@@ -16,6 +16,21 @@ use sqlx::{
 
 const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
 
+const TEST_MIGRATIONS: &[migrations::Migration] = &[
+    migrations::Migration {
+        version: 1,
+        name: "items",
+        up: "CREATE TABLE items (id bigint PRIMARY KEY)",
+        down: "DROP TABLE items",
+    },
+    migrations::Migration {
+        version: 2,
+        name: "item_names",
+        up: "ALTER TABLE items ADD COLUMN name text",
+        down: "ALTER TABLE items DROP COLUMN name",
+    },
+];
+
 struct TestSchema {
     pool: PgPool,
     admin: PgPool,
@@ -113,7 +128,7 @@ async fn migration_runner_tracks_versions_dirty_state_and_rollbacks() {
     };
 
     assert_eq!(
-        migrations::run(&db.pool, migrations::NOTIFICATION)
+        migrations::run(&db.pool, TEST_MIGRATIONS)
             .await
             .expect("apply notification migrations"),
         2
@@ -128,7 +143,7 @@ async fn migration_runner_tracks_versions_dirty_state_and_rollbacks() {
         .execute(&db.pool)
         .await
         .expect("mark dirty");
-    let error = migrations::run(&db.pool, migrations::NOTIFICATION)
+    let error = migrations::run(&db.pool, TEST_MIGRATIONS)
         .await
         .expect_err("a dirty database must refuse to migrate");
     assert!(matches!(error, MigrateError::Dirty(2)), "{error}");
@@ -138,14 +153,14 @@ async fn migration_runner_tracks_versions_dirty_state_and_rollbacks() {
         .expect("clear dirty");
 
     assert_eq!(
-        migrations::rollback_one(&db.pool, migrations::NOTIFICATION)
+        migrations::rollback_one(&db.pool, TEST_MIGRATIONS)
             .await
             .expect("roll back notification version 2"),
         1
     );
     let columns: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM information_schema.columns \
-         WHERE table_schema = current_schema() AND table_name = 'notifications' AND column_name = 'locked_at'",
+         WHERE table_schema = current_schema() AND table_name = 'items' AND column_name = 'name'",
     )
     .fetch_one(&db.pool)
     .await
@@ -153,32 +168,26 @@ async fn migration_runner_tracks_versions_dirty_state_and_rollbacks() {
     assert_eq!(columns, 0);
 
     assert_eq!(
-        migrations::rollback_one(&db.pool, migrations::NOTIFICATION)
+        migrations::rollback_one(&db.pool, TEST_MIGRATIONS)
             .await
             .expect("roll back notification version 1"),
         0
     );
     let tables: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM information_schema.tables \
-         WHERE table_schema = current_schema() AND table_name = 'notifications'",
+         WHERE table_schema = current_schema() AND table_name = 'items'",
     )
     .fetch_one(&db.pool)
     .await
     .expect("inspect tables");
     assert_eq!(tables, 0);
 
-    let error = migrations::rollback_one(&db.pool, migrations::NOTIFICATION)
+    let error = migrations::rollback_one(&db.pool, TEST_MIGRATIONS)
         .await
         .expect_err("nothing is left to roll back");
     assert!(
         matches!(error, MigrateError::NoAppliedMigrations),
         "{error}"
     );
-    assert_eq!(
-        migrations::migrations("notification").map(<[_]>::len),
-        Some(2)
-    );
-    assert!(migrations::migrations("unknown").is_none());
-
     db.cleanup().await;
 }

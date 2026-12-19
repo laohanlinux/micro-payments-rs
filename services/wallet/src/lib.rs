@@ -10,8 +10,77 @@ pub mod server;
 pub use config::Config;
 pub use domain::{MAX_AMOUNT, Money, Service, Store};
 
+use payments_shared::db::Migration;
+
 /// Forward-only migrations for the wallet database.
-pub const MIGRATIONS: &[payments_shared::db::Migration] = payments_shared::db::migrations::WALLET;
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "init_ledger",
+        up: include_str!("../db/migrations/000001_init_ledger.up.sql"),
+        down: include_str!("../db/migrations/000001_init_ledger.down.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "wallets",
+        up: include_str!("../db/migrations/000002_wallets.up.sql"),
+        down: include_str!("../db/migrations/000002_wallets.down.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "idempotency_keys",
+        up: include_str!("../db/migrations/000003_idempotency_keys.up.sql"),
+        down: include_str!("../db/migrations/000003_idempotency_keys.down.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "outbox",
+        up: include_str!("../db/migrations/000004_outbox.up.sql"),
+        down: include_str!("../db/migrations/000004_outbox.down.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "holds",
+        up: include_str!("../db/migrations/000005_holds.up.sql"),
+        down: include_str!("../db/migrations/000005_holds.down.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "trace_context",
+        up: include_str!("../db/migrations/000006_trace_context.up.sql"),
+        down: include_str!("../db/migrations/000006_trace_context.down.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "fx",
+        up: include_str!("../db/migrations/000007_fx.up.sql"),
+        down: include_str!("../db/migrations/000007_fx.down.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "job_runs",
+        up: include_str!("../db/migrations/000008_job_runs.up.sql"),
+        down: include_str!("../db/migrations/000008_job_runs.down.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "append_only",
+        up: include_str!("../db/migrations/000009_append_only.up.sql"),
+        down: include_str!("../db/migrations/000009_append_only.down.sql"),
+    },
+    Migration {
+        version: 10,
+        name: "entries_by_time",
+        up: include_str!("../db/migrations/000010_entries_by_time.up.sql"),
+        down: include_str!("../db/migrations/000010_entries_by_time.down.sql"),
+    },
+    Migration {
+        version: 11,
+        name: "outbox_published_idx",
+        up: include_str!("../db/migrations/000011_outbox_published_idx.up.sql"),
+        down: include_str!("../db/migrations/000011_outbox_published_idx.down.sql"),
+    },
+];
 
 /// The daily ledger reconciliation, as a scheduled job.
 pub fn reconcile_job(

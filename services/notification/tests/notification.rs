@@ -90,7 +90,7 @@ impl TestSchema {
             .connect_with(options)
             .await
             .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
-        migrations::run(&pool, migrations::NOTIFICATION)
+        migrations::run(&pool, notification::MIGRATIONS)
             .await
             .expect("apply notification migrations");
         Some(Self { pool, admin, name })

@@ -41,6 +41,7 @@ review methods also require a bearer token with the `reviewer` role.
   validation.
 - `src/dao` holds the SQL access for transfers, saga steps, risk decisions,
   the audit log, and the outbox.
+- `db/migrations` holds the service's forward-only SQL migrations.
 - `src/lib.rs` exposes the layers and the transfer migrations.
 - `src/server.rs` builds the rust-micro gRPC service and the `transfer-ops`
   listener with `rust_micro::service::Service::builder()` and

@@ -32,6 +32,24 @@ use uuid::Uuid;
 
 const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
 
+const TEST_MIGRATIONS: &[migrations::Migration] = &[migrations::Migration {
+    version: 1,
+    name: "outbox",
+    up: r#"
+    CREATE TABLE outbox (
+        seq           bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        event_id      uuid        NOT NULL UNIQUE,
+        subject       text        NOT NULL,
+        payload       json        NOT NULL,
+        created_at    timestamptz NOT NULL DEFAULT now(),
+        published_at  timestamptz,
+        trace_context jsonb       NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX outbox_unpublished_idx ON outbox (seq) WHERE published_at IS NULL;
+    "#,
+    down: "DROP TABLE outbox",
+}];
+
 async fn read_body(response: Response) -> Value {
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
@@ -172,7 +190,7 @@ impl TestSchema {
             .connect_with(options)
             .await
             .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
-        migrations::run(&pool, migrations::WALLET)
+        migrations::run(&pool, TEST_MIGRATIONS)
             .await
             .expect("apply wallet migrations");
         Some(Self { pool, admin, name })

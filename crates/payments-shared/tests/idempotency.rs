@@ -25,6 +25,30 @@ use sqlx::{
 
 const ADMIN_SETUP_LOCK: i64 = 0x6d69_6372_6f5f_7464;
 
+const TEST_MIGRATIONS: &[migrations::Migration] = &[migrations::Migration {
+    version: 1,
+    name: "idempotency_keys",
+    up: r#"
+    CREATE TABLE idempotency_keys (
+        scope         text        NOT NULL,
+        key           text        NOT NULL,
+        fingerprint   bytea       NOT NULL,
+        status        text        NOT NULL DEFAULT 'in_progress'
+                                  CHECK (status IN ('in_progress', 'completed')),
+        response_code integer,
+        response_body bytea,
+        created_at    timestamptz NOT NULL DEFAULT now(),
+        locked_at     timestamptz NOT NULL DEFAULT now(),
+        completed_at  timestamptz,
+        expires_at    timestamptz NOT NULL,
+        PRIMARY KEY (scope, key),
+        CHECK ((status = 'completed') = (response_code IS NOT NULL AND response_body IS NOT NULL))
+    );
+    CREATE INDEX idempotency_keys_expires_at_idx ON idempotency_keys (expires_at);
+    "#,
+    down: "DROP TABLE idempotency_keys",
+}];
+
 #[derive(Serialize)]
 struct Transfer {
     amount: i64,
@@ -182,7 +206,7 @@ impl TestSchema {
             .connect_with(options)
             .await
             .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
-        migrations::run(&pool, migrations::WALLET)
+        migrations::run(&pool, TEST_MIGRATIONS)
             .await
             .expect("apply wallet migrations");
         Some(Self { pool, admin, name })

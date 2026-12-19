@@ -30,7 +30,7 @@ use gateway::{self, GatewayConfig};
 use http_body_util::BodyExt;
 use notification::{AuthRpcUsers, Users as _, is_permanent};
 use payments_shared::{
-    db::{self, migrations},
+    db::migrations,
     platform::{authn::Verifier, config::Env, micro, postgres::connect},
 };
 use rust_micro::{
@@ -147,7 +147,7 @@ impl TestSchema {
             .connect_with(options)
             .await
             .unwrap_or_else(|error| panic!("connect with schema {name}: {error}"));
-        migrations::run(&pool, migrations::AUTH)
+        migrations::run(&pool, auth::MIGRATIONS)
             .await
             .expect("apply auth migrations");
         Some(Self { pool, admin, name })
@@ -734,9 +734,4 @@ async fn dao_queries_cover_users_and_refresh_tokens() {
 #[tokio::test]
 async fn connect_rejects_zero_connections() {
     assert!(connect("postgres://localhost/auth", 0).await.is_err());
-}
-
-#[allow(dead_code)]
-fn _assert_db_exports() {
-    let _ = db::Service::Auth;
 }

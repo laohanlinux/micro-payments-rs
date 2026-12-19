@@ -15,5 +15,44 @@ pub use domain::{
     Velocity, Verdict, Wallet, WalletDetails, WalletInfo,
 };
 
+use payments_shared::db::Migration;
+
 /// Forward-only migrations for the transfer database.
-pub const MIGRATIONS: &[payments_shared::db::Migration] = payments_shared::db::migrations::TRANSFER;
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "transfers",
+        up: include_str!("../db/migrations/000001_transfers.up.sql"),
+        down: include_str!("../db/migrations/000001_transfers.down.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "outbox",
+        up: include_str!("../db/migrations/000002_outbox.up.sql"),
+        down: include_str!("../db/migrations/000002_outbox.down.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "trace_context",
+        up: include_str!("../db/migrations/000003_trace_context.up.sql"),
+        down: include_str!("../db/migrations/000003_trace_context.down.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "risk",
+        up: include_str!("../db/migrations/000004_risk.up.sql"),
+        down: include_str!("../db/migrations/000004_risk.down.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "audit_log",
+        up: include_str!("../db/migrations/000005_audit_log.up.sql"),
+        down: include_str!("../db/migrations/000005_audit_log.down.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "outbox_published_idx",
+        up: include_str!("../db/migrations/000006_outbox_published_idx.up.sql"),
+        down: include_str!("../db/migrations/000006_outbox_published_idx.down.sql"),
+    },
+];
