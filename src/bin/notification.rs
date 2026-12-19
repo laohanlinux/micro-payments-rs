@@ -6,11 +6,12 @@ use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 use micro_payments_rs::{
     db::migrations,
     events,
-    notification::{self, AuthUsers, CachedUsers, Notifier, Sender, Smtp, Store, Users},
+    notification::{self, AuthRpcUsers, CachedUsers, Notifier, Sender, Smtp, Store, Users},
     platform::{
         config::Env,
+        errors::AppError,
         health::{self, Check, Probes},
-        http, metrics, mtls, nats, postgres, runtime,
+        http, metrics, micro, mtls, nats, postgres, runtime,
         telemetry::{self, Options},
     },
 };
@@ -63,12 +64,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    // Auth is called over mTLS: auth knows us by our certificate.
+    let micro_config = micro::config()?;
+    let registry = micro::registry(&micro_config)?;
+
+    // Auth is called over rust-micro gRPC with our mTLS certificate.
     let credentials = mtls::Config::load(&config.tls_dir)?;
-    let (auth_url, auth_client) =
-        credentials.reqwest_client_for("auth", &config.auth_url, Duration::from_secs(5))?;
+    let auth_client = micro::grpc_client(
+        &micro_config,
+        registry.clone(),
+        micro::grpc_client_transport(Some(&credentials), Some("auth")),
+        Duration::from_secs(5),
+    );
     let users: Arc<dyn Users> = Arc::new(CachedUsers::new(
-        Arc::new(AuthUsers::with_client(auth_url, auth_client)),
+        Arc::new(AuthRpcUsers::new(auth_client)),
         Duration::from_secs(60),
     ));
     let sender: Arc<dyn Sender> = Arc::new(Smtp::new(
@@ -116,15 +124,24 @@ async fn run() -> Result<(), Box<dyn Error>> {
         probes.clone().router().merge(metrics::router()),
     ));
 
-    let http_addr = config.http_addr.clone();
-    let drain_delay = config.drain_delay;
-    let drain_probes = probes.clone();
-    runtime::serve(&http_addr, router, config.shutdown_timeout, async move {
-        runtime::shutdown_signal().await;
-        tracing::info!("shutting down gracefully");
-        drain_probes.drain(drain_delay).await;
-    })
-    .await?;
+    let web = micro::web_service(
+        "notification-web",
+        env!("CARGO_PKG_VERSION"),
+        &config.http_addr,
+        router,
+        registry,
+    )
+    .with_shutdown_timeout(config.shutdown_timeout);
+    web.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("notification web start"))?;
+    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+    runtime::shutdown_signal().await;
+    tracing::info!("shutting down gracefully");
+    probes.drain(config.drain_delay).await;
+    web.stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("notification web stop"))?;
     tracing::info!("server stopped");
 
     for consumer in consumers {

@@ -1,6 +1,6 @@
 //! Reverse proxying requests to the services behind the gateway.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -14,7 +14,7 @@ use crate::{
     gateway::errors::{upstream_timeout, upstream_unavailable},
     platform::{
         http::{TraceContext, error_response},
-        request_context,
+        micro, request_context,
         telemetry::{self, SpanContext, SpanKind, SpanStatus},
     },
 };
@@ -35,6 +35,7 @@ const HOP_BY_HOP: [&str; 8] = [
 #[derive(Clone)]
 pub struct Proxy {
     target: Option<Url>,
+    registry: Option<(Arc<dyn rust_micro::registry::Registry>, String)>,
     client: reqwest::Client,
 }
 
@@ -44,19 +45,45 @@ impl Proxy {
     }
 
     pub fn with_header_timeout(target: Option<Url>, header_timeout: Duration) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(header_timeout)
-            .connect_timeout(Duration::from_secs(2))
-            .pool_max_idle_per_host(100)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("the proxy client configuration is valid");
-        Self { target, client }
+        Self {
+            target,
+            registry: None,
+            client: proxy_client(header_timeout),
+        }
+    }
+
+    pub fn with_registry(
+        registry: Arc<dyn rust_micro::registry::Registry>,
+        service: impl Into<String>,
+        fallback: Option<Url>,
+        header_timeout: Duration,
+    ) -> Self {
+        Self {
+            target: fallback,
+            registry: Some((registry, service.into())),
+            client: proxy_client(header_timeout),
+        }
     }
 
     pub async fn forward(&self, request: Request) -> Response {
-        let Some(target) = &self.target else {
+        let base = match &self.registry {
+            Some((registry, service)) => {
+                micro::resolve_http_base(registry.as_ref(), service, self.target.as_ref()).await
+            }
+            None => self
+                .target
+                .as_ref()
+                .map(|target| target.as_str().trim_end_matches('/').to_owned()),
+        };
+        let Some(base) = base else {
             return error_response(&upstream_unavailable(), None);
+        };
+        let target = match Url::parse(&base) {
+            Ok(target) => target,
+            Err(error) => {
+                tracing::warn!(%error, %base, "invalid upstream URL");
+                return error_response(&upstream_unavailable(), None);
+            }
         };
         let (parts, body) = request.into_parts();
         let bytes = match to_bytes(body, usize::MAX).await {
@@ -221,4 +248,14 @@ fn remote_ip_from_parts(extensions: &axum::http::Extensions) -> String {
 
 pub async fn handler(State(proxy): State<std::sync::Arc<Proxy>>, request: Request) -> Response {
     proxy.forward(request).await
+}
+
+fn proxy_client(header_timeout: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(header_timeout)
+        .connect_timeout(Duration::from_secs(2))
+        .pool_max_idle_per_host(100)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("the proxy client configuration is valid")
 }

@@ -9,7 +9,7 @@ use micro_payments_rs::{
         authn::Verifier,
         config::Env,
         health::{self, Probes},
-        http, metrics, mtls, postgres, runtime,
+        http, metrics, micro, mtls, postgres, runtime,
         telemetry::{self, Options},
     },
 };
@@ -71,16 +71,40 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let credentials = mtls::Config::load(&config.tls_dir)?;
     let server_config = credentials.server_config()?;
 
+    let micro_config = micro::config()?;
+    let registry = micro::registry(&micro_config)?;
     let service = auth::Service::new(pool.clone(), signer, config.refresh_ttl).await?;
     let probes = Probes::new(BTreeMap::from([(
         "postgres".to_owned(),
         health::postgres_check(pool.clone()),
     )]));
     let router = metrics::instrument(http::observability(
-        auth::http::router(service, verifier)
+        auth::http::router(service.clone(), verifier)
             .merge(probes.clone().router())
             .merge(metrics::router()),
     ));
+
+    // rust-micro gRPC server for internal callers, over mTLS.
+    let rpc = micro::grpc_service(
+        &micro_config,
+        SERVICE,
+        env!("CARGO_PKG_VERSION"),
+        &micro_config.server_address,
+        registry.clone(),
+        micro::grpc_server_transport(Some(&credentials)),
+        vec![
+            micro::context_wrapper(),
+            mtls::grpc_authorizer(&[("Auth", &["notification"])]),
+        ],
+    )?;
+    auth::rpc::register(rpc.server(), service)?;
+    rpc.start().await.map_err(|error| {
+        micro_payments_rs::platform::errors::AppError::internal(error).context("auth rpc start")
+    })?;
+    tracing::info!(
+        addr = %rpc.server().address().unwrap_or_default(),
+        "rpc server listening"
+    );
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let internal_addr = config.internal_addr.clone();
@@ -100,22 +124,34 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let http_addr = config.http_addr.clone();
-    let drain_delay = config.drain_delay;
-    let drain_probes = probes.clone();
-    let serve_result = runtime::serve(&http_addr, router, shutdown_timeout, async move {
-        runtime::shutdown_signal().await;
-        tracing::info!("shutting down gracefully");
-        drain_probes.drain(drain_delay).await;
-        let _ = stop_tx.send(true);
-    })
-    .await;
+    let web = micro::web_service(
+        "auth-web",
+        env!("CARGO_PKG_VERSION"),
+        &config.http_addr,
+        router,
+        registry,
+    )
+    .with_shutdown_timeout(shutdown_timeout);
+    web.start().await.map_err(|error| {
+        micro_payments_rs::platform::errors::AppError::internal(error).context("auth web start")
+    })?;
+    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+
+    runtime::shutdown_signal().await;
+    tracing::info!("shutting down gracefully");
+    probes.drain(config.drain_delay).await;
+    let _ = stop_tx.send(true);
     let _ = internal_task.await;
+    web.stop().await.map_err(|error| {
+        micro_payments_rs::platform::errors::AppError::internal(error).context("auth web stop")
+    })?;
+    rpc.stop().await.map_err(|error| {
+        micro_payments_rs::platform::errors::AppError::internal(error).context("auth rpc stop")
+    })?;
     tracing::info!("server stopped");
 
     pool.close().await;
     tracing::info!("database pool closed");
     telemetry.shutdown().await;
-    serve_result?;
     Ok(())
 }

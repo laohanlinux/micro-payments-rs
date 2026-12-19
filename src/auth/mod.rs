@@ -4,6 +4,7 @@
 pub mod config;
 pub mod http;
 pub mod password;
+pub mod rpc;
 pub mod service;
 pub mod tokens;
 

@@ -21,6 +21,7 @@ pub enum TokenError {
     Encode(#[from] jsonwebtoken::errors::Error),
 }
 
+#[derive(Clone)]
 pub struct Signer {
     encoding: EncodingKey,
     public_key: [u8; 32],

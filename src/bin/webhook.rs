@@ -8,8 +8,9 @@ use micro_payments_rs::{
     platform::{
         authn::{self, Verifier},
         config::Env,
+        errors::AppError,
         health::{self, Check, Probes},
-        http, metrics, nats, postgres, runtime,
+        http, metrics, micro, nats, postgres, runtime,
         telemetry::{self, Options},
     },
     webhook::{self, API, FanOut, Worker, new_client},
@@ -67,6 +68,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let public_key = authn::read_public_key_file(&config.public_key_file)?;
     let verifier = Verifier::from_public_key(&public_key)?;
     tracing::info!(kid = verifier.key_id(), "auth public key loaded");
+    let micro_config = micro::config()?;
+    let registry = micro::registry(&micro_config)?;
 
     let production = config.env == "production";
     let queries = Queries::new(pool.clone());
@@ -108,21 +111,29 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let http_addr = config.http_addr.clone();
-    let drain_delay = config.drain_delay;
-    let drain_probes = probes.clone();
-    let serve_stop = stop_tx.clone();
-    let serve_result = runtime::serve(&http_addr, router, config.shutdown_timeout, async move {
-        runtime::shutdown_signal().await;
-        tracing::info!("shutting down gracefully");
-        drain_probes.drain(drain_delay).await;
-        let _ = serve_stop.send(true);
-    })
-    .await;
+    let web = micro::web_service(
+        "webhook-web",
+        env!("CARGO_PKG_VERSION"),
+        &config.http_addr,
+        router,
+        registry,
+    )
+    .with_shutdown_timeout(config.shutdown_timeout);
+    web.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("webhook web start"))?;
+    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+
+    runtime::shutdown_signal().await;
+    tracing::info!("shutting down gracefully");
+    probes.drain(config.drain_delay).await;
+    let _ = stop_tx.send(true);
+    web.stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("webhook web stop"))?;
     tracing::info!("server stopped");
 
     consumer.drain().await;
-    let _ = stop_tx.send(true);
     let _ = worker_task.await;
     tracing::info!("consumer and worker stopped");
 
@@ -131,6 +142,5 @@ async fn run() -> Result<(), Box<dyn Error>> {
     tracing::info!("nats and database pool closed");
 
     telemetry.shutdown().await;
-    serve_result?;
     Ok(())
 }

@@ -1,5 +1,6 @@
-//! Shared runtime plumbing for the service binaries: logging, HTTP serving,
-//! and shutdown.
+//! Shared HTTP runtime plumbing for service binaries: logging, plain and mTLS
+//! listeners, and shutdown. rust-micro services and clients live in
+//! [`crate::platform::micro`].
 
 use std::{
     convert::Infallible,
@@ -246,9 +247,6 @@ pub async fn wait_for_stop(timeout: Duration) {
     let _ = tokio::time::timeout(timeout, std::future::pending::<()>()).await;
 }
 
-#[allow(dead_code)]
-fn _assert_error(_: AppError) {}
-
 /// Resolves when `shutdown` changes to true, or its sender is dropped.
 pub async fn wait_for_shutdown(mut shutdown: tokio::sync::watch::Receiver<bool>) {
     if *shutdown.borrow() {
@@ -262,60 +260,6 @@ pub async fn wait_for_shutdown(mut shutdown: tokio::sync::watch::Receiver<bool>)
             return;
         }
     }
-}
-
-/// Builds a rust-micro service listening for gRPC on `address`. Handlers are
-/// registered on its server before [`start`].
-pub fn micro_server(name: &str, address: &str) -> Result<rust_micro::service::Service, AppError> {
-    rust_micro::register_plugins();
-    let mut config = rust_micro::cmd::Config::from_env_and_args()
-        .map_err(|error| AppError::internal(error).context("micro configuration"))?;
-    config.transport = "grpc".to_owned();
-    config.broker = "memory".to_owned();
-    config.registry = "memory".to_owned();
-    config.server_address = address.to_owned();
-    rust_micro::service::Service::builder()
-        .name(name)
-        .handle_signal(false)
-        .from_config(config)
-        .build()
-        .map_err(|error| AppError::internal(error).context("micro service"))
-}
-
-/// Builds a rust-micro client that dials the gRPC service at `address`.
-pub fn micro_client(
-    address: &str,
-    timeout: Duration,
-) -> Result<rust_micro::client::Client, AppError> {
-    rust_micro::register_plugins();
-    let mut config = rust_micro::cmd::Config::from_env_and_args()
-        .map_err(|error| AppError::internal(error).context("micro configuration"))?;
-    config.transport = "grpc".to_owned();
-    config.broker = "memory".to_owned();
-    config.registry = "memory".to_owned();
-    let target = address
-        .strip_prefix("dns:///")
-        .or_else(|| address.strip_prefix("http://"))
-        .or_else(|| address.strip_prefix("https://"))
-        .unwrap_or(address)
-        .trim_end_matches('/')
-        .to_owned();
-    let mut options = config.client_options();
-    options.address = vec![target];
-    options.timeout = timeout;
-    options.retries = 0;
-    let registry = config
-        .build_registry()
-        .map_err(|error| AppError::internal(error).context("micro registry"))?;
-    let transport = config
-        .build_transport()
-        .map_err(|error| AppError::internal(error).context("micro transport"))?;
-    Ok(rust_micro::client::Client::new(
-        registry,
-        std::sync::Arc::new(rust_micro::selector::RandomSelector),
-        transport,
-    )
-    .with_options(options))
 }
 
 /// Serves `router` over mTLS on `addr` until `shutdown` completes. The TLS
@@ -377,91 +321,4 @@ where
     drop(listener);
     let _ = signal_tx.send(true);
     while tasks.join_next().await.is_some() {}
-}
-
-/// Builds a rust-micro gRPC service that requires client certificates from
-/// our CA and presents its own certificate.
-pub fn micro_server_tls(
-    name: &str,
-    address: &str,
-    credentials: &crate::platform::mtls::Config,
-) -> Result<rust_micro::service::Service, AppError> {
-    micro_server_tls_with(name, address, credentials, Vec::new())
-}
-
-/// Like [`micro_server_tls`], with handler wrappers such as
-/// [`crate::platform::mtls::grpc_authorizer`].
-pub fn micro_server_tls_with(
-    name: &str,
-    address: &str,
-    credentials: &crate::platform::mtls::Config,
-    wrappers: Vec<rust_micro::server::HandlerWrapper>,
-) -> Result<rust_micro::service::Service, AppError> {
-    rust_micro::register_plugins();
-    let mut config = rust_micro::cmd::Config::from_env_and_args()
-        .map_err(|error| AppError::internal(error).context("micro configuration"))?;
-    config.transport = "grpc".to_owned();
-    config.broker = "memory".to_owned();
-    config.registry = "memory".to_owned();
-    config.server_address = address.to_owned();
-    let tls = rust_micro::transport::TlsOptions {
-        certificate_pem: Some(credentials.cert_pem().to_vec()),
-        private_key_pem: Some(credentials.key_pem().to_vec()),
-        client_ca_pem: Some(credentials.ca_pem().to_vec()),
-        ..Default::default()
-    };
-    let transport = std::sync::Arc::new(rust_micro::plugins::grpc::GrpcTransport::with_tls(tls));
-    let mut builder = rust_micro::service::Service::builder()
-        .name(name)
-        .handle_signal(false)
-        .from_config(config)
-        .transport(transport);
-    for wrapper in wrappers {
-        builder = builder.wrap_handler(wrapper);
-    }
-    builder
-        .build()
-        .map_err(|error| AppError::internal(error).context("micro service"))
-}
-
-/// Builds a rust-micro gRPC client that presents our certificate and trusts
-/// only our CA.
-pub fn micro_client_tls(
-    address: &str,
-    timeout: Duration,
-    credentials: &crate::platform::mtls::Config,
-) -> Result<rust_micro::client::Client, AppError> {
-    rust_micro::register_plugins();
-    let mut config = rust_micro::cmd::Config::from_env_and_args()
-        .map_err(|error| AppError::internal(error).context("micro configuration"))?;
-    config.transport = "grpc".to_owned();
-    config.broker = "memory".to_owned();
-    config.registry = "memory".to_owned();
-    let target = address
-        .strip_prefix("dns:///")
-        .or_else(|| address.strip_prefix("http://"))
-        .or_else(|| address.strip_prefix("https://"))
-        .unwrap_or(address)
-        .trim_end_matches('/')
-        .to_owned();
-    let mut options = config.client_options();
-    options.address = vec![target];
-    options.timeout = timeout;
-    options.retries = 0;
-    let registry = config
-        .build_registry()
-        .map_err(|error| AppError::internal(error).context("micro registry"))?;
-    let tls = rust_micro::transport::TlsOptions {
-        trusted_ca_pem: Some(credentials.ca_pem().to_vec()),
-        client_certificate_pem: Some(credentials.cert_pem().to_vec()),
-        client_private_key_pem: Some(credentials.key_pem().to_vec()),
-        ..Default::default()
-    };
-    let transport = std::sync::Arc::new(rust_micro::plugins::grpc::GrpcTransport::with_tls(tls));
-    Ok(rust_micro::client::Client::new(
-        registry,
-        std::sync::Arc::new(rust_micro::selector::RandomSelector),
-        transport,
-    )
-    .with_options(options))
 }

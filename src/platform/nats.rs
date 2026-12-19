@@ -1,4 +1,8 @@
 //! Shared NATS JetStream helpers for event-consuming services.
+//!
+//! Event transport stays on JetStream rather than going through rust-micro's
+//! generic broker: the broker is core NATS pub/sub and cannot express durable
+//! consumers, stream delivery metadata, or ack/nak/term semantics.
 
 use std::time::Duration;
 

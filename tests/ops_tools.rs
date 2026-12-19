@@ -22,6 +22,7 @@ use micro_payments_rs::{
         errors::AppError,
         http,
         metrics::{self, CounterVec, HistogramVec},
+        micro,
         mtls::{self, Ca, PeerAddr},
         request_context, runtime,
         telemetry::{self, SpanContext},
@@ -622,16 +623,18 @@ async fn grpc_mtls_transport_passes_peer_and_enforces_authorizer() {
         ..Default::default()
     };
     let authorizer = mtls::grpc_authorizer(&[("WalletService", &["gateway"])]);
+    let registry = Arc::new(MemoryRegistry::new());
+    let config = rust_micro::cmd::Config {
+        server_address: "127.0.0.1:0".to_owned(),
+        ..Default::default()
+    };
     let service = MicroService::builder()
         .name("wallet-mtls-test")
-        .registry(Arc::new(MemoryRegistry::new()))
+        .registry(registry.clone())
         .broker(Arc::new(MemoryBroker::new()))
         .transport(Arc::new(GrpcTransport::with_tls(server_tls)))
         .wrap_handler(authorizer)
-        .from_config(rust_micro::cmd::Config {
-            server_address: "127.0.0.1:0".to_owned(),
-            ..Default::default()
-        })
+        .from_config(config.clone())
         .build()
         .unwrap();
     service
@@ -646,12 +649,13 @@ async fn grpc_mtls_transport_passes_peer_and_enforces_authorizer() {
         )))
         .unwrap();
     service.start().await.unwrap();
-    let addr = service.server().address().unwrap();
-    let port = addr.rsplit_once(':').unwrap().1;
-    let target = format!("dns:///localhost:{port}");
 
-    let gateway =
-        runtime::micro_client_tls(&target, Duration::from_secs(3), &gateway_creds).unwrap();
+    let gateway = micro::grpc_client(
+        &config,
+        registry.clone(),
+        micro::grpc_client_transport(Some(&gateway_creds), Some("localhost")),
+        Duration::from_secs(3),
+    );
     let ctx = rust_micro::Context::new("req-1");
     let body = gateway
         .call_raw(
@@ -664,9 +668,24 @@ async fn grpc_mtls_transport_passes_peer_and_enforces_authorizer() {
         .await
         .unwrap();
     assert_eq!(&body[..], b"gateway");
+    let body = gateway
+        .call_raw(
+            &ctx,
+            "wallet-mtls-test",
+            "WalletService.CreateWallet",
+            rust_micro::bytes::Bytes::new(),
+            rust_micro::codec::CONTENT_TYPE_PROTO,
+        )
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"gateway");
 
-    let transfer =
-        runtime::micro_client_tls(&target, Duration::from_secs(3), &transfer_creds).unwrap();
+    let transfer = micro::grpc_client(
+        &config,
+        registry.clone(),
+        micro::grpc_client_transport(Some(&transfer_creds), Some("localhost")),
+        Duration::from_secs(3),
+    );
     let error = transfer
         .call_raw(
             &ctx,

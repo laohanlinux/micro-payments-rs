@@ -34,6 +34,7 @@ pub struct Service {
     address: String,
     advertise: String,
     metadata: BTreeMap<String, String>,
+    shutdown_timeout: Duration,
     bound: RwLock<Option<SocketAddr>>,
     running: AtomicBool,
     cancel: Mutex<CancellationToken>,
@@ -64,6 +65,7 @@ impl Service {
             address: "127.0.0.1:0".to_owned(),
             advertise: String::new(),
             metadata: BTreeMap::new(),
+            shutdown_timeout: Duration::from_secs(10),
             bound: RwLock::new(None),
             running: AtomicBool::new(false),
             cancel: Mutex::new(CancellationToken::new()),
@@ -103,6 +105,13 @@ impl Service {
     #[must_use]
     pub fn with_metadata(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.metadata.insert(key.into(), value.into());
+        self
+    }
+
+    /// Sets how long [`stop`](Self::stop) waits for in-flight requests.
+    #[must_use]
+    pub fn with_shutdown_timeout(mut self, timeout: Duration) -> Self {
+        self.shutdown_timeout = timeout;
         self
     }
 
@@ -157,9 +166,12 @@ impl Service {
         let router = self.router.clone();
         let serve = tokio::spawn(tracing::Instrument::instrument(
             async move {
-                let result = axum::serve(listener, router)
-                    .with_graceful_shutdown(serve_cancel.cancelled_owned())
-                    .await;
+                let result = axum::serve(
+                    listener,
+                    router.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(serve_cancel.cancelled_owned())
+                .await;
                 if let Err(err) = result {
                     tracing::error!(error = %err, "web server stopped with an error");
                 }
@@ -203,10 +215,26 @@ impl Service {
     pub async fn stop(&self) -> Result<()> {
         self.running.store(false, Ordering::SeqCst);
         self.cancel.lock().cancel();
-        let tasks = std::mem::take(&mut *self.tasks.lock());
-        for task in tasks {
-            task.abort();
-            let _ = task.await;
+        // `start` stores [serve, renew]; cancel the renewal loop immediately,
+        // then let axum's graceful shutdown finish in-flight requests.
+        let mut tasks = std::mem::take(&mut *self.tasks.lock());
+        if let Some(renew) = tasks.pop() {
+            renew.abort();
+            let _ = renew.await;
+        }
+        if let Some(mut serve) = tasks.pop() {
+            match tokio::time::timeout(self.shutdown_timeout, &mut serve).await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => tracing::warn!(error = %err, "web server task failed"),
+                Err(_) => {
+                    tracing::warn!(
+                        timeout = ?self.shutdown_timeout,
+                        "graceful shutdown timed out; closing remaining web connections"
+                    );
+                    serve.abort();
+                    let _ = serve.await;
+                }
+            }
         }
         let record = self.service_record();
         *self.bound.write() = None;

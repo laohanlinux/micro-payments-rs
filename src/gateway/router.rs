@@ -14,6 +14,7 @@ use axum::{
 };
 use redis::aio::ConnectionManager;
 use reqwest::Url;
+use rust_micro::registry::Registry;
 use tower::ServiceBuilder;
 
 use crate::{
@@ -53,6 +54,8 @@ pub struct GatewayConfig {
     pub wallet_api: Option<Url>,
     /// The wallet service, over rust-micro gRPC.
     pub wallet: Option<WalletServiceClient>,
+    /// Service discovery for the HTTP services behind the gateway.
+    pub registry: Option<Arc<dyn Registry>>,
     pub verifier: Option<Verifier>,
     /// The rate limiters' buckets.
     pub redis: Option<ConnectionManager>,
@@ -74,6 +77,7 @@ impl Default for GatewayConfig {
             webhooks: None,
             wallet_api: None,
             wallet: None,
+            registry: None,
             verifier: None,
             redis: None,
             ip_limit: 10,
@@ -103,14 +107,36 @@ pub fn new(config: GatewayConfig) -> Router {
     });
     let verifier = config.verifier.map(Arc::new);
 
-    let auth_proxy = Arc::new(Proxy::new(config.auth_url));
-    let wallet_proxy = Arc::new(Proxy::new(config.wallet_api.clone()));
-    let statement_proxy = Arc::new(Proxy::with_header_timeout(
+    let auth_proxy = Arc::new(proxy_for(
+        &config.registry,
+        "auth-web",
+        config.auth_url,
+        Duration::from_secs(10),
+    ));
+    let wallet_proxy = Arc::new(proxy_for(
+        &config.registry,
+        "wallet-web",
+        config.wallet_api.clone(),
+        Duration::from_secs(10),
+    ));
+    let statement_proxy = Arc::new(proxy_for(
+        &config.registry,
+        "wallet-web",
         config.wallet_api,
         REPORT_TIMEOUT,
     ));
-    let transfer_proxy = Arc::new(Proxy::new(config.transfers));
-    let webhook_proxy = Arc::new(Proxy::new(config.webhooks));
+    let transfer_proxy = Arc::new(proxy_for(
+        &config.registry,
+        "transfer-web",
+        config.transfers,
+        Duration::from_secs(10),
+    ));
+    let webhook_proxy = Arc::new(proxy_for(
+        &config.registry,
+        "webhook-web",
+        config.webhooks,
+        Duration::from_secs(10),
+    ));
     let wallet_api = Arc::new(WalletAPI::new(config.wallet));
 
     let public_auth = public(
@@ -207,6 +233,18 @@ pub fn new(config: GatewayConfig) -> Router {
             .layer(from_fn_with_state(cors_state, cors::middleware))
             .layer(from_fn(limit_body)),
     )
+}
+
+fn proxy_for(
+    registry: &Option<Arc<dyn Registry>>,
+    service: &str,
+    fallback: Option<Url>,
+    header_timeout: Duration,
+) -> Proxy {
+    match registry {
+        Some(registry) => Proxy::with_registry(registry.clone(), service, fallback, header_timeout),
+        None => Proxy::with_header_timeout(fallback, header_timeout),
+    }
 }
 
 fn public(router: Router, limiter: Arc<Limiter>, trust_proxy: bool, timeout: Duration) -> Router {

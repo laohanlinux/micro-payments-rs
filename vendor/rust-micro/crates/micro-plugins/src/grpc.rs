@@ -161,7 +161,10 @@ fn ensure_crypto_provider() {
 
 fn endpoint_tls(endpoint: Endpoint, options: &TlsOptions, address: &str) -> Result<Endpoint> {
     ensure_crypto_provider();
-    let domain = host_part(address).to_owned();
+    let domain = options
+        .server_name
+        .clone()
+        .unwrap_or_else(|| host_part(address).to_owned());
     let client_identity = match (
         &options.client_certificate_pem,
         &options.client_private_key_pem,
@@ -365,20 +368,15 @@ impl TransportService for GrpcService {
             .map_err(|_| Status::unavailable("transport listener closed"))?;
         tokio::spawn(tracing::Instrument::instrument(
             async move {
-                let mut first = true;
                 while let Some(message) = incoming.next().await {
                     let Ok(mut message) = message else {
                         break;
                     };
-                    if first {
-                        first = false;
-                        message.header.retain(|key, _| {
-                            !key.eq_ignore_ascii_case("peer")
-                                && !key.eq_ignore_ascii_case("micro-peer")
-                        });
-                        if let Some(peer) = &peer {
-                            message.header.insert("Peer".to_owned(), peer.clone());
-                        }
+                    message.header.retain(|key, _| {
+                        !key.eq_ignore_ascii_case("peer") && !key.eq_ignore_ascii_case("micro-peer")
+                    });
+                    if let Some(peer) = &peer {
+                        message.header.insert("Peer".to_owned(), peer.clone());
                     }
                     if in_tx.send(message).await.is_err() {
                         break;

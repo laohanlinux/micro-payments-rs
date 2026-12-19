@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     str::FromStr as _,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -24,8 +25,10 @@ use micro_payments_rs::{
         tokens::Signer,
     },
     db::{self, migrations},
-    platform::{authn::Verifier, config::Env, mtls, postgres::connect},
+    notification::{AuthRpcUsers, Users as _, is_permanent},
+    platform::{authn::Verifier, config::Env, micro, mtls, postgres::connect},
 };
+use rust_micro::{cmd::Config as MicroConfig, registry::memory::MemoryRegistry};
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -572,6 +575,49 @@ async fn the_http_api_matches_the_go_shapes() {
     let found: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(found["email"], "alice@example.com");
 
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn auth_rpc_serves_get_user_to_the_notification_client() {
+    let Some(database) = TestSchema::new("rpc").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (service, _) = service(database.pool.clone()).await;
+    let user = service.register("rpc@example.com", PASSWORD).await.unwrap();
+
+    let registry = Arc::new(MemoryRegistry::new());
+    let config = MicroConfig {
+        server_address: "127.0.0.1:0".to_owned(),
+        ..MicroConfig::default()
+    };
+    let rpc = micro::grpc_service(
+        &config,
+        "auth",
+        env!("CARGO_PKG_VERSION"),
+        "127.0.0.1:0",
+        registry.clone(),
+        micro::grpc_server_transport(None),
+        vec![micro::context_wrapper()],
+    )
+    .unwrap();
+    auth::rpc::register(rpc.server(), service).unwrap();
+    rpc.start().await.unwrap();
+
+    let client = micro::grpc_client(
+        &config,
+        registry,
+        micro::grpc_client_transport(None, None),
+        Duration::from_secs(2),
+    );
+    let users = AuthRpcUsers::new(client);
+    assert_eq!(users.email(user.id).await.unwrap(), "rpc@example.com");
+    assert!(is_permanent(
+        &users.email(Uuid::new_v4()).await.unwrap_err()
+    ));
+
+    rpc.stop().await.unwrap();
     database.cleanup().await;
 }
 

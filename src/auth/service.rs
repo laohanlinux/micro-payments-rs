@@ -15,6 +15,7 @@ use crate::{
     platform::errors::{AppError, Validation},
 };
 
+#[derive(Clone)]
 pub struct Service {
     pool: PgPool,
     signer: Signer,

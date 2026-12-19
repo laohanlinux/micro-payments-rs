@@ -10,6 +10,7 @@ pub mod http;
 pub mod idempotency;
 pub mod jobs;
 pub mod metrics;
+pub mod micro;
 pub mod mtls;
 pub mod nats;
 pub mod outbox;

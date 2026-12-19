@@ -11,11 +11,12 @@ use micro_payments_rs::{
         authn::{self, Verifier},
         config::Env,
         debug,
+        errors::AppError,
         health::{self, Probes},
         http,
         idempotency::Store as KeyStore,
         jobs::{Elector, Runner},
-        metrics, mtls, nats,
+        metrics, micro, mtls, nats,
         outbox::Relay,
         postgres, redis, runtime,
         telemetry::{self, Options},
@@ -95,6 +96,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let credentials = mtls::Config::load(&config.tls_dir)?;
     let server_config = credentials.server_config()?;
+    let micro_config = micro::config()?;
+    let registry = micro::registry(&micro_config)?;
 
     let rates = Arc::new(dev_rates(&config.env)?);
     let store = Store::new(pool.clone()).reports_on(reports.clone());
@@ -138,11 +141,28 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ("WalletService", &["gateway"]),
         ("HoldService", &["transfer"]),
     ]);
-    let micro =
-        runtime::micro_server_tls_with(SERVICE, &config.grpc_addr, &credentials, vec![authorizer])?;
-    wallet::grpc::register(micro.server(), service.clone(), keys.clone(), verifier)?;
-    micro.start().await?;
-    tracing::info!(addr = %config.grpc_addr, "grpc server listening");
+    let rpc = micro::grpc_service(
+        &micro_config,
+        SERVICE,
+        env!("CARGO_PKG_VERSION"),
+        &config.grpc_addr,
+        registry.clone(),
+        micro::grpc_server_transport(Some(&credentials)),
+        vec![authorizer],
+    )?;
+    wallet::grpc::register(
+        rpc.server(),
+        service.clone(),
+        keys.clone(),
+        verifier.clone(),
+    )?;
+    rpc.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("wallet rpc start"))?;
+    tracing::info!(
+        addr = %rpc.server().address().unwrap_or_default(),
+        "grpc server listening"
+    );
 
     let (stop_tx, stop_rx) = watch::channel(false);
 
@@ -205,25 +225,35 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let http_addr = config.http_addr.clone();
-    let drain_delay = config.drain_delay;
-    let drain_probes = probes.clone();
-    let serve_stop = stop_tx.clone();
-    let serve_result = runtime::serve(&http_addr, router, shutdown_timeout, async move {
-        runtime::shutdown_signal().await;
-        tracing::info!("shutting down gracefully");
-        drain_probes.drain(drain_delay).await;
-        let _ = serve_stop.send(true);
-    })
-    .await;
+    let web = micro::web_service(
+        "wallet-web",
+        env!("CARGO_PKG_VERSION"),
+        &config.http_addr,
+        router,
+        registry,
+    )
+    .with_shutdown_timeout(shutdown_timeout);
+    web.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("wallet web start"))?;
+    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+
+    runtime::shutdown_signal().await;
+    tracing::info!("shutting down gracefully");
+    probes.drain(config.drain_delay).await;
+    let _ = stop_tx.send(true);
+    web.stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("wallet web stop"))?;
     tracing::info!("http server stopped");
 
-    let _ = stop_tx.send(true);
     let _ = internal_task.await;
     let _ = relay_task.await;
     let _ = leader_task.await;
     let _ = cleanup_task.await;
-    let _ = micro.stop().await;
+    rpc.stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("wallet rpc stop"))?;
     tracing::info!("relay, jobs, grpc and internal servers stopped");
 
     let _ = nats_client.flush().await;
@@ -232,6 +262,5 @@ async fn run() -> Result<(), Box<dyn Error>> {
     tracing::info!("nats and database pools closed");
 
     telemetry.shutdown().await;
-    serve_result?;
     Ok(())
 }

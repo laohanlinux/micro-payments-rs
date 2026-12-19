@@ -1,7 +1,7 @@
 //! The gateway binary: the public HTTP API, with auth, rate limits, CORS, and
 //! the ops listener for probes, metrics, and debug endpoints.
 
-use std::{collections::BTreeMap, error::Error, time::Duration};
+use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use micro_payments_rs::{
     gateway::{self, GatewayConfig},
@@ -9,8 +9,9 @@ use micro_payments_rs::{
         authn::{self, Verifier},
         config::Env,
         debug,
+        errors::AppError,
         health::{self, Probes},
-        metrics, mtls, redis, runtime,
+        metrics, micro, mtls, redis, runtime,
         telemetry::{self, Options},
     },
     wallet::grpc::WalletServiceClient,
@@ -62,10 +63,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     // Redis only holds rate limits. If it is down, limits fail open.
     let redis_manager = redis::connection_manager(&config.redis_url)?;
-
-    let micro =
-        runtime::micro_client_tls(&config.wallet_addr, Duration::from_secs(5), &credentials)?;
-    let wallet_client = WalletServiceClient::new(micro, "wallet");
+    let micro_config = micro::config()?;
+    let registry = micro::registry(&micro_config)?;
+    let client_registry = Arc::new(micro::FallbackRegistry::new(
+        registry.clone(),
+        [("wallet".to_owned(), config.wallet_addr.clone())],
+    ));
+    let micro_client = micro::grpc_client(
+        &micro_config,
+        client_registry,
+        micro::grpc_client_transport(Some(&credentials), Some("wallet")),
+        Duration::from_secs(5),
+    );
+    let wallet_client = WalletServiceClient::new(micro_client, "wallet");
 
     let router = metrics::instrument(gateway::new(GatewayConfig {
         auth_url: Some(config.auth_url.clone()),
@@ -73,6 +83,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         webhooks: Some(config.webhook_url.clone()),
         wallet_api: Some(config.wallet_url.clone()),
         wallet: Some(wallet_client),
+        registry: Some(registry.clone()),
         verifier: Some(verifier),
         redis: Some(redis_manager),
         ip_limit: config.ip_limit,
@@ -96,21 +107,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let shutdown_timeout = config.shutdown_timeout;
-    let metrics_addr = config.metrics_addr.clone();
-    let ops_plain_router = ops_router.clone();
-    let ops_stop = stop_rx.clone();
-    let ops_task = tokio::spawn(async move {
-        if let Err(error) = runtime::serve(
-            &metrics_addr,
-            ops_plain_router,
-            shutdown_timeout,
-            runtime::wait_for_shutdown(ops_stop),
-        )
+    let ops_web = micro::web_service(
+        "gateway-ops",
+        env!("CARGO_PKG_VERSION"),
+        &config.metrics_addr,
+        ops_router.clone(),
+        registry.clone(),
+    )
+    .with_shutdown_timeout(shutdown_timeout);
+    ops_web
+        .start()
         .await
-        {
-            tracing::error!(%error, "metrics server failed");
-        }
-    });
+        .map_err(|error| AppError::internal(error).context("gateway ops start"))?;
+    tracing::info!(addr = %ops_web.address().unwrap_or_default(), "metrics server listening");
 
     let internal_addr = config.internal_addr.clone();
     let internal_router = ops_router;
@@ -129,23 +138,33 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let http_addr = config.http_addr.clone();
-    let drain_delay = config.drain_delay;
-    let drain_probes = probes.clone();
-    let serve_stop = stop_tx.clone();
-    let serve_result = runtime::serve(&http_addr, router, shutdown_timeout, async move {
-        runtime::shutdown_signal().await;
-        tracing::info!("shutting down gracefully");
-        drain_probes.drain(drain_delay).await;
-        let _ = serve_stop.send(true);
-    })
-    .await;
+    let web = micro::web_service(
+        SERVICE,
+        env!("CARGO_PKG_VERSION"),
+        &config.http_addr,
+        router,
+        registry,
+    )
+    .with_shutdown_timeout(shutdown_timeout);
+    web.start()
+        .await
+        .map_err(|error| AppError::internal(error).context("gateway web start"))?;
+    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+
+    runtime::shutdown_signal().await;
+    tracing::info!("shutting down gracefully");
+    probes.drain(config.drain_delay).await;
     let _ = stop_tx.send(true);
-    let _ = ops_task.await;
+    web.stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("gateway web stop"))?;
+    ops_web
+        .stop()
+        .await
+        .map_err(|error| AppError::internal(error).context("gateway ops stop"))?;
     let _ = internal_task.await;
     tracing::info!("server stopped");
 
     telemetry.shutdown().await;
-    serve_result?;
     Ok(())
 }
