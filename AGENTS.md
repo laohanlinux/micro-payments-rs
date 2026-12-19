@@ -64,6 +64,7 @@ micro describe gateway --json
 
 ## Rules
 
+- Never commit directly to `main`; create a feature branch for changes.
 - Return `rust_micro::errors::Error` values instead of panicking in handlers.
 - Do not edit build output or generated files.
 - Prefer the `memory` registry/transport and `127.0.0.1:0` in tests so they do
