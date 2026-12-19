@@ -1,0 +1,19 @@
+[package]
+name = "notification"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-nats.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+payments-shared.workspace = true
+rand.workspace = true
+rust-micro.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

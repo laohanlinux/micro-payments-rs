@@ -1,0 +1,92 @@
+//! A record of sensitive actions in the service's own `audit_log` table.
+
+use serde_json::Value;
+use sqlx::PgExecutor;
+
+use payments_shared::platform::{errors::AppError, request_context};
+
+/// One sensitive action.
+#[derive(Debug, Clone)]
+pub struct Event {
+    /// Who: a user's ID.
+    pub actor: String,
+    /// What, like `transfer.approve`.
+    pub action: String,
+    /// To what: a transfer's ID, say.
+    pub target: String,
+    /// Anything else worth keeping, as JSON.
+    pub details: Value,
+    /// From where: the service that called us.
+    pub client: String,
+    pub request_id: String,
+    pub trace_id: String,
+}
+
+impl Event {
+    pub fn new(
+        actor: impl Into<String>,
+        action: impl Into<String>,
+        target: impl Into<String>,
+        details: Value,
+    ) -> Self {
+        Self {
+            actor: actor.into(),
+            action: action.into(),
+            target: target.into(),
+            details,
+            client: String::new(),
+            request_id: String::new(),
+            trace_id: String::new(),
+        }
+    }
+}
+
+/// Adds `event` to the audit log in the transaction that does the action, so
+/// the action and its record commit together, or not at all.
+pub async fn record<'e, E>(executor: E, event: Event) -> Result<(), AppError>
+where
+    E: PgExecutor<'e>,
+{
+    let action = event.action.clone();
+    let current = request_context::current();
+    let client = if event.client.is_empty() {
+        current
+            .as_ref()
+            .map(|context| context.peer.clone())
+            .unwrap_or_default()
+    } else {
+        event.client
+    };
+    let request_id = if event.request_id.is_empty() {
+        current
+            .as_ref()
+            .map(|context| context.request_id.clone())
+            .unwrap_or_default()
+    } else {
+        event.request_id
+    };
+    let trace_id = if event.trace_id.is_empty() {
+        current
+            .as_ref()
+            .and_then(|context| context.trace.as_ref())
+            .map(|trace| trace.trace_id_hex())
+            .unwrap_or_default()
+    } else {
+        event.trace_id
+    };
+    sqlx::query(
+        "INSERT INTO audit_log (actor, action, target, details, client, request_id, trace_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(event.actor)
+    .bind(event.action)
+    .bind(event.target)
+    .bind(event.details)
+    .bind(client)
+    .bind(request_id)
+    .bind(trace_id)
+    .execute(executor)
+    .await
+    .map_err(|error| AppError::internal(error).context(format!("audit {action}")))?;
+    Ok(())
+}

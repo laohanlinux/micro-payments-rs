@@ -1,0 +1,34 @@
+# 后台管理前端
+
+内部运营和风控使用的 React + TypeScript + Vite 单页应用。页面包括登录、转账审核队列（批准/拒绝并填写原因）和用户角色管理（邮箱搜索、授予/撤销 `admin` / `reviewer`）。页面通过同源 `/api` 调用 `services/admin`。
+
+## 开发
+
+```bash
+npm ci
+npm run dev
+```
+
+开发服务器默认监听 `http://localhost:5173`，并将 `/api` 代理到 `http://127.0.0.1:8090`。本地启动后有角色账号即可登录；首个管理员可用：
+
+```bash
+cargo run -p auth -- --set-roles admin@example.com admin
+```
+
+## 检查与构建
+
+```bash
+npm run typecheck
+npm run test
+npm run build
+```
+
+生产构建输出到 `dist/`；由 `services/admin` 通过 `ADMIN_WEB_DIR`（默认 `web/admin/dist`）同源托管，并对非 `/api` 的 GET 路由回退到 `index.html`。部署前需先执行 `npm ci && npm run build`，并确认浏览器访问的来源与 `ADMIN_PUBLIC_ORIGIN` 一致。
+
+## 结构
+
+- `src/api.ts`、`src/types.ts`：同源请求、CSRF 头、401 单次刷新重试、403 刷新会话并通知界面权限变化、跨标签页刷新锁、统一错误模型。浏览器不支持 Web Locks 时，刷新锁退化为页面内 single-flight；多标签页同时刷新仍可能触发 refresh token 复用保护并需要重新登录。
+- `src/App.tsx`：会话加载、路由和按角色导航。
+- `src/components/AppShell.tsx`、`Modal.tsx`：页面外壳和弹窗。
+- `src/pages/Login.tsx`、`Reviews.tsx`、`Users.tsx`：登录、转账审核、用户角色页面。
+- `src/*.test.ts(x)`、`src/pages/*.test.tsx`：API 客户端、会话外壳和页面交互测试。

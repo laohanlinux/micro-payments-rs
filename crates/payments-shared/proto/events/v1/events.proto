@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+// Version 1 of the event contracts published to NATS JetStream. Events travel
+// as JSON in the existing wire format; these messages define the envelope
+// metadata and payload schemas, and the JSON codec preserves the field names
+// and value encodings of that wire format.
+package events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// EventMetadata is the common header of every event. On the wire, event_type
+// is serialized as the JSON key `type`.
+message EventMetadata {
+  string id = 1;
+  string event_type = 2;
+  string aggregate_id = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}
+
+// Transfer is the payload of transfer.completed.v1, transfer.failed.v1, and
+// transfer.review_required.v1.
+message Transfer {
+  string id = 1;
+  string user_id = 2;
+  string from_wallet_id = 3;
+  string to_wallet_id = 4;
+  int64 amount = 5;
+  string currency = 6;
+  string state = 7;
+  // Omitted on the wire when empty.
+  string failure_reason = 8;
+}
+
+// Wallet is the wallet summary embedded in wallet events.
+message Wallet {
+  string id = 1;
+  string owner_id = 2;
+  string currency = 3;
+}
+
+// Deposit is the payload of wallet.deposit.completed.v1.
+message Deposit {
+  string transaction_id = 1;
+  Wallet wallet = 2;
+  int64 amount = 3;
+}
+
+// WalletTransfer is the payload of wallet.transfer.completed.v1.
+message WalletTransfer {
+  string transaction_id = 1;
+  Wallet from = 2;
+  Wallet to = 3;
+  int64 amount = 4;
+}
+
+// Conversion is the payload of wallet.conversion.completed.v1.
+message Conversion {
+  string transaction_id = 1;
+  string quote_id = 2;
+  Wallet from = 3;
+  Wallet to = 4;
+  int64 sold = 5;
+  int64 fee = 6;
+  int64 bought = 7;
+  // The exact decimal rate, serialized as a JSON string.
+  string rate = 8;
+}

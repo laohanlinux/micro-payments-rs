@@ -1,0 +1,52 @@
+[package]
+name = "payments-shared"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rust-micro.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+num-bigint.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+axum.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+http.workspace = true
+jsonwebtoken.workspace = true
+serde_path_to_error.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+console-subscriber.workspace = true
+console-api.workspace = true
+pprof.workspace = true
+flate2.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+async-nats.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+redis.workspace = true
+tower.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pemfile.workspace = true
+rcgen.workspace = true
+x509-parser.workspace = true
+time.workspace = true
+
+[build-dependencies]
+micro-build.workspace = true
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
+http-body-util.workspace = true
+tower = { workspace = true, features = ["util"] }
