@@ -22,9 +22,18 @@ use base64::Engine as _;
 use chrono::Utc;
 use http_body_util::BodyExt;
 use micro_payments_rs::{
-    auth::tokens::Signer,
+    auth::{
+        grpc::{AuthServiceClient, pb},
+        service::invalid_credentials,
+        tokens::Signer,
+    },
     gateway::{self, GatewayConfig, Limiter, from_rpc, ratelimit},
     platform::{authn::Verifier, config::Env, errors::AppError},
+    proto::generated::services::{AuthServiceService, register_auth_service},
+};
+use rust_micro::{
+    broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
+    service::Service as MicroService, transport::memory::MemoryTransport,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -48,7 +57,7 @@ fn config_has_the_go_defaults() {
     assert_eq!(config.user_limit, 120);
     assert_eq!(config.origins, ["http://localhost:5173"]);
     assert!(!config.trust_proxy);
-    assert_eq!(config.auth_url.as_str(), "http://localhost:8082/");
+    assert_eq!(config.auth_addr, "dns:///localhost:9082");
     assert_eq!(config.transfer_url.as_str(), "http://localhost:8083/");
     assert_eq!(config.webhook_url.as_str(), "http://localhost:8085/");
     assert_eq!(config.wallet_url.as_str(), "http://localhost:8081/");
@@ -65,7 +74,6 @@ fn config_reports_every_invalid_value() {
         ),
         ("GATEWAY_IP_LIMIT".to_owned(), "0".to_owned()),
         ("GATEWAY_USER_LIMIT".to_owned(), "-1".to_owned()),
-        ("GATEWAY_AUTH_URL".to_owned(), "not a url".to_owned()),
         ("LOG_LEVEL".to_owned(), "verbose".to_owned()),
     ]);
     let mut env = Env::new(|key: &str| vars.get(key).cloned());
@@ -74,11 +82,7 @@ fn config_reports_every_invalid_value() {
         Err(error) => error,
     };
     let message = error.to_string();
-    for key in [
-        "GATEWAY_IP_LIMIT, GATEWAY_USER_LIMIT:",
-        "GATEWAY_AUTH_URL:",
-        "LOG_LEVEL:",
-    ] {
+    for key in ["GATEWAY_IP_LIMIT, GATEWAY_USER_LIMIT:", "LOG_LEVEL:"] {
         assert!(message.contains(key), "{message:?} misses {key}");
     }
 }
@@ -344,7 +348,7 @@ async fn read_body(response: Response) -> Value {
 #[tokio::test]
 async fn proxy_forwards_request_id_and_client_address() {
     let upstream = Router::new().route(
-        "/v1/auth/login",
+        "/v1/wallets/abc/entries",
         any(|headers: axum::http::HeaderMap| async move {
             let request_id = headers
                 .get("x-request-id")
@@ -371,13 +375,16 @@ async fn proxy_forwards_request_id_and_client_address() {
         axum::serve(listener, upstream).await.unwrap();
     });
     let gateway = gateway::new(GatewayConfig {
-        auth_url: Some(format!("http://{addr}").parse().unwrap()),
+        wallet_api: Some(format!("http://{addr}").parse().unwrap()),
+        verifier: Some(verifier()),
         ..Default::default()
     });
+    let auth_token = token(Uuid::new_v4());
 
     let mut request = Request::builder()
-        .method("POST")
-        .uri("/v1/auth/login")
+        .method("GET")
+        .uri("/v1/wallets/abc/entries")
+        .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
         .header("x-request-id", "req-42")
         .header("x-forwarded-for", "6.6.6.6")
         .body(Body::empty())
@@ -481,6 +488,243 @@ async fn proxy_requires_auth_on_private_routes_and_limits_bodies() {
     );
 
     server.abort();
+}
+
+struct FakeAuth;
+
+fn auth_error(error: AppError) -> rust_micro::Error {
+    error.to_micro_error("auth")
+}
+
+fn fake_tokens(seed: &str) -> pb::Tokens {
+    pb::Tokens {
+        access_token: format!("access-{seed}"),
+        expires_in: 900,
+        refresh_token: format!("refresh-{seed}"),
+    }
+}
+
+fn fake_user(email: String) -> pb::User {
+    pb::User {
+        id: Uuid::new_v4().to_string(),
+        email,
+        created_at: Some(prost_types::Timestamp {
+            seconds: 1_700_000_000,
+            nanos: 0,
+        }),
+    }
+}
+
+#[rust_micro::async_trait]
+impl AuthServiceService for FakeAuth {
+    async fn register(
+        &self,
+        _ctx: rust_micro::Context,
+        request: pb::RegisterRequest,
+    ) -> rust_micro::Result<pb::RegisterResponse> {
+        if request.email == "taken@example.com" {
+            return Err(auth_error(
+                AppError::conflict().detail("email already registered"),
+            ));
+        }
+        Ok(pb::RegisterResponse {
+            user: Some(fake_user(request.email)),
+        })
+    }
+
+    async fn login(
+        &self,
+        _ctx: rust_micro::Context,
+        request: pb::LoginRequest,
+    ) -> rust_micro::Result<pb::LoginResponse> {
+        if request.email == "bad@example.com" {
+            return Err(auth_error(invalid_credentials()));
+        }
+        Ok(pb::LoginResponse {
+            tokens: Some(fake_tokens("login")),
+        })
+    }
+
+    async fn refresh(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::RefreshRequest,
+    ) -> rust_micro::Result<pb::RefreshResponse> {
+        Ok(pb::RefreshResponse {
+            tokens: Some(fake_tokens("refresh")),
+        })
+    }
+
+    async fn logout(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::LogoutRequest,
+    ) -> rust_micro::Result<pb::LogoutResponse> {
+        Ok(pb::LogoutResponse {})
+    }
+
+    async fn me(
+        &self,
+        ctx: rust_micro::Context,
+        _request: pb::MeRequest,
+    ) -> rust_micro::Result<pb::MeResponse> {
+        let header = ctx.value("authorization").unwrap_or("").to_owned();
+        if header.is_empty() {
+            return Err(auth_error(
+                micro_payments_rs::platform::authn::missing_token(),
+            ));
+        }
+        Ok(pb::MeResponse {
+            user: Some(fake_user(header)),
+        })
+    }
+}
+
+#[tokio::test]
+async fn gateway_auth_routes_translate_rust_micro_grpc() {
+    let rpc = MicroService::builder()
+        .name("auth")
+        .registry(Arc::new(MemoryRegistry::new()))
+        .transport(Arc::new(MemoryTransport::new()))
+        .broker(Arc::new(MemoryBroker::new()))
+        .from_config(MicroConfig {
+            server_address: "127.0.0.1:0".to_owned(),
+            ..MicroConfig::default()
+        })
+        .build()
+        .unwrap();
+    register_auth_service(rpc.server(), Arc::new(FakeAuth)).unwrap();
+    rpc.start().await.unwrap();
+    let client = AuthServiceClient::new(rpc.client().clone(), "auth");
+    let gateway = gateway::new(GatewayConfig {
+        auth: Some(client),
+        verifier: Some(verifier()),
+        ..Default::default()
+    });
+
+    let registered = gateway
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"email": "alice@example.com", "password": "correct horse battery staple"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), StatusCode::CREATED);
+    let body = read_body(registered).await;
+    assert_eq!(body["email"], "alice@example.com");
+    assert_eq!(body["created_at"], "2023-11-14T22:13:20Z");
+
+    let taken = gateway
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"email": "taken@example.com", "password": "correct horse battery staple"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(taken.status(), StatusCode::CONFLICT);
+    assert_eq!(read_body(taken).await["error"]["code"], "conflict");
+
+    let login = gateway
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"email": "alice@example.com", "password": "correct horse battery staple"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    assert_eq!(
+        login.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    let body = read_body(login).await;
+    assert_eq!(body["access_token"], "access-login");
+    assert_eq!(body["refresh_token"], "refresh-login");
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["expires_in"], 900);
+
+    let bad_login = gateway
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"email": "bad@example.com", "password": "wrong"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_login.status(), StatusCode::UNAUTHORIZED);
+    let body = read_body(bad_login).await;
+    assert_eq!(body["error"]["code"], "unauthenticated");
+
+    let refreshed = gateway
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/refresh")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"refresh_token": "refresh-login"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    assert_eq!(
+        refreshed.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    assert_eq!(read_body(refreshed).await["access_token"], "access-refresh");
+
+    let auth_token = token(Uuid::new_v4());
+    let me = gateway
+        .clone()
+        .oneshot(
+            Request::get("/v1/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+    assert_eq!(read_body(me).await["email"], format!("Bearer {auth_token}"));
+
+    let logout = gateway
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/logout")
+                .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"refresh_token": "refresh-login"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+
+    rpc.stop().await.unwrap();
 }
 
 #[allow(dead_code)]

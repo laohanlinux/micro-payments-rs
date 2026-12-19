@@ -2,7 +2,7 @@
 //! refresh-token families.
 
 pub mod config;
-pub mod http;
+pub mod grpc;
 pub mod password;
 pub mod rpc;
 pub mod service;

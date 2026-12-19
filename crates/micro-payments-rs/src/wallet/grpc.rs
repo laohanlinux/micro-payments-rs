@@ -24,18 +24,13 @@ use crate::{
     },
 };
 
-#[allow(dead_code, unused_imports, clippy::all)]
-mod generated {
-    include!(concat!(env!("OUT_DIR"), "/rust_micro.rs"));
-}
-
-pub use generated::services::{HoldServiceClient, WalletServiceClient};
+pub use crate::proto::generated::services::{HoldServiceClient, WalletServiceClient};
 
 pub mod pb {
-    pub use super::generated::wallet::v1::*;
+    pub use crate::proto::generated::wallet::v1::*;
 }
 
-use generated::services::{
+use crate::proto::generated::services::{
     HoldServiceService, WalletServiceService, register_hold_service, register_wallet_service,
 };
 

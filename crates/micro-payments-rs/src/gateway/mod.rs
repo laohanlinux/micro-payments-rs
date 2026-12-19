@@ -1,5 +1,6 @@
 //! Gateway service: the payments API's front door.
 
+pub mod auth;
 pub mod config;
 pub mod cors;
 pub mod errors;

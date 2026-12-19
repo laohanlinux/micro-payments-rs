@@ -6,6 +6,7 @@ mod service;
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use micro_payments_rs::{
+    auth::grpc::AuthServiceClient,
     gateway::{self, GatewayConfig},
     platform::{
         authn::{self, Verifier},
@@ -67,18 +68,32 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let registry = micro::registry(&micro_config)?;
     let client_registry = Arc::new(micro::FallbackRegistry::new(
         registry.clone(),
-        [("wallet".to_owned(), config.wallet_addr.clone())],
+        [
+            ("wallet".to_owned(), config.wallet_addr.clone()),
+            ("auth".to_owned(), config.auth_addr.clone()),
+        ],
     ));
-    let micro_client = micro::grpc_client(
-        &micro_config,
-        client_registry,
-        micro::grpc_client_transport(Some(&credentials), Some("wallet")),
-        Duration::from_secs(5),
+    let wallet_client = WalletServiceClient::new(
+        micro::grpc_client(
+            &micro_config,
+            client_registry.clone(),
+            micro::grpc_client_transport(Some(&credentials), Some("wallet")),
+            Duration::from_secs(5),
+        ),
+        "wallet",
     );
-    let wallet_client = WalletServiceClient::new(micro_client, "wallet");
+    let auth_client = AuthServiceClient::new(
+        micro::grpc_client(
+            &micro_config,
+            client_registry,
+            micro::grpc_client_transport(Some(&credentials), Some("auth")),
+            Duration::from_secs(5),
+        ),
+        "auth",
+    );
 
     let router = metrics::instrument(gateway::new(GatewayConfig {
-        auth_url: Some(config.auth_url.clone()),
+        auth: Some(auth_client),
         transfers: Some(config.transfer_url.clone()),
         webhooks: Some(config.webhook_url.clone()),
         wallet_api: Some(config.wallet_url.clone()),

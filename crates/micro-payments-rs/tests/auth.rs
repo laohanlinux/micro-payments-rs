@@ -20,15 +20,20 @@ use micro_payments_rs::{
     auth::{
         self,
         config::{self, LogFormat},
-        http as auth_http, password,
+        grpc::AuthServiceClient,
+        password,
         service::{Service, invalid_credentials, invalid_refresh_token},
         tokens::Signer,
     },
     db::{self, migrations},
+    gateway::{self, GatewayConfig},
     notification::{AuthRpcUsers, Users as _, is_permanent},
     platform::{authn::Verifier, config::Env, micro, postgres::connect},
 };
-use rust_micro::{cmd::Config as MicroConfig, registry::memory::MemoryRegistry};
+use rust_micro::{
+    broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
+    service::Service as MicroService, transport::memory::MemoryTransport,
+};
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -167,7 +172,8 @@ fn config_has_the_go_defaults() {
 
     assert_eq!(config.env, "development");
     assert_eq!(config.http_addr, ":8082");
-    assert_eq!(config.internal_addr, ":9082");
+    assert_eq!(config.grpc_addr, ":9082");
+    assert_eq!(config.internal_addr, ":9092");
     assert_eq!(config.access_ttl, Duration::from_secs(15 * 60));
     assert_eq!(config.refresh_ttl, Duration::from_secs(30 * 24 * 60 * 60));
     assert_eq!(config.db_max_conns, 10);
@@ -449,7 +455,25 @@ async fn the_http_api_matches_the_go_shapes() {
         return;
     };
     let (service, verifier) = service(database.pool.clone()).await;
-    let app: Router = auth_http::router(service, verifier);
+    let rpc = MicroService::builder()
+        .name("auth")
+        .registry(Arc::new(MemoryRegistry::new()))
+        .transport(Arc::new(MemoryTransport::new()))
+        .broker(Arc::new(MemoryBroker::new()))
+        .from_config(MicroConfig {
+            server_address: "127.0.0.1:0".to_owned(),
+            ..MicroConfig::default()
+        })
+        .build()
+        .unwrap();
+    auth::grpc::register(rpc.server(), service, verifier.clone()).unwrap();
+    rpc.start().await.unwrap();
+    let auth = AuthServiceClient::new(rpc.client().clone(), "auth");
+    let app: Router = gateway::new(GatewayConfig {
+        auth: Some(auth),
+        verifier: Some(verifier),
+        ..Default::default()
+    });
 
     let register = app
         .clone()
@@ -540,6 +564,7 @@ async fn the_http_api_matches_the_go_shapes() {
         .clone()
         .oneshot(
             Request::post("/v1/auth/logout")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     serde_json::json!({"refresh_token": rotated_refresh}).to_string(),
@@ -550,6 +575,7 @@ async fn the_http_api_matches_the_go_shapes() {
         .unwrap();
     assert_eq!(logout.status(), StatusCode::NO_CONTENT);
 
+    rpc.stop().await.unwrap();
     database.cleanup().await;
 }
 

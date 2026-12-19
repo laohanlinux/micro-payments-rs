@@ -79,17 +79,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
         health::postgres_check(pool.clone()),
     )]));
     let router = metrics::instrument(http::observability(
-        auth::http::router(service.clone(), verifier)
-            .merge(probes.clone().router())
-            .merge(metrics::router()),
+        probes.clone().router().merge(metrics::router()),
     ));
 
-    // rust-micro gRPC server for internal callers, over mTLS.
+    // rust-micro gRPC server for the gateway and notification, over mTLS.
     let rpc = service::rpc(
         &micro_config,
+        &config.grpc_addr,
         registry.clone(),
         micro::grpc_server_transport(Some(&credentials)),
         service,
+        verifier,
     )?;
     rpc.start().await.map_err(|error| {
         micro_payments_rs::platform::errors::AppError::internal(error).context("auth rpc start")
@@ -117,19 +117,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let web = service::web(&config.http_addr, router, registry, shutdown_timeout);
-    web.start().await.map_err(|error| {
-        micro_payments_rs::platform::errors::AppError::internal(error).context("auth web start")
+    let ops = service::ops(&config.http_addr, router, registry, shutdown_timeout);
+    ops.start().await.map_err(|error| {
+        micro_payments_rs::platform::errors::AppError::internal(error).context("auth ops start")
     })?;
-    tracing::info!(addr = %web.address().unwrap_or_default(), "listening");
+    tracing::info!(addr = %ops.address().unwrap_or_default(), "listening");
 
     runtime::shutdown_signal().await;
     tracing::info!("shutting down gracefully");
     probes.drain(config.drain_delay).await;
     let _ = stop_tx.send(true);
     let _ = internal_task.await;
-    web.stop().await.map_err(|error| {
-        micro_payments_rs::platform::errors::AppError::internal(error).context("auth web stop")
+    ops.stop().await.map_err(|error| {
+        micro_payments_rs::platform::errors::AppError::internal(error).context("auth ops stop")
     })?;
     rpc.stop().await.map_err(|error| {
         micro_payments_rs::platform::errors::AppError::internal(error).context("auth rpc stop")

@@ -24,7 +24,7 @@ pub struct Config {
     pub user_limit: i64,
     pub origins: Vec<String>,
     pub trust_proxy: bool,
-    pub auth_url: Url,
+    pub auth_addr: String,
     pub transfer_url: Url,
     pub webhook_url: Url,
     pub wallet_url: Url,
@@ -86,11 +86,7 @@ pub fn load<F: Fn(&str) -> Option<String>>(env: &mut Env<F>) -> Result<Config, C
         user_limit,
         origins,
         trust_proxy: env.bool("GATEWAY_TRUST_PROXY", false),
-        auth_url: env.parse(
-            "GATEWAY_AUTH_URL",
-            default_url("http://localhost:8082"),
-            parse_url,
-        ),
+        auth_addr: env.string("GATEWAY_AUTH_ADDR", "dns:///localhost:9082"),
         transfer_url: env.parse(
             "GATEWAY_TRANSFER_URL",
             default_url("http://localhost:8083"),

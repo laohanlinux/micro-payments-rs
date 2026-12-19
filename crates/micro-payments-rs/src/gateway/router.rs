@@ -18,7 +18,9 @@ use rust_micro::registry::Registry;
 use tower::ServiceBuilder;
 
 use crate::{
+    auth::grpc::AuthServiceClient,
     gateway::{
+        auth::{self, AuthAPI},
         cors::{self, CorsState},
         errors::upstream_timeout,
         proxy::{self, Proxy},
@@ -44,8 +46,8 @@ pub const REPORT_TIMEOUT: Duration = Duration::from_secs(60);
 /// What the gateway needs: services, token checks, and limits.
 #[derive(Clone)]
 pub struct GatewayConfig {
-    /// The auth service, over HTTP.
-    pub auth_url: Option<Url>,
+    /// The auth service, over rust-micro gRPC.
+    pub auth: Option<AuthServiceClient>,
     /// The transfer service, over HTTP.
     pub transfers: Option<Url>,
     /// The webhook service, over HTTP.
@@ -72,7 +74,7 @@ pub struct GatewayConfig {
 impl Default for GatewayConfig {
     fn default() -> Self {
         Self {
-            auth_url: None,
+            auth: None,
             transfers: None,
             webhooks: None,
             wallet_api: None,
@@ -107,12 +109,7 @@ pub fn new(config: GatewayConfig) -> Router {
     });
     let verifier = config.verifier.map(Arc::new);
 
-    let auth_proxy = Arc::new(proxy_for(
-        &config.registry,
-        "auth-web",
-        config.auth_url,
-        Duration::from_secs(10),
-    ));
+    let auth_api = Arc::new(AuthAPI::new(config.auth));
     let wallet_proxy = Arc::new(proxy_for(
         &config.registry,
         "wallet-web",
@@ -141,18 +138,19 @@ pub fn new(config: GatewayConfig) -> Router {
 
     let public_auth = public(
         Router::new()
-            .route("/v1/auth/register", post(proxy::handler))
-            .route("/v1/auth/login", post(proxy::handler))
-            .route("/v1/auth/refresh", post(proxy::handler))
-            .with_state(auth_proxy.clone()),
+            .route("/v1/auth/register", post(auth::register))
+            .route("/v1/auth/login", post(auth::login))
+            .route("/v1/auth/refresh", post(auth::refresh))
+            .with_state(auth_api.clone()),
         ip_limiter.clone(),
         config.trust_proxy,
         AUTH_TIMEOUT,
     );
     let private_auth = private(
         Router::new()
-            .route("/v1/auth/{*rest}", any(proxy::handler))
-            .with_state(auth_proxy),
+            .route("/v1/auth/me", get(auth::me))
+            .route("/v1/auth/logout", post(auth::logout))
+            .with_state(auth_api),
         verifier.clone(),
         user_limiter.clone(),
         AUTH_TIMEOUT,
