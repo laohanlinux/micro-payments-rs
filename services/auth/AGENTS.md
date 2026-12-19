@@ -28,8 +28,8 @@ and `Auth.GetUser` from the `notification` service only.
 
 ## Structure
 
-- `src/handler` maps rust-micro RPCs to the domain: `auth_service.rs` holds
-  `AuthService` with one file per gRPC method under `auth_service/`, and
+- `src/handler` maps rust-micro RPCs to the domain: `auth_service.rs`
+  implements `AuthService` and registers its generated handlers, and
   `get_user.rs` holds `Auth.GetUser`.
 - `src/domain` holds users, token signing and rotation (`tokens`), and
   password hashing.

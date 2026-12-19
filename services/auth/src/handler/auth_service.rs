@@ -1,11 +1,5 @@
 //! `auth.v1.AuthService` gRPC handler: maps each RPC method to the domain.
 
-mod login;
-mod logout;
-mod me;
-mod refresh;
-mod register;
-
 use std::sync::Arc;
 
 use micro_payments_rs::{
@@ -49,21 +43,11 @@ pub fn register(
     )
 }
 
-impl AuthServiceHandler {
-    pub(crate) fn service(&self) -> &Service {
-        &self.service
-    }
-
-    pub(crate) fn verifier(&self) -> &Verifier {
-        &self.verifier
-    }
-}
-
-pub(crate) fn micro(error: AppError) -> rust_micro::Error {
+fn micro(error: AppError) -> rust_micro::Error {
     micro::app_error(error, "auth")
 }
 
-pub(crate) fn caller(ctx: &Context, verifier: &Verifier) -> Result<Uuid, rust_micro::Error> {
+fn caller(ctx: &Context, verifier: &Verifier) -> Result<Uuid, rust_micro::Error> {
     let value = ctx.value("authorization").unwrap_or("");
     let token = authn::bearer(value);
     if token.is_empty() {
@@ -79,7 +63,7 @@ fn timestamp(value: chrono::DateTime<chrono::Utc>) -> Timestamp {
     }
 }
 
-pub(crate) fn user_pb(user: User) -> pb::User {
+fn user_pb(user: User) -> pb::User {
     pb::User {
         id: user.id.to_string(),
         email: user.email,
@@ -87,7 +71,7 @@ pub(crate) fn user_pb(user: User) -> pb::User {
     }
 }
 
-pub(crate) fn tokens_pb(tokens: Tokens) -> pb::Tokens {
+fn tokens_pb(tokens: Tokens) -> pb::Tokens {
     pb::Tokens {
         access_token: tokens.access,
         expires_in: tokens.expires_in.as_secs() as i64,
@@ -99,37 +83,70 @@ pub(crate) fn tokens_pb(tokens: Tokens) -> pb::Tokens {
 impl AuthServiceService for AuthServiceHandler {
     async fn register(
         &self,
-        ctx: Context,
+        _ctx: Context,
         request: pb::RegisterRequest,
     ) -> rust_micro::Result<pb::RegisterResponse> {
-        self::register::handle(self, ctx, request).await
+        let user = self
+            .service
+            .register(&request.email, &request.password)
+            .await
+            .map_err(micro)?;
+        Ok(pb::RegisterResponse {
+            user: Some(user_pb(user)),
+        })
     }
 
     async fn login(
         &self,
-        ctx: Context,
+        _ctx: Context,
         request: pb::LoginRequest,
     ) -> rust_micro::Result<pb::LoginResponse> {
-        self::login::handle(self, ctx, request).await
+        let tokens = self
+            .service
+            .login(&request.email, &request.password)
+            .await
+            .map_err(micro)?;
+        Ok(pb::LoginResponse {
+            tokens: Some(tokens_pb(tokens)),
+        })
     }
 
     async fn refresh(
         &self,
-        ctx: Context,
+        _ctx: Context,
         request: pb::RefreshRequest,
     ) -> rust_micro::Result<pb::RefreshResponse> {
-        self::refresh::handle(self, ctx, request).await
+        let tokens = self
+            .service
+            .refresh(&request.refresh_token)
+            .await
+            .map_err(micro)?;
+        Ok(pb::RefreshResponse {
+            tokens: Some(tokens_pb(tokens)),
+        })
     }
 
     async fn logout(
         &self,
-        ctx: Context,
+        _ctx: Context,
         request: pb::LogoutRequest,
     ) -> rust_micro::Result<pb::LogoutResponse> {
-        self::logout::handle(self, ctx, request).await
+        self.service
+            .logout(&request.refresh_token)
+            .await
+            .map_err(micro)?;
+        Ok(pb::LogoutResponse {})
     }
 
-    async fn me(&self, ctx: Context, request: pb::MeRequest) -> rust_micro::Result<pb::MeResponse> {
-        self::me::handle(self, ctx, request).await
+    async fn me(
+        &self,
+        ctx: Context,
+        _request: pb::MeRequest,
+    ) -> rust_micro::Result<pb::MeResponse> {
+        let id = caller(&ctx, &self.verifier)?;
+        let user = self.service.user(id).await.map_err(micro)?;
+        Ok(pb::MeResponse {
+            user: Some(user_pb(user)),
+        })
     }
 }

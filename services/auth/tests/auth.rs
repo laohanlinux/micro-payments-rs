@@ -466,7 +466,7 @@ async fn the_http_api_matches_the_go_shapes() {
         })
         .build()
         .unwrap();
-    auth::handler::register_grpc(rpc.server(), service, verifier.clone()).unwrap();
+    auth::handler::auth_service::register(rpc.server(), service, verifier.clone()).unwrap();
     rpc.start().await.unwrap();
     let auth = AuthServiceClient::new(rpc.client().clone(), "auth");
     let app: Router = gateway::new(GatewayConfig {
@@ -603,7 +603,7 @@ async fn auth_rpc_serves_get_user_to_the_notification_client() {
         vec![micro::context_wrapper()],
     )
     .unwrap();
-    auth::handler::register_rpc(rpc.server(), service).unwrap();
+    auth::handler::get_user::register(rpc.server(), service).unwrap();
     rpc.start().await.unwrap();
 
     let client = micro::grpc_client(
