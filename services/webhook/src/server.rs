@@ -1,0 +1,67 @@
+//! The webhook rust-micro services: `WebhookService` over mTLS gRPC for the
+//! gateway, plus the `webhook-ops` HTTP listener for probes and metrics.
+
+use std::{sync::Arc, time::Duration};
+
+use axum::Router;
+use payments_shared::platform::{authn::Verifier, errors::AppError, micro, mtls};
+use rust_micro::{
+    cmd::Config, registry::Registry, service::Service as MicroService, transport::Transport, web,
+};
+
+use crate::{domain::Service, handler::webhook_service};
+
+/// Canonical rust-micro service name.
+pub const NAME: &str = "webhook";
+
+/// Ops HTTP listener name.
+pub const OPS_NAME: &str = "webhook-ops";
+
+/// Builds the mTLS gRPC service that exposes `WebhookService`.
+///
+/// # Errors
+/// Fails when the service cannot be built or the endpoints cannot be registered.
+pub fn rpc(
+    config: &Config,
+    address: &str,
+    registry: Arc<dyn Registry>,
+    transport: Arc<dyn Transport>,
+    service: Service,
+    verifier: Verifier,
+) -> Result<MicroService, AppError> {
+    let mut rpc_config = config.clone();
+    rpc_config.server_address = micro::listen_address(address).0;
+    rpc_config.transport = "grpc".to_owned();
+    let rpc = MicroService::builder()
+        .name(NAME)
+        .version(env!("CARGO_PKG_VERSION"))
+        .handle_signal(false)
+        .registry(registry)
+        .transport(transport)
+        .from_config(rpc_config)
+        .wrap_handler(mtls::grpc_authorizer(&[("WebhookService", &["gateway"])]))
+        .build()
+        .map_err(|error| AppError::internal(error).context("webhook rpc service"))?;
+    webhook_service::register(rpc.server(), service, verifier)
+        .map_err(|error| AppError::internal(error).context("webhook rpc handlers"))?;
+    Ok(rpc)
+}
+
+/// Builds the HTTP listener registered as `webhook-ops`.
+pub fn ops(
+    address: &str,
+    router: Router,
+    registry: Arc<dyn Registry>,
+    shutdown_timeout: Duration,
+) -> web::Service {
+    let (bind, advertise) = micro::listen_address(address);
+    let mut service = web::Service::new(OPS_NAME, router)
+        .with_registry(registry)
+        .with_version(env!("CARGO_PKG_VERSION"))
+        .with_address(bind)
+        .with_shutdown_timeout(shutdown_timeout);
+    if let Some(advertise) = advertise {
+        service = service.with_advertise(advertise);
+    }
+    service
+}

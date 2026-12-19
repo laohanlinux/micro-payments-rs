@@ -1,0 +1,342 @@
+# Local deployment stack for micro-payments-rs.
+#
+# Default services are the dependencies and observability tools. The seven
+# application services, their one-shot migrations, and the app profile:
+#   ./scripts/deploy.sh up
+#   # or
+#   VERSION=dev docker compose --profile app up -d --build --wait
+#
+# Secrets are generated into ./secrets by ./scripts/gen-secrets.sh (or
+# `make secrets`). Copy .env.example to .env to override ports and settings.
+name: micro-payments-rs
+
+x-service: &service
+  profiles: [app]
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+# Migrations are one-shot containers; the service starts only after they exit
+# successfully. They use the owning role, while running services use the
+# least-privileged app role.
+x-migrate: &migrate
+  profiles: [app]
+  restart: "no"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  command: ["--migrate"]
+  depends_on:
+    postgres: {condition: service_healthy}
+
+# Shared by every service and migration. The dev services register with the
+# NATS registry so notification can resolve auth over gRPC; explicit address
+# fallbacks are still set for gateway and transfer callers.
+x-env: &env
+  APP_ENV: ${APP_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  LOG_FORMAT: json
+  MICRO_REGISTRY: nats
+  MICRO_REGISTRY_ADDRESS: nats://nats:4222
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    environment:
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments
+      POSTGRES_DB: payments
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Check over TCP: while init scripts run, the socket is up before the
+      # server is ready for clients.
+      test: ["CMD-SHELL", "pg_isready -U payments -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:${NATS_PORT:-4222}:4222"
+      - "${INTERNAL_BIND:-127.0.0.1}:8222:8222"
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8222/healthz?js-enabled-only=true"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Catches every development email. Inbox UI: http://127.0.0.1:8025
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${INTERNAL_BIND:-127.0.0.1}:${MAILPIT_UI_PORT:-8025}:8025"
+
+  # Traces: OTLP HTTP on 4318, UI on 16686.
+  jaeger:
+    image: jaegertracing/jaeger:2.22.0
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:${JAEGER_OTLP_GRPC_PORT:-4317}:4317"
+      - "${INTERNAL_BIND:-127.0.0.1}:${JAEGER_OTLP_HTTP_PORT:-4318}:4318"
+      - "${INTERNAL_BIND:-127.0.0.1}:${JAEGER_UI_PORT:-16686}:16686"
+
+  # Metrics: scrapes the service ops ports inside this network. UI: 9090.
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+
+  # Dashboards: anonymous admin for local development. UI: 3000.
+  grafana:
+    image: grafana/grafana:13.2.6
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+
+  wallet:
+    <<: *service
+    build: {context: ., args: {SERVICE: wallet, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/wallet:${VERSION:-dev}
+    environment: &wallet-env
+      <<: *env
+      WALLET_DATABASE_URL: postgres://wallet_app:wallet_app@postgres:5432/wallet?sslmode=disable
+      WALLET_REDIS_URL: redis://redis:6379/0
+      WALLET_NATS_URL: nats://nats:4222
+      WALLET_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
+      WALLET_TLS_DIR: /run/secrets/tls/wallet
+      WALLET_RECONCILE_EVERY: ${WALLET_RECONCILE_EVERY:-15s}
+    volumes:
+      - ./secrets/auth_ed25519.pub.pem:/run/secrets/auth/public.pem:ro
+      - ./secrets/tls/wallet:/run/secrets/tls/wallet:ro
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:8081:8081"
+      - "${INTERNAL_BIND:-127.0.0.1}:9081:9081"
+    depends_on:
+      wallet-migrate: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      nats: {condition: service_healthy}
+
+  wallet-migrate:
+    <<: *migrate
+    image: micro-payments/wallet:${VERSION:-dev}
+    pull_policy: never
+    environment:
+      <<: *wallet-env
+      WALLET_DATABASE_URL: postgres://wallet_owner:wallet_owner@postgres:5432/wallet?sslmode=disable
+
+  auth:
+    <<: *service
+    build: {context: ., args: {SERVICE: auth, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/auth:${VERSION:-dev}
+    environment: &auth-env
+      <<: *env
+      AUTH_DATABASE_URL: postgres://auth_app:auth_app@postgres:5432/auth?sslmode=disable
+      AUTH_PRIVATE_KEY_FILE: /run/secrets/auth/private.pem
+      AUTH_TLS_DIR: /run/secrets/tls/auth
+    volumes:
+      - ./secrets/auth_ed25519.pem:/run/secrets/auth/private.pem:ro
+      - ./secrets/tls/auth:/run/secrets/tls/auth:ro
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:8082:8082"
+      - "${INTERNAL_BIND:-127.0.0.1}:9082:9082"
+    depends_on:
+      auth-migrate: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+      nats: {condition: service_healthy}
+
+  auth-migrate:
+    <<: *migrate
+    image: micro-payments/auth:${VERSION:-dev}
+    pull_policy: never
+    environment:
+      <<: *auth-env
+      AUTH_DATABASE_URL: postgres://auth_owner:auth_owner@postgres:5432/auth?sslmode=disable
+
+  transfer:
+    <<: *service
+    build: {context: ., args: {SERVICE: transfer, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/transfer:${VERSION:-dev}
+    environment: &transfer-env
+      <<: *env
+      TRANSFER_DATABASE_URL: postgres://transfer_app:transfer_app@postgres:5432/transfer?sslmode=disable
+      TRANSFER_WALLET_ADDR: "${TRANSFER_WALLET_ADDR:-dns:///wallet:9081}"
+      TRANSFER_NATS_URL: nats://nats:4222
+      TRANSFER_REDIS_URL: redis://redis:6379/0
+      TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
+      TRANSFER_TLS_DIR: /run/secrets/tls/transfer
+      TRANSFER_RISK_MAX_COUNT: "${TRANSFER_RISK_MAX_COUNT:-5}"
+    volumes:
+      - ./secrets/auth_ed25519.pub.pem:/run/secrets/auth/public.pem:ro
+      - ./secrets/tls/transfer:/run/secrets/tls/transfer:ro
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:8083:8083"
+      - "${INTERNAL_BIND:-127.0.0.1}:9083:9083"
+    depends_on:
+      transfer-migrate: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      nats: {condition: service_healthy}
+
+  transfer-migrate:
+    <<: *migrate
+    image: micro-payments/transfer:${VERSION:-dev}
+    pull_policy: never
+    environment:
+      <<: *transfer-env
+      TRANSFER_DATABASE_URL: postgres://transfer_owner:transfer_owner@postgres:5432/transfer?sslmode=disable
+
+  notification:
+    <<: *service
+    build: {context: ., args: {SERVICE: notification, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/notification:${VERSION:-dev}
+    environment: &notification-env
+      <<: *env
+      NOTIFICATION_DATABASE_URL: postgres://notification_app:notification_app@postgres:5432/notification?sslmode=disable
+      NOTIFICATION_NATS_URL: nats://nats:4222
+      NOTIFICATION_SMTP_ADDR: mailpit:1025
+      NOTIFICATION_TLS_DIR: /run/secrets/tls/notification
+    volumes:
+      - ./secrets/tls/notification:/run/secrets/tls/notification:ro
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:8084:8084"
+    depends_on:
+      notification-migrate: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+      nats: {condition: service_healthy}
+      auth: {condition: service_healthy}
+      wallet: {condition: service_healthy}
+      transfer: {condition: service_healthy}
+      mailpit: {condition: service_started}
+
+  notification-migrate:
+    <<: *migrate
+    image: micro-payments/notification:${VERSION:-dev}
+    pull_policy: never
+    environment:
+      <<: *notification-env
+      NOTIFICATION_DATABASE_URL: postgres://notification_owner:notification_owner@postgres:5432/notification?sslmode=disable
+
+  webhook:
+    <<: *service
+    build: {context: ., args: {SERVICE: webhook, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/webhook:${VERSION:-dev}
+    environment: &webhook-env
+      <<: *env
+      WEBHOOK_DATABASE_URL: postgres://webhook_app:webhook_app@postgres:5432/webhook?sslmode=disable
+      WEBHOOK_NATS_URL: nats://nats:4222
+      WEBHOOK_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
+      WEBHOOK_TLS_DIR: /run/secrets/tls/webhook
+      WEBHOOK_RETRY_SCHEDULE: "${WEBHOOK_RETRY_SCHEDULE:-5s,5m,30m,2h,5h,10h,10h}"
+    volumes:
+      - ./secrets/auth_ed25519.pub.pem:/run/secrets/auth/public.pem:ro
+      - ./secrets/tls/webhook:/run/secrets/tls/webhook:ro
+    # Local receivers run on the host during development; Docker Desktop
+    # resolves host.docker.internal automatically, Linux and Colima need this.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:8085:8085"
+      - "${INTERNAL_BIND:-127.0.0.1}:9085:9085"
+    depends_on:
+      webhook-migrate: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+      nats: {condition: service_healthy}
+      transfer: {condition: service_healthy}
+
+  webhook-migrate:
+    <<: *migrate
+    image: micro-payments/webhook:${VERSION:-dev}
+    pull_policy: never
+    environment:
+      <<: *webhook-env
+      WEBHOOK_DATABASE_URL: postgres://webhook_owner:webhook_owner@postgres:5432/webhook?sslmode=disable
+
+  admin:
+    <<: *service
+    build: {context: ., args: {SERVICE: admin, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/admin:${VERSION:-dev}
+    environment:
+      <<: *env
+      ADMIN_AUTH_ADDR: "${ADMIN_AUTH_ADDR:-dns:///auth:9082}"
+      ADMIN_TRANSFER_ADDR: "${ADMIN_TRANSFER_ADDR:-dns:///transfer:9083}"
+      ADMIN_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
+      ADMIN_TLS_DIR: /run/secrets/tls/admin
+      ADMIN_WEB_DIR: /web/admin/dist
+      ADMIN_PUBLIC_ORIGIN: "${ADMIN_PUBLIC_ORIGIN:-http://127.0.0.1:8090}"
+      ADMIN_COOKIE_SECURE: "${ADMIN_COOKIE_SECURE:-false}"
+      ADMIN_TRUST_PROXY: "${ADMIN_TRUST_PROXY:-false}"
+      ADMIN_LOGIN_LIMIT: "${ADMIN_LOGIN_LIMIT:-10}"
+    volumes:
+      - ./secrets/auth_ed25519.pub.pem:/run/secrets/auth/public.pem:ro
+      - ./secrets/tls/admin:/run/secrets/tls/admin:ro
+    ports:
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8090}:8090"
+      - "${INTERNAL_BIND:-127.0.0.1}:9086:9086"
+    depends_on:
+      nats: {condition: service_healthy}
+      auth: {condition: service_healthy}
+      transfer: {condition: service_healthy}
+
+  gateway:
+    <<: *service
+    build: {context: ., args: {SERVICE: gateway, VERSION: "${VERSION:-dev}"}}
+    image: micro-payments/gateway:${VERSION:-dev}
+    environment:
+      <<: *env
+      GATEWAY_WALLET_ADDR: "${GATEWAY_WALLET_ADDR:-dns:///wallet:9081}"
+      GATEWAY_AUTH_ADDR: "${GATEWAY_AUTH_ADDR:-dns:///auth:9082}"
+      GATEWAY_TRANSFER_ADDR: "${GATEWAY_TRANSFER_ADDR:-dns:///transfer:9083}"
+      GATEWAY_WEBHOOK_ADDR: "${GATEWAY_WEBHOOK_ADDR:-dns:///webhook:9085}"
+      GATEWAY_REDIS_URL: redis://redis:6379/0
+      GATEWAY_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
+      GATEWAY_IP_LIMIT: "${GATEWAY_IP_LIMIT:-20}"
+      GATEWAY_USER_LIMIT: "${GATEWAY_USER_LIMIT:-120}"
+      GATEWAY_TLS_DIR: /run/secrets/tls/gateway
+    volumes:
+      - ./secrets/auth_ed25519.pub.pem:/run/secrets/auth/public.pem:ro
+      - ./secrets/tls/gateway:/run/secrets/tls/gateway:ro
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+      - "${INTERNAL_BIND:-127.0.0.1}:9080:9080"
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      nats: {condition: service_healthy}
+      auth: {condition: service_healthy}
+      wallet: {condition: service_healthy}
+      transfer: {condition: service_healthy}
+      webhook: {condition: service_healthy}
+
+volumes:
+  pgdata:
+  natsdata:

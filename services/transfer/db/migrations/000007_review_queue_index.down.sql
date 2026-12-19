@@ -1,0 +1,1 @@
+DROP INDEX transfers_in_review_queue_idx;

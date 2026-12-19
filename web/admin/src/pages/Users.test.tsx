@@ -1,0 +1,110 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { AdminUser } from '../types';
+
+const listUsers = vi.fn();
+const setUserRoles = vi.fn();
+
+vi.mock('../api', () => ({
+  listUsers: (...args: unknown[]) => listUsers(...args),
+  setUserRoles: (...args: unknown[]) => setUserRoles(...args),
+}));
+
+vi.mock('../App', () => ({
+  useSession: () => ({
+    user: { id: 'self', email: 'admin@example.com', roles: ['admin'] },
+    setUser: vi.fn(),
+  }),
+}));
+
+import Users from './Users';
+
+function user(id: string, email: string, roles: string[]): AdminUser {
+  return {
+    id,
+    email,
+    roles,
+    created_at: '2023-11-14T22:13:20Z',
+  };
+}
+
+describe('users and roles page', () => {
+  beforeEach(() => {
+    listUsers.mockReset();
+    setUserRoles.mockReset();
+    listUsers.mockResolvedValue({
+      users: [
+        user('self', 'admin@example.com', ['admin']),
+        user('u2', 'bob@example.com', ['reviewer']),
+      ],
+      next_cursor: '',
+    });
+  });
+
+  it('lists users and searches by email', async () => {
+    const found = user('u2', 'bob@example.com', ['reviewer']);
+    listUsers.mockResolvedValueOnce({
+      users: [user('self', 'admin@example.com', ['admin']), found],
+      next_cursor: '',
+    });
+    listUsers.mockResolvedValueOnce({ users: [found], next_cursor: '' });
+
+    const ui = userEvent.setup();
+    render(<Users />);
+    expect(await screen.findByText('bob@example.com')).toBeInTheDocument();
+    expect(screen.getByText('审核员')).toBeInTheDocument();
+
+    await ui.type(screen.getByLabelText('搜索邮箱'), 'bob');
+    await waitFor(
+      () => expect(listUsers).toHaveBeenLastCalledWith('bob', ''),
+      { timeout: 1500 },
+    );
+    await waitFor(() => expect(screen.queryByText('admin@example.com')).not.toBeInTheDocument());
+    expect(screen.getByText('bob@example.com')).toBeInTheDocument();
+  });
+
+  it('does not allow editing your own roles', async () => {
+    render(<Users />);
+    const ownRow = (await screen.findByText('admin@example.com')).closest('tr')!;
+    const otherRow = screen.getByText('bob@example.com').closest('tr')!;
+    expect(within(ownRow).getByRole('button', { name: '编辑角色' })).toBeDisabled();
+    expect(within(otherRow).getByRole('button', { name: '编辑角色' })).toBeEnabled();
+  });
+
+  it('edits roles and updates the row', async () => {
+    setUserRoles.mockResolvedValue({
+      user: user('u2', 'bob@example.com', ['admin', 'reviewer']),
+    });
+    const ui = userEvent.setup();
+    render(<Users />);
+    const row = (await screen.findByText('bob@example.com')).closest('tr')!;
+    await ui.click(within(row).getByRole('button', { name: '编辑角色' }));
+
+    expect(screen.getByLabelText('管理员')).not.toBeChecked();
+    expect(screen.getByLabelText('审核员')).toBeChecked();
+    await ui.click(screen.getByLabelText('管理员'));
+    await ui.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() =>
+      expect(setUserRoles).toHaveBeenCalledWith('u2', ['admin', 'reviewer']),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows field errors from the role update', async () => {
+    const failure = Object.assign(new Error('invalid input: roles'), {
+      status: 422,
+      fields: { roles: 'unknown role bad' },
+    });
+    setUserRoles.mockRejectedValue(failure);
+    const ui = userEvent.setup();
+    render(<Users />);
+    const row = (await screen.findByText('bob@example.com')).closest('tr')!;
+    await ui.click(within(row).getByRole('button', { name: '编辑角色' }));
+    await ui.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('unknown role bad');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});

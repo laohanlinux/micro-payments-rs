@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+// Version 1 of the auth API for our services. A breaking change means a new
+// package, auth.v2, served next to this one until every client has moved.
+package auth.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// AuthService is the auth API for our other services. Clients outside the closed
+// cluster use the REST API, through the gateway.
+service AuthService {
+  // Register creates a user. Emails are unique without regard to case.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  // Login checks an email and password, and starts a new refresh-token family.
+  rpc Login(LoginRequest) returns (LoginResponse);
+  // Refresh trades a refresh token for a new pair, retiring the old one.
+  rpc Refresh(RefreshRequest) returns (RefreshResponse);
+  // Logout ends the session a refresh token belongs to.
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+  // Me returns the user the Authorization bearer token belongs to.
+  rpc Me(MeRequest) returns (MeResponse);
+  // GetUser returns any user by ID. Notification uses it to find an email.
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+  // ListUsers returns users with their roles for the admin API.
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  // SetUserRoles replaces a user's roles for the admin API.
+  rpc SetUserRoles(SetUserRolesRequest) returns (SetUserRolesResponse);
+}
+
+// User is a customer's public fields.
+message User {
+  string id = 1;
+  string email = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+// Tokens is one access token and the refresh token issued with it.
+message Tokens {
+  string access_token = 1;
+  int64 expires_in = 2;
+  string refresh_token = 3;
+}
+
+message RegisterRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message RegisterResponse {
+  User user = 1;
+}
+
+message LoginRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message LoginResponse {
+  Tokens tokens = 1;
+}
+
+message RefreshRequest {
+  string refresh_token = 1;
+}
+
+message RefreshResponse {
+  Tokens tokens = 1;
+}
+
+message LogoutRequest {
+  string refresh_token = 1;
+}
+
+message LogoutResponse {}
+
+message MeRequest {}
+
+message MeResponse {
+  User user = 1;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+
+message GetUserResponse {
+  User user = 1;
+}
+
+// AdminUser is a user with the roles they hold, for the admin API.
+message AdminUser {
+  string id = 1;
+  string email = 2;
+  repeated string roles = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+message ListUsersRequest {
+  // Case-insensitive substring match on email; empty lists everyone.
+  string query = 1;
+  // Opaque keyset cursor from the previous page.
+  string cursor = 2;
+  // Default 20, maximum 100.
+  int32 limit = 3;
+}
+
+message ListUsersResponse {
+  repeated AdminUser users = 1;
+  // Empty when there are no more users.
+  string next_cursor = 2;
+}
+
+message SetUserRolesRequest {
+  string user_id = 1;
+  repeated string roles = 2;
+}
+
+message SetUserRolesResponse {
+  AdminUser user = 1;
+}
