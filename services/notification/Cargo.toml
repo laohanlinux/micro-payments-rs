@@ -1,0 +1,14 @@
+[package]
+name = "notification"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "notification"
+path = "src/main.rs"
+
+[dependencies]
+async-nats.workspace = true
+micro-payments-rs.workspace = true
+tokio.workspace = true
+tracing.workspace = true

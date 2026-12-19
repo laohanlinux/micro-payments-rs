@@ -1,0 +1,13 @@
+[package]
+name = "auth"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "auth"
+path = "src/main.rs"
+
+[dependencies]
+micro-payments-rs.workspace = true
+tokio.workspace = true
+tracing.workspace = true

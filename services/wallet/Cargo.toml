@@ -1,0 +1,15 @@
+[package]
+name = "wallet"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "wallet"
+path = "src/main.rs"
+
+[dependencies]
+async-nats.workspace = true
+micro-payments-rs.workspace = true
+redis.workspace = true
+tokio.workspace = true
+tracing.workspace = true

@@ -8,8 +8,17 @@ This project is a [`rust-micro`](https://docs.rs/rust-micro) service named
 ```bash
 cargo check
 cargo test
-cargo run
+cargo run -p gateway
 ```
+
+## Layout
+
+- `crates/micro-payments-rs`: shared domain, platform, DB migrations, proto
+  contracts, and integration tests.
+- `services/<name>`: one crate and binary per service (`auth`, `gateway`,
+  `notification`, `transfer`, `wallet`, `webhook`).
+- `tools/micro-payments-tools`: development and operations binaries (`devca`,
+  `eventlog`, `webhook-receiver`, `chaos`).
 
 If the `micro` CLI is installed, call the generated endpoint with:
 

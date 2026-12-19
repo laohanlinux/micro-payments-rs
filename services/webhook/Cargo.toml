@@ -1,0 +1,14 @@
+[package]
+name = "webhook"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "webhook"
+path = "src/main.rs"
+
+[dependencies]
+async-nats.workspace = true
+micro-payments-rs.workspace = true
+tokio.workspace = true
+tracing.workspace = true
