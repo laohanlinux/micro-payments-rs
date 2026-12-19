@@ -7,22 +7,20 @@ use prost_types::Timestamp;
 use rust_micro::Context;
 use uuid::Uuid;
 
-use crate::{
-    auth::service::{Service, Tokens, User},
-    platform::{
-        authn::{self, Verifier},
-        errors::AppError,
-        micro,
-    },
+use crate::service::{Service, Tokens, User};
+use micro_payments_rs::platform::{
+    authn::{self, Verifier},
+    errors::AppError,
+    micro,
 };
 
-pub use crate::proto::generated::services::AuthServiceClient;
+pub use micro_payments_rs::proto::generated::services::AuthServiceClient;
 
 pub mod pb {
-    pub use crate::proto::generated::auth::v1::*;
+    pub use micro_payments_rs::proto::generated::auth::v1::*;
 }
 
-use crate::proto::generated::services::{AuthServiceService, register_auth_service};
+use micro_payments_rs::proto::generated::services::{AuthServiceService, register_auth_service};
 
 #[derive(Clone)]
 pub struct AuthGrpc {

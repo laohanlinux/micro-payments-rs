@@ -1,5 +1,8 @@
 //! Gateway wallet routes over rust-micro gRPC.
 
+mod common;
+use common::Signer;
+
 use std::{
     str::FromStr as _,
     sync::Arc,
@@ -15,7 +18,6 @@ use base64::Engine as _;
 use chrono::Utc;
 use http_body_util::BodyExt;
 use micro_payments_rs::{
-    auth::tokens::Signer,
     db::migrations,
     gateway::{self, GatewayConfig},
     money::provider::Static,

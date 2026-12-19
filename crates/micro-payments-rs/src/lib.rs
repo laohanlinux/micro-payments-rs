@@ -1,6 +1,5 @@
 //! `micro-payments-rs` service, shared domain, and infrastructure modules.
 
-pub mod auth;
 pub mod db;
 pub mod events;
 pub mod gateway;

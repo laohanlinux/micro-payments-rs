@@ -8,6 +8,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use auth::{
+    self,
+    config::{self, LogFormat},
+    grpc::AuthServiceClient,
+    password,
+    service::{Service, invalid_credentials, invalid_refresh_token},
+    tokens::Signer,
+};
 use axum::{
     Router,
     body::Body,
@@ -17,14 +25,6 @@ use base64::Engine as _;
 use chrono::{TimeDelta, Utc};
 use http_body_util::BodyExt;
 use micro_payments_rs::{
-    auth::{
-        self,
-        config::{self, LogFormat},
-        grpc::AuthServiceClient,
-        password,
-        service::{Service, invalid_credentials, invalid_refresh_token},
-        tokens::Signer,
-    },
     db::{self, migrations},
     gateway::{self, GatewayConfig},
     notification::{AuthRpcUsers, Users as _, is_permanent},

@@ -1,6 +1,9 @@
 //! Coverage for the rust-micro service runtime: registry discovery, JSON RPC
 //! over the gRPC transport, handler wrappers, and web service hosting.
 
+mod common;
+use common::Signer;
+
 use std::{sync::Arc, time::Duration};
 
 use axum::{
@@ -13,10 +16,6 @@ use axum::{
 use base64::Engine as _;
 use chrono::Utc;
 use micro_payments_rs::{
-    auth::{
-        rpc::{GetUserRequest, GetUserResponse},
-        tokens::Signer,
-    },
     gateway::{self, GatewayConfig},
     notification::{AuthRpcUsers, Users as _, is_permanent},
     platform::{authn::Verifier, errors::AppError, micro},
@@ -33,6 +32,18 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct EchoRequest {
     message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GetUserRequest {
+    id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GetUserResponse {
+    id: Uuid,
+    email: String,
+    created_at: chrono::DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

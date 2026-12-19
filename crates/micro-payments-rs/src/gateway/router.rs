@@ -18,7 +18,6 @@ use rust_micro::registry::Registry;
 use tower::ServiceBuilder;
 
 use crate::{
-    auth::grpc::AuthServiceClient,
     gateway::{
         auth::{self, AuthAPI},
         cors::{self, CorsState},
@@ -32,6 +31,7 @@ use crate::{
         errors::AppError,
         http::{self as platform_http, error_response},
     },
+    proto::generated::services::AuthServiceClient,
     wallet::grpc::WalletServiceClient,
 };
 

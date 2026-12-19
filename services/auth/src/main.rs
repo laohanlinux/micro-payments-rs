@@ -1,11 +1,9 @@
 //! The auth service binary.
 
-mod service;
-
 use std::{collections::BTreeMap, error::Error};
 
+use auth::{config, server, service::Service, tokens::Signer};
 use micro_payments_rs::{
-    auth,
     db::migrations,
     platform::{
         authn::Verifier,
@@ -27,7 +25,7 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let mut env = Env::from_env();
-    let config = match auth::config::load(&mut env) {
+    let config = match config::load(&mut env) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("auth: {error}");
@@ -46,7 +44,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: service::NAME.to_owned(),
+        service: server::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -57,6 +55,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     if runtime::flag_enabled("--migrate") {
         let version = migrations::run(&pool, auth::MIGRATIONS).await?;
+
         tracing::info!(schema_version = version, "database migrated");
         pool.close().await;
         telemetry.shutdown().await;
@@ -64,7 +63,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let pem = std::fs::read(&config.private_key_file)?;
-    let signer = auth::Signer::from_pem(&pem, config.access_ttl)?;
+    let signer = Signer::from_pem(&pem, config.access_ttl)?;
     let verifier = Verifier::from_public_key(signer.public_key())?;
     tracing::info!(kid = verifier.key_id(), "signing key loaded");
 
@@ -73,7 +72,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let micro_config = micro::config()?;
     let registry = micro::registry(&micro_config)?;
-    let service = auth::Service::new(pool.clone(), signer, config.refresh_ttl).await?;
+    let service = Service::new(pool.clone(), signer, config.refresh_ttl).await?;
     let probes = Probes::new(BTreeMap::from([(
         "postgres".to_owned(),
         health::postgres_check(pool.clone()),
@@ -83,7 +82,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     ));
 
     // rust-micro gRPC server for the gateway and notification, over mTLS.
-    let rpc = service::rpc(
+    let rpc = server::rpc(
         &micro_config,
         &config.grpc_addr,
         registry.clone(),
@@ -117,7 +116,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let ops = service::ops(&config.http_addr, router, registry, shutdown_timeout);
+    let ops = server::ops(&config.http_addr, router, registry, shutdown_timeout);
     ops.start().await.map_err(|error| {
         micro_payments_rs::platform::errors::AppError::internal(error).context("auth ops start")
     })?;

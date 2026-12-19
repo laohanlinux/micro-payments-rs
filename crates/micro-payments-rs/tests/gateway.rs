@@ -1,5 +1,8 @@
 //! Gateway coverage: config, error mapping, CORS, rate limits, and proxying.
 
+mod common;
+use common::Signer;
+
 use std::{
     collections::BTreeMap,
     net::SocketAddr,
@@ -22,14 +25,12 @@ use base64::Engine as _;
 use chrono::Utc;
 use http_body_util::BodyExt;
 use micro_payments_rs::{
-    auth::{
-        grpc::{AuthServiceClient, pb},
-        service::invalid_credentials,
-        tokens::Signer,
-    },
     gateway::{self, GatewayConfig, Limiter, from_rpc, ratelimit},
     platform::{authn::Verifier, config::Env, errors::AppError},
-    proto::generated::services::{AuthServiceService, register_auth_service},
+    proto::generated::{
+        auth::v1 as pb,
+        services::{AuthServiceClient, AuthServiceService, register_auth_service},
+    },
 };
 use rust_micro::{
     broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
@@ -538,7 +539,9 @@ impl AuthServiceService for FakeAuth {
         request: pb::LoginRequest,
     ) -> rust_micro::Result<pb::LoginResponse> {
         if request.email == "bad@example.com" {
-            return Err(auth_error(invalid_credentials()));
+            return Err(auth_error(
+                AppError::unauthenticated().detail("invalid credentials"),
+            ));
         }
         Ok(pb::LoginResponse {
             tokens: Some(fake_tokens("login")),

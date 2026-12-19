@@ -1,12 +1,22 @@
 //! Where to reach a user: the auth service owns email addresses.
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    auth::rpc::{GetUserRequest, GetUserResponse},
     notification::message::{permanent, transient},
     platform::{errors::AppError, micro},
 };
+
+#[derive(Serialize)]
+struct GetUserRequest {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct GetUserResponse {
+    email: String,
+}
 
 /// Knows where to reach a user. Events carry user IDs, never addresses: an
 /// address can change, and events stay in the stream for a month.

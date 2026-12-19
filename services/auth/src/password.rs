@@ -8,7 +8,7 @@ use argon2::{
 };
 use tokio::sync::Semaphore;
 
-use crate::platform::errors::AppError;
+use micro_payments_rs::platform::errors::AppError;
 
 const MEMORY_KIB: u32 = 64 * 1024;
 const PASSES: u32 = 3;

@@ -1,6 +1,9 @@
 //! Webhook service coverage: config, signatures, URL rules, delivery worker,
 //! fan-out, and HTTP API.
 
+mod common;
+use common::Signer;
+
 use std::{
     collections::BTreeMap,
     str::FromStr as _,
@@ -24,7 +27,6 @@ use base64::Engine as _;
 use chrono::{TimeDelta, Utc};
 use http_body_util::BodyExt;
 use micro_payments_rs::{
-    auth::tokens::Signer,
     db::{
         migrations,
         webhook::{CreateEndpointParams, FanOutParams, Queries, create_endpoint, fan_out},

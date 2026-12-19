@@ -1,5 +1,8 @@
 //! Access-token verification and shared HTTP plumbing.
 
+mod common;
+use common::Signer;
+
 use std::time::Duration;
 
 use axum::response::Response;
@@ -8,13 +11,10 @@ use chrono::Utc;
 use http::{StatusCode, header::CONTENT_TYPE};
 use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use micro_payments_rs::{
-    auth::tokens::Signer,
-    platform::{
-        AppError,
-        authn::{self, Verifier},
-        http::{self as api, decode_json, error_response, json_response, query_int},
-    },
+use micro_payments_rs::platform::{
+    AppError,
+    authn::{self, Verifier},
+    http::{self as api, decode_json, error_response, json_response, query_int},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

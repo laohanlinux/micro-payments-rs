@@ -14,13 +14,13 @@ use prost_types::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::grpc::{AuthServiceClient, pb},
     gateway::errors::from_rpc,
     platform::{
         errors::AppError,
         http::{decode_json, error_response, json_response},
         request_context,
     },
+    proto::generated::{auth::v1 as pb, services::AuthServiceClient},
 };
 
 const AUTH_DEADLINE: Duration = Duration::from_secs(5);

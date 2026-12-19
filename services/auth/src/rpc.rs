@@ -6,10 +6,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    auth::service::{Service, user_not_found},
-    platform::micro,
-};
+use crate::service::{Service, user_not_found};
+use micro_payments_rs::platform::micro;
 
 /// Request for one user, by ID.
 #[derive(Debug, Clone, Serialize, Deserialize)]

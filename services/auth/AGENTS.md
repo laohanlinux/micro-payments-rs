@@ -1,8 +1,8 @@
 # AGENTS.md
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service `auth` in
-the `micro-payments-rs` workspace. Shared domain and platform code lives in
-`crates/micro-payments-rs`.
+the `micro-payments-rs` workspace. Shared platform code and proto contracts
+live in `crates/micro-payments-rs`; the auth domain lives here.
 
 ## Commands
 
@@ -28,11 +28,15 @@ and `Auth.GetUser` from the `notification` service only.
 
 ## Structure
 
-- `src/service.rs` builds the rust-micro gRPC service and the `auth-ops`
+- `src/lib.rs` exposes the auth domain: config, users and token rotation
+  (`service`), access-token signing and refresh tokens (`tokens`), password
+  hashing, and the `grpc` / `rpc` RPC registrations.
+- `src/server.rs` builds the rust-micro gRPC service and the `auth-ops`
   listener with `rust_micro::service::Service::builder()` and
   `rust_micro::web::Service`.
 - `src/main.rs` loads configuration, connects PostgreSQL, and runs the service
   lifecycle plus the mTLS internal listener.
+- `tests/auth.rs` covers the domain and the gateway HTTP shapes over gRPC.
 
 ## Rules
 

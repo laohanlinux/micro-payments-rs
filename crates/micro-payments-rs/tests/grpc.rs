@@ -1,5 +1,8 @@
 //! Wallet gRPC (rust-micro proto RPC) coverage.
 
+mod common;
+use common::Signer;
+
 use std::{
     str::FromStr as _,
     sync::Arc,
@@ -9,7 +12,6 @@ use std::{
 use base64::Engine as _;
 use chrono::Utc;
 use micro_payments_rs::{
-    auth::tokens::Signer,
     db::migrations,
     money::provider::Static,
     platform::{authn::Verifier, idempotency::Store as KeyStore},

@@ -6,7 +6,6 @@ mod service;
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use micro_payments_rs::{
-    auth::grpc::AuthServiceClient,
     gateway::{self, GatewayConfig},
     platform::{
         authn::{self, Verifier},
@@ -17,6 +16,7 @@ use micro_payments_rs::{
         metrics, micro, mtls, redis, runtime,
         telemetry::{self, Options},
     },
+    proto::generated::services::AuthServiceClient,
     wallet::grpc::WalletServiceClient,
 };
 use tokio::sync::watch;

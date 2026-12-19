@@ -1,6 +1,9 @@
 //! Transfer service coverage: config, state machine, risk rules, velocity,
 //! saga orchestration, review, audit, and HTTP.
 
+mod common;
+use common::Signer;
+
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     str::FromStr as _,
@@ -17,7 +20,6 @@ use base64::Engine as _;
 use chrono::Utc;
 use http_body_util::BodyExt;
 use micro_payments_rs::{
-    auth::tokens::Signer,
     db::{migrations, transfer::CreateTransferParams},
     money::provider::Static,
     platform::{authn::Verifier, config::Env, errors::AppError, idempotency, mtls},

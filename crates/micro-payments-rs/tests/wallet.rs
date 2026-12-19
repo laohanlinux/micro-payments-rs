@@ -1,5 +1,8 @@
 //! Wallet service coverage: config, ledger rules, holds, FX, reports, and HTTP.
 
+mod common;
+use common::Signer;
+
 use std::{
     collections::BTreeMap,
     str::FromStr as _,
@@ -16,7 +19,6 @@ use base64::Engine as _;
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, TimeZone as _, Utc};
 use http_body_util::BodyExt;
 use micro_payments_rs::{
-    auth::tokens::Signer,
     db::migrations,
     money::provider::Static,
     platform::{authn::Verifier, config::Env, idempotency::Store as KeyStore},
