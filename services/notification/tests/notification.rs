@@ -16,12 +16,17 @@ use micro_payments_rs::{
     db::migrations,
     events::{self, Event, transfer as transfer_events, wallet as wallet_events},
     money::Currency,
-    notification::{
-        CachedUsers, Config, Message, Notifier, Sender, Smtp, Store, Users, compose, config,
-        connect_nats, is_permanent, money, permanent, transient,
+    platform::{config::Env, errors::AppError, micro},
+    proto::generated::{
+        auth::v1 as pb,
+        services::{AuthServiceClient, AuthServiceService, register_auth_service},
     },
-    platform::{config::Env, errors::AppError},
 };
+use notification::{
+    CachedUsers, Config, Message, Notifier, Sender, Smtp, Store, Users, compose, config,
+    connect_nats, dao, is_permanent, money, permanent, transient,
+};
+use rust_micro::{cmd::Config as MicroConfig, registry::memory::MemoryRegistry};
 use serde_json::json;
 use sqlx::{
     PgPool,
@@ -597,5 +602,203 @@ async fn consume_retries_and_dead_letters_like_go() {
     assert!(notifier.store.dead_letters().await.unwrap().is_empty());
     handle.stop().await;
 
+    database.cleanup().await;
+}
+
+// ---------- auth RPC lookup ----------
+
+struct FakeAuth {
+    known: Uuid,
+    missing: Uuid,
+}
+
+#[rust_micro::async_trait]
+impl AuthServiceService for FakeAuth {
+    async fn register(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::RegisterRequest,
+    ) -> rust_micro::Result<pb::RegisterResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
+
+    async fn login(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::LoginRequest,
+    ) -> rust_micro::Result<pb::LoginResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
+
+    async fn refresh(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::RefreshRequest,
+    ) -> rust_micro::Result<pb::RefreshResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
+
+    async fn logout(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::LogoutRequest,
+    ) -> rust_micro::Result<pb::LogoutResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
+
+    async fn me(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: pb::MeRequest,
+    ) -> rust_micro::Result<pb::MeResponse> {
+        Err(micro::app_error(
+            AppError::internal(std::io::Error::other("unused")),
+            "auth",
+        ))
+    }
+
+    async fn get_user(
+        &self,
+        _ctx: rust_micro::Context,
+        request: pb::GetUserRequest,
+    ) -> rust_micro::Result<pb::GetUserResponse> {
+        match Uuid::parse_str(&request.id) {
+            Ok(id) if id == self.known => Ok(pb::GetUserResponse {
+                user: Some(pb::User {
+                    id: id.to_string(),
+                    email: "alice@example.com".to_owned(),
+                    created_at: None,
+                }),
+            }),
+            Ok(id) if id == self.missing => Err(micro::app_error(AppError::not_found(), "auth")),
+            _ => Err(micro::app_error(
+                AppError::internal(std::io::Error::other("broken")),
+                "auth",
+            )),
+        }
+    }
+}
+
+#[tokio::test]
+async fn auth_rpc_users_calls_the_registered_auth_service() {
+    use notification::{AuthRpcUsers, Users as _};
+
+    let known = Uuid::from_u128(1);
+    let missing = Uuid::from_u128(2);
+    let broken = Uuid::from_u128(3);
+    let registry = Arc::new(MemoryRegistry::new());
+    let config = MicroConfig {
+        server_address: "127.0.0.1:0".to_owned(),
+        ..MicroConfig::default()
+    };
+    let service = micro::grpc_service(
+        &config,
+        "auth",
+        "1.0.0",
+        "127.0.0.1:0",
+        registry.clone(),
+        micro::grpc_server_transport(None),
+        vec![micro::context_wrapper()],
+    )
+    .unwrap();
+    register_auth_service(service.server(), Arc::new(FakeAuth { known, missing })).unwrap();
+    service.start().await.unwrap();
+    let client = AuthServiceClient::new(
+        micro::grpc_client(
+            &config,
+            registry,
+            micro::grpc_client_transport(None, None),
+            Duration::from_secs(2),
+        ),
+        "auth",
+    );
+    let users = AuthRpcUsers::new(client);
+
+    assert_eq!(users.email(known).await.unwrap(), "alice@example.com");
+    assert!(is_permanent(&users.email(missing).await.unwrap_err()));
+    assert!(!is_permanent(&users.email(broken).await.unwrap_err()));
+    service.stop().await.unwrap();
+}
+
+// ---------- DAO ----------
+
+#[tokio::test]
+async fn notification_queries_are_idempotent_and_replay_dead_letters() {
+    let Some(database) = TestSchema::new("dao").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+
+    let params = dao::InsertNotificationParams {
+        event_id: Uuid::new_v4(),
+        user_id: Uuid::new_v4(),
+        recipient: "alice@example.com".to_owned(),
+        subject: "Transfer completed".to_owned(),
+    };
+    assert_eq!(
+        dao::insert_notification(&database.pool, params.clone())
+            .await
+            .expect("insert notification"),
+        1
+    );
+    assert_eq!(
+        dao::insert_notification(&database.pool, params)
+            .await
+            .expect("duplicate notification"),
+        0
+    );
+
+    let letter = dao::InsertDeadLetterParams {
+        stream: "ORDERS".to_owned(),
+        seq: 7,
+        subject: "orders.7".to_owned(),
+        payload: vec![0, 1, 255],
+        error: "boom".to_owned(),
+        deliveries: 3,
+    };
+    dao::insert_dead_letter(&database.pool, letter.clone())
+        .await
+        .expect("insert dead letter");
+    dao::insert_dead_letter(&database.pool, letter)
+        .await
+        .expect("duplicate dead letter is ignored");
+
+    let letters = dao::list_dead_letters(&database.pool)
+        .await
+        .expect("list dead letters");
+    assert_eq!(letters.len(), 1);
+    assert_eq!(letters[0].stream, "ORDERS");
+    assert_eq!(letters[0].seq, 7);
+    assert_eq!(letters[0].payload, vec![0, 1, 255]);
+    assert_eq!(letters[0].deliveries, 3);
+    assert!(letters[0].replayed_at.is_none());
+
+    dao::mark_replayed(
+        &database.pool,
+        dao::MarkReplayedParams {
+            stream: "ORDERS".to_owned(),
+            seq: 7,
+        },
+    )
+    .await
+    .expect("mark replayed");
+    assert!(
+        dao::list_dead_letters(&database.pool)
+            .await
+            .expect("list pending dead letters")
+            .is_empty()
+    );
     database.cleanup().await;
 }

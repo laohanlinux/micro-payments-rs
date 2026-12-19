@@ -2,15 +2,13 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::{
-    events,
-    notification::{
-        message::{compose, is_permanent, permanent},
-        sender::Sender,
-        store::Store,
-        users::Users,
-    },
-    platform::errors::AppError,
+use micro_payments_rs::{events, platform::errors::AppError};
+
+use crate::domain::{
+    message::{compose, is_permanent, permanent},
+    sender::Sender,
+    store::Store,
+    users::Users,
 };
 
 /// How many deliveries of a message before it's a dead letter.

@@ -9,10 +9,9 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{
-    notification::message::{Message, permanent, transient},
-    platform::errors::AppError,
-};
+use micro_payments_rs::platform::errors::AppError;
+
+use crate::domain::message::{Message, permanent, transient};
 
 /// Bounds a connection when the caller has no deadline.
 const SMTP_TIMEOUT: Duration = Duration::from_secs(15);

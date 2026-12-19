@@ -12,17 +12,18 @@ use futures_util::StreamExt as _;
 use tokio::{sync::watch, task::JoinHandle};
 use tracing::Instrument as _;
 
+use micro_payments_rs::platform::{
+    errors::AppError,
+    metrics::{self, CounterVec},
+    nats, request_context,
+    telemetry::{self, SpanKind},
+};
+
 use crate::{
-    db::notification::InsertDeadLetterParams,
-    notification::{
+    dao::InsertDeadLetterParams,
+    domain::{
         message::{is_permanent, transient},
         notifier::Notifier,
-    },
-    platform::{
-        errors::AppError,
-        metrics::{self, CounterVec},
-        nats, request_context,
-        telemetry::{self, SpanKind},
     },
 };
 

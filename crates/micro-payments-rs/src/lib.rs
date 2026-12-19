@@ -4,6 +4,5 @@ pub mod db;
 pub mod events;
 pub mod gateway;
 pub mod money;
-pub mod notification;
 pub mod platform;
 pub mod proto;

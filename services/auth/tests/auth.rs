@@ -30,9 +30,9 @@ use http_body_util::BodyExt;
 use micro_payments_rs::{
     db::{self, migrations},
     gateway::{self, GatewayConfig},
-    notification::{AuthRpcUsers, Users as _, is_permanent},
     platform::{authn::Verifier, config::Env, micro, postgres::connect},
 };
+use notification::{AuthRpcUsers, Users as _, is_permanent};
 use rust_micro::{
     broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
     service::Service as MicroService, transport::memory::MemoryTransport,

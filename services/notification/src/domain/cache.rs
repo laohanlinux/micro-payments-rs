@@ -8,7 +8,9 @@ use std::{
 
 use uuid::Uuid;
 
-use crate::{notification::users::Users, platform::errors::AppError};
+use micro_payments_rs::platform::errors::AppError;
+
+use crate::domain::users::Users;
 
 /// Once the cache is full, it starts over.
 const MAX_CACHED: usize = 10_000;

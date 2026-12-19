@@ -4,7 +4,5 @@
 //! gets a migration catalog plus a typed query module backed by `sqlx`.
 
 pub mod migrations;
-pub mod notification;
 
 pub use migrations::{MigrateError, Migration, Service};
-pub use notification::Queries as NotificationQueries;

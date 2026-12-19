@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::{
+use micro_payments_rs::{
     events::{self, transfer as transfer_events, wallet as wallet_events},
     platform::errors::AppError,
 };

@@ -1,4 +1,4 @@
-//! The notification rust-micro web service.
+//! The notification service's HTTP listener for probes and metrics.
 
 use std::{sync::Arc, time::Duration};
 

@@ -1,14 +1,11 @@
 //! The notification service binary: consumes events from JetStream and sends
 //! each email once.
 
-mod service;
-
 use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use micro_payments_rs::{
     db::migrations,
     events,
-    notification::{self, AuthRpcUsers, CachedUsers, Notifier, Sender, Smtp, Store, Users},
     platform::{
         config::Env,
         errors::AppError,
@@ -18,6 +15,7 @@ use micro_payments_rs::{
     },
     proto::generated::services::AuthServiceClient,
 };
+use notification::{self, AuthRpcUsers, CachedUsers, Notifier, Sender, Smtp, Store, Users, server};
 
 #[tokio::main]
 async fn main() {
@@ -48,7 +46,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     runtime::init_logging(config.log_level, config.log_format);
     tracing::info!(env = %config.env, "starting");
     let telemetry = telemetry::setup(Options {
-        service: service::NAME.to_owned(),
+        service: server::NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         env: config.env.clone(),
     })?;
@@ -97,7 +95,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let nats_client = nats::connect(&config.nats_url, service::NAME).await?;
+    let nats_client = nats::connect(&config.nats_url, server::NAME).await?;
     let jetstream = async_nats::jetstream::new(nats_client.clone());
 
     let transfer_consumer = notifier
@@ -128,7 +126,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         probes.clone().router().merge(metrics::router()),
     ));
 
-    let web = service::web(&config.http_addr, router, registry, config.shutdown_timeout);
+    let web = server::web(&config.http_addr, router, registry, config.shutdown_timeout);
     web.start()
         .await
         .map_err(|error| AppError::internal(error).context("notification web start"))?;

@@ -1,8 +1,9 @@
 # AGENTS.md
 
 This crate is the [`rust-micro`](https://docs.rs/rust-micro) service
-`notification` in the `micro-payments-rs` workspace. Shared domain and platform
-code lives in `crates/micro-payments-rs`.
+`notification` in the `micro-payments-rs` workspace. Shared platform code and
+proto contracts live in `crates/micro-payments-rs`; the notification domain
+lives here.
 
 ## Commands
 
@@ -12,8 +13,9 @@ cargo test -p notification
 cargo run -p notification
 ```
 
-The probes and metrics listener registers as `notification`. With the `micro`
-CLI:
+The service consumes transfer and wallet events from JetStream and calls
+`AuthService.GetUser` over mTLS gRPC to resolve recipient emails. The probes
+and metrics listener registers as `notification`. With the `micro` CLI:
 
 ```bash
 micro describe notification --json
@@ -21,10 +23,18 @@ micro describe notification --json
 
 ## Structure
 
-- `src/service.rs` builds the `notification` listener with
+- `src/config.rs` reads the service configuration.
+- `src/domain` holds message composition, the user cache, the auth gRPC
+  lookup, SMTP delivery, the delivery store and notifier, and JetStream
+  consumption.
+- `src/dao` holds the SQL access for notifications and dead letters.
+- `src/lib.rs` exposes the layers and the notification migrations.
+- `src/server.rs` builds the `notification` listener with
   `rust_micro::web::Service`.
 - `src/main.rs` wires configuration, PostgreSQL, JetStream consumers, the
   `AuthService.GetUser` gRPC client, and graceful shutdown.
+- `tests/notification.rs` covers config, composition, cache, auth lookup,
+  SMTP, delivery state, dead letters, JetStream consumption, and DAO queries.
 
 ## Rules
 

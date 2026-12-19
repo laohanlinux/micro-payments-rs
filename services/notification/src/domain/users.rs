@@ -2,11 +2,12 @@
 
 use uuid::Uuid;
 
-use crate::{
-    notification::message::{permanent, transient},
+use micro_payments_rs::{
     platform::{errors::AppError, micro},
     proto::generated::{auth::v1 as pb, services::AuthServiceClient},
 };
+
+use crate::domain::message::{permanent, transient};
 
 /// Knows where to reach a user. Events carry user IDs, never addresses: an
 /// address can change, and events stay in the stream for a month.

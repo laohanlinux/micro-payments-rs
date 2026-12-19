@@ -5,10 +5,11 @@ use std::{future::Future, time::Duration};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use micro_payments_rs::platform::errors::AppError;
+
 use crate::{
-    db::notification::{self as dbn, DeadLetter, InsertDeadLetterParams, MarkReplayedParams},
-    notification::message::{Message, transient},
-    platform::errors::AppError,
+    dao::notification::{self as dbn, DeadLetter, InsertDeadLetterParams, MarkReplayedParams},
+    domain::message::{Message, transient},
 };
 
 /// How long a claimed notification is reserved for one worker. A retry can

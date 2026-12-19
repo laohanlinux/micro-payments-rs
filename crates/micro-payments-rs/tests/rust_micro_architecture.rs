@@ -4,21 +4,13 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::{Router, extract::ConnectInfo, http::StatusCode, routing::get};
-use micro_payments_rs::{
-    notification::{AuthRpcUsers, Users as _, is_permanent},
-    platform::{errors::AppError, micro},
-    proto::generated::{
-        auth::v1 as pb,
-        services::{AuthServiceClient, AuthServiceService, register_auth_service},
-    },
-};
+use micro_payments_rs::platform::{errors::AppError, micro};
 use rust_micro::{
     cmd::Config as MicroConfig,
     registry::{Registry, memory::MemoryRegistry},
     service::Service as MicroService,
 };
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct EchoRequest {
@@ -220,132 +212,6 @@ async fn web_service_stop_finishes_in_flight_requests() {
     service.stop().await.unwrap();
     assert_eq!(request.await.unwrap(), "finished");
     release_task.await.unwrap();
-}
-
-struct FakeAuth {
-    known: Uuid,
-    missing: Uuid,
-}
-
-#[rust_micro::async_trait]
-impl AuthServiceService for FakeAuth {
-    async fn register(
-        &self,
-        _ctx: rust_micro::Context,
-        _request: pb::RegisterRequest,
-    ) -> rust_micro::Result<pb::RegisterResponse> {
-        Err(micro::app_error(
-            AppError::internal(std::io::Error::other("unused")),
-            "auth",
-        ))
-    }
-
-    async fn login(
-        &self,
-        _ctx: rust_micro::Context,
-        _request: pb::LoginRequest,
-    ) -> rust_micro::Result<pb::LoginResponse> {
-        Err(micro::app_error(
-            AppError::internal(std::io::Error::other("unused")),
-            "auth",
-        ))
-    }
-
-    async fn refresh(
-        &self,
-        _ctx: rust_micro::Context,
-        _request: pb::RefreshRequest,
-    ) -> rust_micro::Result<pb::RefreshResponse> {
-        Err(micro::app_error(
-            AppError::internal(std::io::Error::other("unused")),
-            "auth",
-        ))
-    }
-
-    async fn logout(
-        &self,
-        _ctx: rust_micro::Context,
-        _request: pb::LogoutRequest,
-    ) -> rust_micro::Result<pb::LogoutResponse> {
-        Err(micro::app_error(
-            AppError::internal(std::io::Error::other("unused")),
-            "auth",
-        ))
-    }
-
-    async fn me(
-        &self,
-        _ctx: rust_micro::Context,
-        _request: pb::MeRequest,
-    ) -> rust_micro::Result<pb::MeResponse> {
-        Err(micro::app_error(
-            AppError::internal(std::io::Error::other("unused")),
-            "auth",
-        ))
-    }
-
-    async fn get_user(
-        &self,
-        _ctx: rust_micro::Context,
-        request: pb::GetUserRequest,
-    ) -> rust_micro::Result<pb::GetUserResponse> {
-        match Uuid::parse_str(&request.id) {
-            Ok(id) if id == self.known => Ok(pb::GetUserResponse {
-                user: Some(pb::User {
-                    id: id.to_string(),
-                    email: "alice@example.com".to_owned(),
-                    created_at: Some(prost_types::Timestamp {
-                        seconds: 1,
-                        nanos: 0,
-                    }),
-                }),
-            }),
-            Ok(id) if id == self.missing => Err(micro::app_error(AppError::not_found(), "auth")),
-            _ => Err(micro::app_error(
-                AppError::internal(std::io::Error::other("broken")),
-                "auth",
-            )),
-        }
-    }
-}
-
-#[tokio::test]
-async fn auth_rpc_users_calls_the_registered_auth_service() {
-    let known = Uuid::from_u128(1);
-    let missing = Uuid::from_u128(2);
-    let broken = Uuid::from_u128(3);
-    let registry = Arc::new(MemoryRegistry::new());
-    let config = MicroConfig {
-        server_address: "127.0.0.1:0".to_owned(),
-        ..MicroConfig::default()
-    };
-    let service = micro::grpc_service(
-        &config,
-        "auth",
-        "1.0.0",
-        "127.0.0.1:0",
-        registry.clone(),
-        micro::grpc_server_transport(None),
-        vec![micro::context_wrapper()],
-    )
-    .unwrap();
-    register_auth_service(service.server(), Arc::new(FakeAuth { known, missing })).unwrap();
-    service.start().await.unwrap();
-    let client = AuthServiceClient::new(
-        micro::grpc_client(
-            &config,
-            registry,
-            micro::grpc_client_transport(None, None),
-            Duration::from_secs(2),
-        ),
-        "auth",
-    );
-    let users = AuthRpcUsers::new(client);
-
-    assert_eq!(users.email(known).await.unwrap(), "alice@example.com");
-    assert!(is_permanent(&users.email(missing).await.unwrap_err()));
-    assert!(!is_permanent(&users.email(broken).await.unwrap_err()));
-    service.stop().await.unwrap();
 }
 
 #[tokio::test]
