@@ -16,10 +16,14 @@ The service exposes `Auth.GetUser` over mTLS gRPC and serves its HTTP API as
 `auth-web`. With the `micro` CLI:
 
 ```bash
-micro call auth Auth.GetUser '{"id":"<user-id>"}'
+micro call auth Auth.GetUser '{"id":"<user-id>"}' --transport grpc \
+  --tls_ca <tls>/ca.pem --tls_cert <tls>/cert.pem --tls_key <tls>/key.pem
 micro describe auth --json
 micro describe auth-web --json
 ```
+
+`Auth.GetUser` accepts client certificates from the `notification` service
+only.
 
 ## Structure
 

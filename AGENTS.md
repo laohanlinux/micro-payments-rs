@@ -22,11 +22,15 @@ cargo run -p gateway
 - `tools/micro-payments-tools`: development and operations binaries (`devca`,
   `eventlog`, `webhook-receiver`, `chaos`).
 
-If the `micro` CLI is installed, call the generated endpoint with:
+If the `micro` CLI is installed, call a JSON RPC endpoint over mTLS with:
 
 ```bash
-micro call auth Auth.GetUser '{"id":"<user-id>"}'
+micro call auth Auth.GetUser '{"id":"<user-id>"}' --transport grpc \
+  --tls_ca <tls>/ca.pem --tls_cert <tls>/cert.pem --tls_key <tls>/key.pem
 ```
+
+The client certificate must belong to an allowed peer (`notification` for
+`Auth.GetUser`). `--tls_server_name` defaults to the called service.
 
 Inspect a running service's versions, endpoints, schemas, and nodes:
 

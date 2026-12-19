@@ -22,7 +22,11 @@ micro describe wallet-web --json
 ```
 
 The generated RPC stubs use protobuf payloads; use the typed clients in
-`micro_payments_rs::wallet::grpc` for calls.
+`micro_payments_rs::wallet::grpc` for calls. `micro call` and `micro stream`
+send JSON payloads, while these generated handlers decode protobuf.
+
+Over mTLS, `WalletService.*` accepts client certificates from `gateway` and
+`HoldService.*` from `transfer`.
 
 ## Structure
 
