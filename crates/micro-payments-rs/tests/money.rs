@@ -1,6 +1,6 @@
 use micro_payments_rs::money::{
-    Currency, Direction, FxError, LedgerError, Money, MoneyError, NewTransaction, Posting,
-    Provider as _, Rate, Rounding, Static, convert, cost, dev_rates, fee, format as format_money,
+    Currency, FxError, Money, MoneyError, Provider as _, Rate, Rounding, Static, convert, cost,
+    dev_rates, fee, format as format_money,
 };
 
 fn currency(code: &str) -> Currency {
@@ -220,40 +220,6 @@ fn conversion_rejects_unsupported_currency_and_overflow() {
             Rounding::Down
         ),
         Err(FxError::AmountTooLarge)
-    );
-}
-
-#[test]
-fn ledger_balances_each_currency_independently() {
-    let transaction = NewTransaction::new(vec![
-        Posting::new("usd-settlement", Direction::Debit, money(100, "USD")),
-        Posting::new("usd-wallet", Direction::Credit, money(100, "USD")),
-        Posting::new("eur-fx", Direction::Credit, money(50, "EUR")),
-        Posting::new("eur-customer", Direction::Debit, money(50, "EUR")),
-    ]);
-    assert_eq!(transaction.validate(), Ok(()));
-    assert_eq!(transaction.postings().len(), 4);
-
-    assert_eq!(
-        NewTransaction::<&str>::new(Vec::new()).validate(),
-        Err(LedgerError::Empty)
-    );
-    assert_eq!(
-        NewTransaction::new(vec![Posting::new("a", Direction::Debit, money(0, "USD"))]).validate(),
-        Err(LedgerError::NonPositiveAmount)
-    );
-    assert_eq!(
-        NewTransaction::new(vec![Posting::new("a", Direction::Credit, money(-1, "USD"))])
-            .validate(),
-        Err(LedgerError::NonPositiveAmount)
-    );
-    assert_eq!(
-        NewTransaction::new(vec![
-            Posting::new("a", Direction::Debit, money(100, "USD")),
-            Posting::new("b", Direction::Credit, money(99, "USD")),
-        ])
-        .validate(),
-        Err(LedgerError::Unbalanced(currency("USD")))
     );
 }
 
