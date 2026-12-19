@@ -29,7 +29,7 @@ make down
 `up` 执行顺序：
 
 1. 运行 `scripts/gen-secrets.sh ensure`：缺失时生成 `secrets/auth_ed25519*.pem` 和各服务 mTLS 证书。
-2. 构建 `micro-payments/<service>:<VERSION>` 镜像；`VERSION` 默认取 `git describe --always --dirty`，也可显式设置。
+2. 构建 `micro-payments/<service>:<VERSION>` 镜像；`VERSION` 默认取 `git describe --always --dirty`，也可显式设置。Dockerfile 会在 `web` 阶段执行 `web/admin` 的 `npm ci && npm run build`，并把静态资源放入镜像的 `/web/admin/dist`。
 3. 启动 PostgreSQL、Redis、NATS JetStream、Mailpit、Jaeger、Prometheus、Grafana。
 4. 运行一次性迁移容器：`auth-migrate`、`wallet-migrate`、`transfer-migrate`、`notification-migrate`、`webhook-migrate`。迁移使用各服务的 `*_owner` 角色，应用容器使用权限更小的 `*_app` 角色。
 5. 启动服务并等待健康检查；通知服务在 wallet/transfer 建立 JetStream 流后启动，gateway 等待 auth/wallet/transfer/webhook 就绪，admin 等待 auth/transfer 就绪。
@@ -73,7 +73,7 @@ curl -fsS http://127.0.0.1:8081/readyz
 本地密钥位于被 `.gitignore` 忽略的 `secrets/` 下：
 
 - `secrets/auth_ed25519.pem`：auth 的 Ed25519 PKCS#8 私钥，只挂载给 auth。
-- `secrets/auth_ed25519.pub.pem`：公钥，挂载给 gateway、wallet、transfer、webhook。
+- `secrets/auth_ed25519.pub.pem`：公钥，挂载给 admin、gateway、wallet、transfer、webhook。
 - `secrets/tls/<service>/{ca.pem,cert.pem,key.pem}`：由 `devca` 生成的开发 mTLS 证书，服务名包括 `admin`、`auth`、`gateway`、`notification`、`transfer`、`wallet`、`webhook`、`ops`。
 
 ```bash
@@ -92,13 +92,13 @@ PostgreSQL 首次创建数据卷时，`deploy/postgres` 下的 SQL 会创建：
 - 每个库一对角色：`<service>_owner`（迁移）和 `<service>_app`（应用只读写数据）
 - `pg_stat_statements` 扩展支持
 
-服务启动时通过 `--migrate` 运行自己的 `services/<service>/db/migrations`。镜像内的 `auth`、`wallet`、`transfer`、`notification`、`webhook` 都支持该参数；`gateway` 没有数据库。
+服务启动时通过 `--migrate` 运行自己的 `services/<service>/db/migrations`。镜像内的 `auth`、`wallet`、`transfer`、`notification`、`webhook` 都支持该参数；`gateway` 与 `admin` 无数据库，因此没有迁移容器。
 
 对单个服务重新执行迁移：
 
 ```bash
 ./scripts/deploy.sh migrate wallet
-# 也可一次指定多个（gateway 会被跳过）：
+# 也可一次指定多个（gateway/admin 会被跳过）：
 ./scripts/deploy.sh migrate auth transfer
 ```
 
@@ -135,7 +135,7 @@ make images VERSION=dev
 
 ## 服务发现与网络
 
-Compose 内所有服务通过 `MICRO_REGISTRY=nats` 和 `MICRO_REGISTRY_ADDRESS=nats://nats:4222` 注册/发现服务；gateway 与 transfer 仍使用显式的 `*_ADDR` 地址回退（`dns:///wallet:9081` 等）。notification 通过 NATS registry 解析 auth 的 gRPC 地址，因此依赖顺序中包含 auth 就绪。
+Compose 内所有服务通过 `MICRO_REGISTRY=nats` 和 `MICRO_REGISTRY_ADDRESS=nats://nats:4222` 注册/发现服务；gateway、transfer 与 admin 仍使用显式的 `*_ADDR` 地址回退（`dns:///wallet:9081`、`ADMIN_AUTH_ADDR` 等）。notification 通过 NATS registry 解析 auth 的 gRPC 地址，因此依赖顺序中包含 auth 就绪。
 
 内部 gRPC 和 internal 端口使用 mTLS，并按对端证书名称做端点授权：
 

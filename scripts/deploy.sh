@@ -10,13 +10,14 @@
 #   ./scripts/deploy.sh secrets   ensure local keys and mTLS certificates
 #
 # Common overrides: VERSION (image tag), GATEWAY_PORT (default 8080),
-# INTERNAL_BIND (default 127.0.0.1), NO_BUILD=1 for `up` without rebuilding.
+# ADMIN_PORT/ADMIN_BIND (default 8090/127.0.0.1), INTERNAL_BIND (default
+# 127.0.0.1), NO_BUILD=1 for `up` without rebuilding.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-SERVICES="auth gateway notification transfer wallet webhook"
+SERVICES="admin auth gateway notification transfer wallet webhook"
 command_name="${1:-up}"
 if [ "$#" -gt 0 ]; then
   shift
@@ -44,13 +45,14 @@ require_docker() {
 
 wait_health() {
   local service url
-  for service in auth wallet transfer webhook notification; do
+  for service in auth wallet transfer webhook notification admin; do
     case "$service" in
       auth) url="http://127.0.0.1:8082/readyz" ;;
       wallet) url="http://127.0.0.1:8081/readyz" ;;
       transfer) url="http://127.0.0.1:8083/readyz" ;;
       webhook) url="http://127.0.0.1:8085/readyz" ;;
       notification) url="http://127.0.0.1:8084/readyz" ;;
+      admin) url="http://127.0.0.1:9086/readyz" ;;
     esac
     local attempt=0
     until curl -fsS "$url" >/dev/null 2>&1; do
@@ -68,16 +70,6 @@ wait_health() {
     attempt=$((attempt + 1))
     if [ "$attempt" -ge 60 ]; then
       echo "deploy: gateway did not become ready at http://127.0.0.1:9080/readyz" >&2
-      compose ps
-      exit 1
-    fi
-    sleep 1
-  done
-  attempt=0
-  until curl -fsS "http://127.0.0.1:9086/readyz" >/dev/null 2>&1; do
-    attempt=$((attempt + 1))
-    if [ "$attempt" -ge 60 ]; then
-      echo "deploy: admin did not become ready at http://127.0.0.1:9086/readyz" >&2
       compose ps
       exit 1
     fi
@@ -131,13 +123,13 @@ EOF
     compose up -d --wait postgres
     for service in "$@"; do
       case "$service" in
-        auth|gateway|notification|transfer|wallet|webhook) ;;
+        admin|auth|gateway|notification|transfer|wallet|webhook) ;;
         *)
           echo "deploy: unknown service $service" >&2
           exit 2
           ;;
       esac
-      if [ "$service" = gateway ]; then
+      if [ "$service" = gateway ] || [ "$service" = admin ]; then
         continue
       fi
       compose build "$service"

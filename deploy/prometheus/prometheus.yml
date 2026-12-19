@@ -8,6 +8,8 @@ scrape_configs:
     static_configs:
       - targets: ["gateway:9080"]
         labels: {service: gateway}
+      - targets: ["admin:9086"]
+        labels: {service: admin}
       - targets: ["wallet:8081"]
         labels: {service: wallet}
       - targets: ["auth:8082"]
