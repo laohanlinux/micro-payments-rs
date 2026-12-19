@@ -1912,7 +1912,7 @@ dependencies = [
 [[package]]
 name = "micro-build"
 version = "0.1.0"
-source = "git+https://github.com/rust-infra/rust-micro.git?rev=e9432fe03cb626516d0f54df96303b6f7dff926a#e9432fe03cb626516d0f54df96303b6f7dff926a"
+source = "git+https://github.com/rust-infra/rust-micro.git?branch=main#c61c249befae8ad4d5249000fbc7a1d0fde54bfa"
 dependencies = [
  "heck",
  "micro-core",
@@ -1926,7 +1926,7 @@ dependencies = [
 [[package]]
 name = "micro-core"
 version = "0.1.0"
-source = "git+https://github.com/rust-infra/rust-micro.git?rev=e9432fe03cb626516d0f54df96303b6f7dff926a#e9432fe03cb626516d0f54df96303b6f7dff926a"
+source = "git+https://github.com/rust-infra/rust-micro.git?branch=main#c61c249befae8ad4d5249000fbc7a1d0fde54bfa"
 dependencies = [
  "async-trait",
  "axum",
@@ -1969,7 +1969,7 @@ dependencies = [
 [[package]]
 name = "micro-macros"
 version = "0.1.0"
-source = "git+https://github.com/rust-infra/rust-micro.git?rev=e9432fe03cb626516d0f54df96303b6f7dff926a#e9432fe03cb626516d0f54df96303b6f7dff926a"
+source = "git+https://github.com/rust-infra/rust-micro.git?branch=main#c61c249befae8ad4d5249000fbc7a1d0fde54bfa"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2030,7 +2030,7 @@ dependencies = [
 [[package]]
 name = "micro-plugins"
 version = "0.1.0"
-source = "git+https://github.com/rust-infra/rust-micro.git?rev=e9432fe03cb626516d0f54df96303b6f7dff926a#e9432fe03cb626516d0f54df96303b6f7dff926a"
+source = "git+https://github.com/rust-infra/rust-micro.git?branch=main#c61c249befae8ad4d5249000fbc7a1d0fde54bfa"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -3164,7 +3164,7 @@ dependencies = [
 [[package]]
 name = "rust-micro"
 version = "0.1.0"
-source = "git+https://github.com/rust-infra/rust-micro.git?rev=e9432fe03cb626516d0f54df96303b6f7dff926a#e9432fe03cb626516d0f54df96303b6f7dff926a"
+source = "git+https://github.com/rust-infra/rust-micro.git?branch=main#c61c249befae8ad4d5249000fbc7a1d0fde54bfa"
 dependencies = [
  "async-trait",
  "micro-build",
