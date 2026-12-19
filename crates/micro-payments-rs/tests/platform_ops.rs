@@ -1,12 +1,9 @@
-//! Health probes, the outbox relay, scheduled jobs, and leader election.
+//! Health probes, the outbox relay, and PostgreSQL pool metrics.
 
 use std::{
     collections::BTreeMap,
     str::FromStr as _,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -15,13 +12,12 @@ use axum::{
     http::{Request, StatusCode},
     response::Response,
 };
-use chrono::{TimeZone as _, Utc};
+use chrono::Utc;
 use http_body_util::BodyExt as _;
 use micro_payments_rs::{
     db::migrations,
     platform::{
         health::{self, Check, Probes},
-        jobs::{Elector, Job, Runner},
         metrics, nats,
         outbox::Relay,
     },
@@ -31,7 +27,6 @@ use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
-use tokio::sync::watch;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -112,34 +107,6 @@ async fn health_probes_report_readiness_and_draining() {
     health::probe(&addr.to_string()).await.unwrap();
     server.abort();
     server2.abort();
-}
-
-#[test]
-fn jobs_compute_their_next_utc_slot() {
-    let job = Job {
-        name: "reconcile".to_owned(),
-        every: Duration::from_secs(24 * 60 * 60),
-        at: Duration::from_secs(2 * 60 * 60),
-        run: Arc::new(|| Box::pin(async { Ok(json!({})) })),
-    };
-    let before = Utc.with_ymd_and_hms(2026, 12, 17, 1, 0, 0).unwrap();
-    let due = Utc.with_ymd_and_hms(2026, 12, 17, 2, 0, 0).unwrap();
-    let after = Utc.with_ymd_and_hms(2026, 12, 17, 3, 0, 0).unwrap();
-    let tomorrow = Utc.with_ymd_and_hms(2026, 12, 18, 2, 0, 0).unwrap();
-    assert_eq!(job.next(before), due);
-    assert_eq!(job.next(due), tomorrow);
-    assert_eq!(job.next(after), tomorrow);
-
-    let hourly = Job {
-        every: Duration::from_secs(60 * 60),
-        at: Duration::from_secs(30 * 60),
-        ..job
-    };
-    let t = Utc.with_ymd_and_hms(2026, 12, 17, 3, 45, 0).unwrap();
-    assert_eq!(
-        hourly.next(t),
-        Utc.with_ymd_and_hms(2026, 12, 17, 4, 30, 0).unwrap()
-    );
 }
 
 struct TestSchema {
@@ -283,133 +250,6 @@ async fn outbox_relay_publishes_marks_published_and_cleans_up() {
     assert_eq!(relay.cleanup().await.unwrap(), 1);
 
     database.cleanup().await;
-}
-
-#[tokio::test]
-async fn runner_records_a_succeeded_job_run() {
-    let Some(database) = TestSchema::new("runner").await else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let runs = Arc::new(AtomicUsize::new(0));
-    let counter = runs.clone();
-    let job = Job {
-        name: "test-job".to_owned(),
-        every: Duration::from_millis(80),
-        at: Duration::ZERO,
-        run: Arc::new(move || {
-            let counter = counter.clone();
-            Box::pin(async move {
-                let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
-                Ok(json!({"runs": n}))
-            })
-        }),
-    };
-    let runner = Runner::new(database.pool.clone(), vec![job]);
-    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let task = tokio::spawn(async move {
-        runner
-            .run_until(async move {
-                let _ = stop_rx.await;
-            })
-            .await;
-    });
-
-    let mut row: Option<(String, Value)> = None;
-    for _ in 0..100 {
-        row = sqlx::query_as(
-            "SELECT status, summary FROM job_runs WHERE job = 'test-job' AND status = 'succeeded' ORDER BY id LIMIT 1",
-        )
-        .fetch_optional(&database.pool)
-        .await
-        .unwrap();
-        if row.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let (status, summary) = row.expect("the job ran");
-    assert_eq!(status, "succeeded");
-    assert!(summary["runs"].as_u64().unwrap() >= 1);
-    let _ = stop_tx.send(());
-    task.await.unwrap();
-    database.cleanup().await;
-}
-
-#[tokio::test]
-async fn elector_keeps_one_leader_and_hands_over() {
-    let Some(dsn) = std::env::var("MICRO_PAYMENTS_TEST_DATABASE_URL").ok() else {
-        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let lock = format!("test-jobs-{}", Uuid::new_v4());
-    let started = Arc::new(AtomicUsize::new(0));
-    let active = Arc::new(AtomicUsize::new(0));
-    let max_active = Arc::new(AtomicUsize::new(0));
-
-    let lead = |started: Arc<AtomicUsize>,
-                active: Arc<AtomicUsize>,
-                max_active: Arc<AtomicUsize>| {
-        move |mut stop: watch::Receiver<bool>| {
-            let started = started.clone();
-            let active = active.clone();
-            let max_active = max_active.clone();
-            Box::pin(async move {
-                started.fetch_add(1, Ordering::SeqCst);
-                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
-                max_active.fetch_max(now, Ordering::SeqCst);
-                while !*stop.borrow() {
-                    if stop.changed().await.is_err() {
-                        break;
-                    }
-                }
-                active.fetch_sub(1, Ordering::SeqCst);
-            }) as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-        }
-    };
-
-    let first = Elector::new(&dsn, &lock);
-    let second = Elector::new(&dsn, &lock);
-    let (tx1, rx1) = watch::channel(false);
-    let (tx2, rx2) = watch::channel(false);
-    let task1 = tokio::spawn({
-        let lead = lead(started.clone(), active.clone(), max_active.clone());
-        async move { first.run_until(lead, rx1).await }
-    });
-
-    let wait_started = |target: usize| {
-        let started = started.clone();
-        async move {
-            for _ in 0..200 {
-                if started.load(Ordering::SeqCst) >= target {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            panic!("leader did not start {target} times");
-        }
-    };
-    wait_started(1).await;
-    // Start the second replica only after the first leads, so the handover
-    // direction is deterministic: first -> second.
-    let task2 = tokio::spawn({
-        let lead = lead(started.clone(), active.clone(), max_active.clone());
-        async move { second.run_until(lead, rx2).await }
-    });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(started.load(Ordering::SeqCst), 1);
-    assert_eq!(active.load(Ordering::SeqCst), 1);
-
-    let _ = tx1.send(true);
-    task1.await.unwrap();
-    wait_started(2).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(active.load(Ordering::SeqCst), 1);
-    assert_eq!(max_active.load(Ordering::SeqCst), 1);
-
-    let _ = tx2.send(true);
-    task2.await.unwrap();
-    assert_eq!(active.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

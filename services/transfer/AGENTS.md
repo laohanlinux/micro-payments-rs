@@ -40,7 +40,7 @@ review methods also require a bearer token with the `reviewer` role.
   counter, wallet calls, the saga orchestrator, review, and request
   validation.
 - `src/dao` holds the SQL access for transfers, saga steps, risk decisions,
-  and the outbox.
+  the audit log, and the outbox.
 - `src/lib.rs` exposes the layers and the transfer migrations.
 - `src/server.rs` builds the rust-micro gRPC service and the `transfer-ops`
   listener with `rust_micro::service::Service::builder()` and

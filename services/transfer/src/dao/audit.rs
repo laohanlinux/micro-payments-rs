@@ -3,7 +3,7 @@
 use serde_json::Value;
 use sqlx::PgExecutor;
 
-use crate::platform::{errors::AppError, request_context};
+use micro_payments_rs::platform::{errors::AppError, request_context};
 
 /// One sensitive action.
 #[derive(Debug, Clone)]

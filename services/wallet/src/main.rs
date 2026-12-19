@@ -15,7 +15,6 @@ use micro_payments_rs::{
         health::{self, Probes},
         http,
         idempotency::Store as KeyStore,
-        jobs::{Elector, Runner},
         metrics, micro, mtls, nats,
         outbox::Relay,
         postgres, redis, runtime,
@@ -26,7 +25,9 @@ use tokio::sync::watch;
 use wallet::{
     self, config,
     domain::{Service, Store},
-    handler, server,
+    handler,
+    jobs::{Elector, Runner},
+    server,
 };
 
 #[tokio::main]

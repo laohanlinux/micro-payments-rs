@@ -4,6 +4,7 @@ pub mod config;
 pub mod dao;
 pub mod domain;
 pub mod handler;
+pub mod jobs;
 pub mod server;
 
 pub use config::Config;
@@ -18,8 +19,8 @@ pub fn reconcile_job(
     store: Store,
     every: std::time::Duration,
     at: std::time::Duration,
-) -> micro_payments_rs::platform::jobs::Job {
-    micro_payments_rs::platform::jobs::Job {
+) -> jobs::Job {
+    jobs::Job {
         name: "reconcile".to_owned(),
         every,
         at,

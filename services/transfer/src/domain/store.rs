@@ -10,14 +10,14 @@ use uuid::Uuid;
 use micro_payments_rs::{
     events::{self, transfer as transfer_events},
     money::Currency,
-    platform::{audit, errors::AppError, request_context},
+    platform::{errors::AppError, request_context},
 };
 
 use crate::{
     dao::{
         self as dbt, AdvanceTransferParams, ClaimTransfersParams, CreateTransferParams,
         GetTransferByKeyParams, InsertDecisionParams, InsertOutboxEventParams, InsertStepParams,
-        PaidBeforeParams, RetryTransferParams,
+        PaidBeforeParams, RetryTransferParams, audit,
     },
     domain::{
         model::{Step, Transfer, Verdict, is_stale, not_in_review, stale, transfer_not_found},

@@ -1,6 +1,5 @@
 //! Shared runtime primitives for every payments service.
 
-pub mod audit;
 pub mod authn;
 pub mod config;
 pub mod debug;
@@ -8,7 +7,6 @@ pub mod errors;
 pub mod health;
 pub mod http;
 pub mod idempotency;
-pub mod jobs;
 pub mod metrics;
 pub mod micro;
 pub mod mtls;

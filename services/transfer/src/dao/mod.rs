@@ -1,5 +1,6 @@
 //! Data access for the transfer service's PostgreSQL tables.
 
+pub mod audit;
 pub mod outbox;
 pub mod transfer;
 
