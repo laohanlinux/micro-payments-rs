@@ -61,6 +61,7 @@ micro describe gateway --json
 
 ## References
 
+- Architecture overview: `docs/architecture/README.md`
 - API docs: https://docs.rs/rust-micro
 - Architecture: https://github.com/rust-infra/rust-micro/blob/main/docs/ARCHITECTURE.md
 - Examples: https://github.com/rust-infra/rust-micro/tree/main/examples
