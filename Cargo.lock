@@ -2042,7 +2042,6 @@ dependencies = [
  "flate2",
  "futures-util",
  "getrandom 0.4.4",
- "hmac 0.13.0",
  "http",
  "http-body-util",
  "hyper",
@@ -2065,7 +2064,6 @@ dependencies = [
  "serde_path_to_error",
  "sha2 0.11.3",
  "sqlx",
- "subtle",
  "thiserror",
  "time",
  "tokio",
@@ -2073,7 +2071,6 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
- "url",
  "uuid",
  "x509-parser",
 ]

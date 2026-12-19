@@ -593,16 +593,19 @@ async fn auth_service_serves_get_user_to_the_notification_client() {
         server_address: "127.0.0.1:0".to_owned(),
         ..MicroConfig::default()
     };
-    let rpc = micro::grpc_service(
-        &config,
-        "auth",
-        env!("CARGO_PKG_VERSION"),
-        "127.0.0.1:0",
-        registry.clone(),
-        micro::grpc_server_transport(None),
-        vec![micro::context_wrapper()],
-    )
-    .unwrap();
+    let mut rpc_config = config.clone();
+    rpc_config.server_address = "127.0.0.1:0".to_owned();
+    rpc_config.transport = "grpc".to_owned();
+    let rpc = MicroService::builder()
+        .name("auth")
+        .version(env!("CARGO_PKG_VERSION"))
+        .handle_signal(false)
+        .registry(registry.clone())
+        .transport(micro::grpc_server_transport(None))
+        .from_config(rpc_config)
+        .wrap_handler(micro::context_wrapper())
+        .build()
+        .unwrap();
     auth::handler::auth_service::register(rpc.server(), service, verifier).unwrap();
     rpc.start().await.unwrap();
 

@@ -352,14 +352,6 @@ pub fn grpc_authorizer(rules: &[(&str, &[&str])]) -> rust_micro::server::Handler
     })
 }
 
-/// A test helper: pretends the request came over mTLS from `name`.
-pub fn mock_peer(name: &str) -> axum::Extension<ConnectInfo<PeerAddr>> {
-    axum::Extension(ConnectInfo(PeerAddr {
-        addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-        peer: Some(name.to_owned()),
-    }))
-}
-
 /// A TCP listener that performs the TLS handshake and extracts the client's
 /// service name before axum sees the connection.
 pub struct TlsListener {

@@ -26,14 +26,6 @@ use crate::platform::{
 pub const MAX_BODY_BYTES: usize = 1 << 20;
 pub const REQUEST_ID_HEADER: &str = "X-Request-ID";
 
-/// The validated request ID, carried to the proxy and downstream calls.
-#[derive(Clone, Debug)]
-pub struct RequestId(pub String);
-
-/// The request's trace context, carried to the proxy and downstream calls.
-#[derive(Clone, Debug)]
-pub struct TraceContext(pub SpanContext);
-
 #[derive(Serialize)]
 struct ErrorBody<'a> {
     error: ErrorDetail<'a>,
@@ -263,7 +255,7 @@ fn quiet(path: &str) -> bool {
     matches!(path, "/healthz" | "/readyz" | "/metrics")
 }
 
-async fn apply_request_context(mut request: Request, next: Next, continue_trace: bool) -> Response {
+async fn apply_request_context(request: Request, next: Next, continue_trace: bool) -> Response {
     let sent = request
         .headers()
         .get(REQUEST_ID_HEADER)
@@ -306,9 +298,6 @@ async fn apply_request_context(mut request: Request, next: Next, continue_trace:
     if let Some(route) = &route {
         telemetry_span.set_attribute("http.route", route.clone());
     }
-
-    request.extensions_mut().insert(RequestId(id.clone()));
-    request.extensions_mut().insert(TraceContext(trace.clone()));
 
     let context = RequestContext {
         request_id: id.clone(),

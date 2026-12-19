@@ -242,11 +242,6 @@ pub async fn shutdown_signal() {
     }
 }
 
-/// Waits up to `timeout` for the given services to stop.
-pub async fn wait_for_stop(timeout: Duration) {
-    let _ = tokio::time::timeout(timeout, std::future::pending::<()>()).await;
-}
-
 /// Resolves when `shutdown` changes to true, or its sender is dropped.
 pub async fn wait_for_shutdown(mut shutdown: tokio::sync::watch::Receiver<bool>) {
     if *shutdown.borrow() {

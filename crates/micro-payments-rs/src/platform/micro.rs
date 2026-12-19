@@ -1,11 +1,9 @@
-//! Shared rust-micro bootstrap: registry, gRPC transport, services, clients,
-//! and JSON handlers with request context and telemetry.
+//! Shared rust-micro bootstrap: registry, gRPC transport, clients, and
+//! request context wrappers.
 
-use std::{collections::BTreeMap, future::Future, marker::PhantomData, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use axum::Router;
 use rust_micro::{
-    broker::Broker,
     client::Client,
     cmd::Config,
     context::Context,
@@ -14,7 +12,6 @@ use rust_micro::{
     server::{Handler, HandlerWrapper},
     transport::{TlsOptions, Transport},
 };
-use serde::{Serialize, de::DeserializeOwned};
 use tracing::Instrument as _;
 
 use crate::platform::{
@@ -43,13 +40,6 @@ pub fn registry(config: &Config) -> Result<Arc<dyn Registry>, AppError> {
     config
         .build_registry()
         .map_err(|error| AppError::internal(error).context("micro registry"))
-}
-
-/// Builds the configured broker.
-pub fn broker(config: &Config, registry: Arc<dyn Registry>) -> Result<Arc<dyn Broker>, AppError> {
-    config
-        .build_broker_with_registry(registry)
-        .map_err(|error| AppError::internal(error).context("micro broker"))
 }
 
 fn server_tls(credentials: &mtls::Config) -> TlsOptions {
@@ -96,55 +86,6 @@ pub fn grpc_client_transport(
         }
         None => Arc::new(rust_micro::plugins::grpc::GrpcTransport::new()),
     }
-}
-
-/// Builds a rust-micro gRPC service registered in `registry`.
-pub fn grpc_service(
-    config: &Config,
-    name: &str,
-    version: &str,
-    address: &str,
-    registry: Arc<dyn Registry>,
-    transport: Arc<dyn Transport>,
-    wrappers: Vec<HandlerWrapper>,
-) -> Result<rust_micro::service::Service, AppError> {
-    let mut config = config.clone();
-    config.server_address = listen_address(address).0;
-    // When no advertise address is configured, the rust-micro server replaces
-    // wildcard binds with the local interface IP for registry peers.
-    config.transport = "grpc".to_owned();
-    let mut builder = rust_micro::service::Service::builder()
-        .name(name)
-        .version(version)
-        .handle_signal(false)
-        .registry(registry)
-        .transport(transport)
-        .from_config(config);
-    for wrapper in wrappers {
-        builder = builder.wrap_handler(wrapper);
-    }
-    builder
-        .build()
-        .map_err(|error| AppError::internal(error).context("micro service"))
-}
-
-/// Builds a rust-micro web service for an axum router.
-pub fn web_service(
-    name: &str,
-    version: &str,
-    address: &str,
-    router: Router,
-    registry: Arc<dyn Registry>,
-) -> rust_micro::web::Service {
-    let (bind, advertise) = listen_address(address);
-    let mut service = rust_micro::web::Service::new(name, router)
-        .with_registry(registry)
-        .with_version(version)
-        .with_address(bind);
-    if let Some(advertise) = advertise {
-        service = service.with_advertise(advertise);
-    }
-    service
 }
 
 /// Splits a listen address into a bind address and an optional advertised
@@ -206,59 +147,6 @@ pub fn call_context() -> Context {
         }
     }
     ctx
-}
-
-/// Builds a JSON rust-micro handler from a stateful async function.
-pub fn json_handler<Req, Rsp, F, Fut>(endpoint: &'static str, handler: F) -> Arc<dyn Handler>
-where
-    Req: DeserializeOwned + Send + 'static,
-    Rsp: Serialize + DeserializeOwned + Send + 'static,
-    F: Fn(Context, Req) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = rust_micro::Result<Rsp>> + Send + 'static,
-{
-    Arc::new(JsonHandler {
-        endpoint,
-        handler,
-        marker: PhantomData,
-    })
-}
-
-struct JsonHandler<Req, Rsp, F> {
-    endpoint: &'static str,
-    handler: F,
-    marker: PhantomData<fn(Req) -> Rsp>,
-}
-
-#[rust_micro::async_trait]
-impl<Req, Rsp, F, Fut> Handler for JsonHandler<Req, Rsp, F>
-where
-    Req: DeserializeOwned + Send + 'static,
-    Rsp: Serialize + DeserializeOwned + Send + 'static,
-    F: Fn(Context, Req) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = rust_micro::Result<Rsp>> + Send + 'static,
-{
-    fn endpoint(&self) -> &str {
-        self.endpoint
-    }
-
-    async fn handle(
-        &self,
-        ctx: Context,
-        request: rust_micro::bytes::Bytes,
-    ) -> rust_micro::Result<rust_micro::bytes::Bytes> {
-        let request: Req = rust_micro::codec::json::decode(&request)?;
-        let response = (self.handler)(ctx, request).await?;
-        rust_micro::codec::json::encode(&response)
-    }
-
-    fn registry_endpoint(&self) -> rust_micro::registry::Endpoint {
-        rust_micro::registry::Endpoint {
-            name: self.endpoint.to_owned(),
-            request: Some(rust_micro::registry::schema_value_of::<Req>()),
-            response: Some(rust_micro::registry::schema_value_of::<Rsp>()),
-            metadata: BTreeMap::new(),
-        }
-    }
 }
 
 /// Handler wrapper that turns rust-micro metadata into a request context and
@@ -456,24 +344,4 @@ impl Registry for FallbackRegistry {
     fn string(&self) -> String {
         self.inner.string()
     }
-}
-
-/// A simple HTTP target resolved from a registry, with a configured fallback.
-pub async fn resolve_http_base(
-    registry: &dyn Registry,
-    service: &str,
-    fallback: Option<&url::Url>,
-) -> Option<String> {
-    if let Ok(found) = registry.get_service(service).await
-        && let Some(node) = found.nodes.first()
-    {
-        let address = node.address.trim();
-        if !address.is_empty() {
-            if address.starts_with("http://") || address.starts_with("https://") {
-                return Some(address.trim_end_matches('/').to_owned());
-            }
-            return Some(format!("http://{}", address.trim_end_matches('/')));
-        }
-    }
-    fallback.map(|url| url.as_str().trim_end_matches('/').to_owned())
 }

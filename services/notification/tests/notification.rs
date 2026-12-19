@@ -703,16 +703,18 @@ async fn auth_rpc_users_calls_the_registered_auth_service() {
         server_address: "127.0.0.1:0".to_owned(),
         ..MicroConfig::default()
     };
-    let service = micro::grpc_service(
-        &config,
-        "auth",
-        "1.0.0",
-        "127.0.0.1:0",
-        registry.clone(),
-        micro::grpc_server_transport(None),
-        vec![micro::context_wrapper()],
-    )
-    .unwrap();
+    let mut rpc_config = config.clone();
+    rpc_config.transport = "grpc".to_owned();
+    let service = rust_micro::service::Service::builder()
+        .name("auth")
+        .version("1.0.0")
+        .handle_signal(false)
+        .registry(registry.clone())
+        .transport(micro::grpc_server_transport(None))
+        .from_config(rpc_config)
+        .wrap_handler(micro::context_wrapper())
+        .build()
+        .unwrap();
     register_auth_service(service.server(), Arc::new(FakeAuth { known, missing })).unwrap();
     service.start().await.unwrap();
     let client = AuthServiceClient::new(

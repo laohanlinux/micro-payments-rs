@@ -1,132 +1,14 @@
-//! Coverage for the rust-micro service runtime: registry discovery, JSON RPC
-//! over the gRPC transport, handler wrappers, and web service hosting.
+//! Coverage for the rust-micro service runtime: fallback discovery and web
+//! service hosting.
 
 use std::{sync::Arc, time::Duration};
 
 use axum::{Router, extract::ConnectInfo, http::StatusCode, routing::get};
-use micro_payments_rs::platform::{errors::AppError, micro};
+use micro_payments_rs::platform::micro;
 use rust_micro::{
-    cmd::Config as MicroConfig,
     registry::{Registry, memory::MemoryRegistry},
-    service::Service as MicroService,
+    web::Service as WebService,
 };
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct EchoRequest {
-    message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct EchoResponse {
-    message: String,
-    request_id: String,
-}
-
-async fn start_echo(config: &MicroConfig, registry: Arc<MemoryRegistry>) -> MicroService {
-    let service = micro::grpc_service(
-        config,
-        "echo",
-        "1.0.0",
-        "127.0.0.1:0",
-        registry,
-        micro::grpc_server_transport(None),
-        vec![micro::context_wrapper()],
-    )
-    .unwrap();
-    service
-        .server()
-        .handle(micro::json_handler(
-            "Echo.Say",
-            |ctx, request: EchoRequest| async move {
-                let request_id = ctx.value("x-request-id").unwrap_or("").to_owned();
-                Ok::<_, rust_micro::Error>(EchoResponse {
-                    message: request.message,
-                    request_id,
-                })
-            },
-        ))
-        .unwrap();
-    service.start().await.unwrap();
-    service
-}
-
-#[tokio::test]
-async fn json_rpc_service_registers_and_calls_through_the_registry() {
-    let registry = Arc::new(MemoryRegistry::new());
-    let config = MicroConfig {
-        server_address: "127.0.0.1:0".to_owned(),
-        ..MicroConfig::default()
-    };
-    let service = start_echo(&config, registry.clone()).await;
-
-    let client = micro::grpc_client(
-        &config,
-        registry.clone(),
-        micro::grpc_client_transport(None, None),
-        Duration::from_secs(2),
-    );
-    let mut ctx = rust_micro::Context::new("req-1");
-    ctx.set_value("x-request-id", "req-1");
-    let response: EchoResponse = client
-        .call_with_context(
-            &ctx,
-            "echo",
-            "Echo.Say",
-            &EchoRequest {
-                message: "hello".to_owned(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.message, "hello");
-    assert_eq!(response.request_id, "req-1");
-    assert_eq!(ctx.response_value("x-request-id").as_deref(), Some("req-1"));
-
-    let listed = registry.get_service("echo").await.unwrap();
-    assert!(
-        listed
-            .endpoints
-            .iter()
-            .any(|endpoint| endpoint.name == "Echo.Say")
-    );
-    service.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn grpc_client_falls_back_when_registry_has_no_service() {
-    let config = MicroConfig {
-        server_address: "127.0.0.1:0".to_owned(),
-        ..MicroConfig::default()
-    };
-    let registry = Arc::new(MemoryRegistry::new());
-    let service = start_echo(&config, registry).await;
-    let address = service.server().address().unwrap();
-    let fallback = Arc::new(micro::FallbackRegistry::new(
-        Arc::new(MemoryRegistry::new()),
-        [("echo".to_owned(), address)],
-    ));
-    let client = micro::grpc_client(
-        &config,
-        fallback,
-        micro::grpc_client_transport(None, None),
-        Duration::from_secs(2),
-    );
-
-    let response: EchoResponse = client
-        .call_with_context(
-            &rust_micro::Context::new("fallback"),
-            "echo",
-            "Echo.Say",
-            &EchoRequest {
-                message: "fallback".to_owned(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.message, "fallback");
-    service.stop().await.unwrap();
-}
 
 #[tokio::test]
 async fn fallback_registry_uses_the_configured_address() {
@@ -148,7 +30,10 @@ async fn web_service_serves_connect_info_and_registers() {
         "/",
         get(|ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>| async move { addr.to_string() }),
     );
-    let service = micro::web_service("echo-web", "1.0.0", "127.0.0.1:0", router, registry.clone());
+    let service = WebService::new("echo-web", router)
+        .with_registry(registry.clone())
+        .with_version("1.0.0")
+        .with_address("127.0.0.1:0");
     service.start().await.unwrap();
     let address = service.address().unwrap();
     let client = reqwest::Client::new();
@@ -185,7 +70,10 @@ async fn web_service_stop_finishes_in_flight_requests() {
         }),
     );
     let registry = Arc::new(MemoryRegistry::new());
-    let service = micro::web_service("echo-slow", "1.0.0", "127.0.0.1:0", router, registry)
+    let service = WebService::new("echo-slow", router)
+        .with_registry(registry)
+        .with_version("1.0.0")
+        .with_address("127.0.0.1:0")
         .with_shutdown_timeout(Duration::from_secs(2));
     service.start().await.unwrap();
     let address = service.address().unwrap();
@@ -212,19 +100,4 @@ async fn web_service_stop_finishes_in_flight_requests() {
     service.stop().await.unwrap();
     assert_eq!(request.await.unwrap(), "finished");
     release_task.await.unwrap();
-}
-
-#[tokio::test]
-async fn json_handler_maps_application_errors_to_micro_errors() {
-    let handler = micro::json_handler("Echo.Fail", |_ctx, _request: EchoRequest| async move {
-        Err::<EchoResponse, _>(micro::app_error(AppError::forbidden(), "echo"))
-    });
-    let error = handler
-        .handle(
-            rust_micro::Context::new("1"),
-            rust_micro::bytes::Bytes::from_static(b"{\"message\":\"x\"}"),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, 403);
 }
