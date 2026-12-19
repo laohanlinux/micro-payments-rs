@@ -44,6 +44,11 @@ export default function AppShell() {
               用户角色
             </NavLink>
           )}
+          {canAdmin(user) && (
+            <NavLink to="/audit" className={({ isActive }) => (isActive ? 'active' : '')}>
+              审计日志
+            </NavLink>
+          )}
         </nav>
         <div className="account">
           <span className="email">{user.email}</span>

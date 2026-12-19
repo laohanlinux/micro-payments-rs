@@ -1312,6 +1312,61 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
             .unwrap();
     assert_eq!(audit, (reviewer.to_string(), "transfer.approve".to_owned()));
 
+    let detail_request = pb::GetReviewTransferDetailRequest {
+        transfer_id: created.id.to_string(),
+    };
+    let detail_denied = transfers
+        .get_review_transfer_detail(&authorized(&token(Uuid::new_v4(), &[])), &detail_request)
+        .await
+        .unwrap_err();
+    assert_eq!(detail_denied.code, 403);
+    let detail = transfers
+        .get_review_transfer_detail(&authorized(&reviewer_token), &detail_request)
+        .await
+        .unwrap()
+        .detail
+        .unwrap();
+    assert_eq!(detail.user_id, user.to_string());
+    assert_eq!(detail.transfer.unwrap().state, "funds_held");
+    assert!(
+        detail
+            .risk_decisions
+            .iter()
+            .any(|decision| decision.decision == "approve" && decision.note == "called Alice")
+    );
+    assert!(detail.steps.iter().any(|step| step.step == "hold"));
+    assert!(
+        detail
+            .risk_decisions
+            .iter()
+            .any(|decision| decision.decision == "approve")
+    );
+
+    let audit_request = pb::ListAuditLogRequest {
+        query: "APPROVE".to_owned(),
+        cursor: String::new(),
+        limit: 0,
+    };
+    let audit_denied = transfers
+        .list_audit_log(&authorized(&reviewer_token), &audit_request)
+        .await
+        .unwrap_err();
+    assert_eq!(audit_denied.code, 403);
+    let audit_page = transfers
+        .list_audit_log(
+            &authorized(&token(Uuid::new_v4(), &["admin"])),
+            &audit_request,
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit_page.entries.len(), 1);
+    assert_eq!(audit_page.entries[0].actor, reviewer.to_string());
+    assert_eq!(audit_page.entries[0].action, "transfer.approve");
+    assert_eq!(audit_page.entries[0].target, created.id.to_string());
+    let audit_details: serde_json::Value =
+        serde_json::from_str(&audit_page.entries[0].details).unwrap();
+    assert_eq!(audit_details["note"], "called Alice");
+
     rpc.stop().await.unwrap();
     database.cleanup().await;
 }
@@ -1574,6 +1629,17 @@ fn review_cursor_roundtrips_and_rejects_garbage() {
     assert!(error.fields().unwrap().contains_key("cursor"));
 }
 
+#[test]
+fn audit_cursor_roundtrips_and_rejects_garbage() {
+    use transfer::domain::audit;
+
+    let at = Utc::now();
+    assert_eq!(audit::decode(&audit::encode(at, 42)).unwrap(), (at, 42));
+    let error = audit::decode("not-a-cursor").unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert!(error.fields().unwrap().contains_key("cursor"));
+}
+
 #[tokio::test]
 async fn review_queue_lists_in_review_oldest_first_with_reasons() {
     let Some(database) = TestSchema::new("review-queue").await else {
@@ -1694,6 +1760,8 @@ fn transfer_mtls_rules_allow_admin_review_and_keep_gateway_public() {
             .unwrap_or_else(|| panic!("no rule for {endpoint}"))
     };
     assert_eq!(peers("TransferService.ListReviewTransfers"), ["admin"]);
+    assert_eq!(peers("TransferService.GetReviewTransferDetail"), ["admin"]);
+    assert_eq!(peers("TransferService.ListAuditLog"), ["admin"]);
     assert_eq!(peers("TransferService.ApproveTransfer"), ["admin", "ops"]);
     assert_eq!(peers("TransferService.RejectTransfer"), ["admin", "ops"]);
     assert_eq!(peers("TransferService"), ["gateway"]);

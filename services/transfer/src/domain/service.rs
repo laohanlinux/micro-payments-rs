@@ -13,8 +13,10 @@ use payments_shared::platform::{
 use crate::{
     dao::CreateTransferParams,
     domain::{
+        audit,
         model::{
-            ReviewQueue, ReviewTransfer, Transfer, Verdict, rejection_reason, transfer_not_found,
+            DecisionRecord, ReviewQueue, ReviewTransfer, StepRecord, Transfer, TransferDetail,
+            Verdict, rejection_reason, transfer_not_found,
         },
         pagination,
         store::Store,
@@ -219,6 +221,92 @@ impl Service {
         let moved = self.store.review(&transfer, verdict).await?;
         (self.wake)();
         Ok(moved)
+    }
+
+    /// Returns a transfer with its review context, risk decisions, and saga steps.
+    pub async fn detail(&self, id: Uuid) -> Result<TransferDetail, AppError> {
+        let transfer = self.store.get(id).await?;
+        let decisions = self.store.risk_decisions(id).await?;
+        let steps = self.store.steps(id).await?;
+        let latest_review = decisions
+            .iter()
+            .rev()
+            .find(|decision| decision.decision == "review");
+        let (risk_reasons, review_requested_at) = match latest_review {
+            Some(decision) => (decision.reasons.clone(), decision.created_at),
+            None => (Vec::new(), transfer.updated_at),
+        };
+        Ok(TransferDetail {
+            transfer,
+            risk_reasons,
+            review_requested_at,
+            risk_decisions: decisions
+                .into_iter()
+                .map(|decision| DecisionRecord {
+                    decision: decision.decision,
+                    reasons: decision.reasons,
+                    decided_by: decision.decided_by,
+                    note: decision.note,
+                    created_at: decision.created_at,
+                })
+                .collect(),
+            steps: steps
+                .into_iter()
+                .map(|step| StepRecord {
+                    step: step.step,
+                    outcome: step.outcome,
+                    detail: step.detail,
+                    created_at: step.created_at,
+                })
+                .collect(),
+        })
+    }
+
+    /// Lists recorded sensitive actions, newest first, with an opaque keyset cursor.
+    pub async fn list_audit(
+        &self,
+        query: &str,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<audit::Page, AppError> {
+        let query = query.trim();
+        let mut validation = Validation::new();
+        if query.chars().count() > 254 {
+            validation.add("query", "must be at most 254 characters");
+        }
+        if let Some(error) = validation.finish() {
+            return Err(error);
+        }
+        let limit = pagination::page_limit(limit)?;
+        let after = match cursor.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(audit::decode(value)?),
+            None => None,
+        };
+        let mut rows = self.store.list_audit(query, after, limit + 1).await?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next_cursor = has_more
+            .then(|| rows.last().map(|row| audit::encode(row.at, row.id)))
+            .flatten();
+        Ok(audit::Page {
+            entries: rows
+                .into_iter()
+                .map(|row| audit::Entry {
+                    id: row.id,
+                    at: row.at,
+                    actor: row.actor,
+                    action: row.action,
+                    target: row.target,
+                    details: row.details,
+                    client: row.client,
+                    request_id: row.request_id,
+                    trace_id: row.trace_id,
+                })
+                .collect(),
+            next_cursor,
+        })
     }
 }
 

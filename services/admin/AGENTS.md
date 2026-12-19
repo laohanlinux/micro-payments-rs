@@ -52,9 +52,13 @@ IPs.
 
 - `POST /api/session`, `GET /api/session`, `POST /api/session/refresh`,
   `POST /api/session/logout` manage the browser session.
-- `GET /api/reviews`, `POST /api/reviews/{id}/approve`, and
-  `POST /api/reviews/{id}/reject` require the `reviewer` role.
+- `GET /api/reviews`, `GET /api/reviews/{id}`,
+  `POST /api/reviews/{id}/approve`, and `POST /api/reviews/{id}/reject` require
+  the `reviewer` role. Detail returns the transfer, risk decisions oldest
+  first, and saga steps.
 - `GET /api/users` and `PUT /api/users/{id}/roles` require the `admin` role.
+- `GET /api/audit?source=auth|transfer&query=&cursor=&limit=` requires the
+  `admin` role and proxies newest-first audit entries from the chosen service.
 - Cookies: `admin_access` (`Path=/`, HttpOnly), `admin_refresh`
   (`Path=/api/session`, HttpOnly), `admin_csrf` (`Path=/`). All are
   `SameSite=Strict` and `Secure` when configured.
@@ -71,7 +75,7 @@ IPs.
 - `src/app.rs`: router, state, middleware, static fallback.
 - `src/session.rs`, `src/cookies.rs`: login/refresh/logout, cookie attributes,
   Origin/CSRF guards, current-user reads.
-- `src/reviews.rs`, `src/users.rs`: HTTP-to-gRPC translations.
+- `src/reviews.rs`, `src/users.rs`, `src/audit.rs`: HTTP-to-gRPC translations.
 - `src/static_files.rs`: built frontend serving with SPA fallback and traversal
   rejection.
 - `src/middleware.rs`, `src/errors.rs`: login limiter, secure headers, body

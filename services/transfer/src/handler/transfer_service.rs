@@ -16,7 +16,8 @@ use payments_shared::{
 
 use super::common::{caller, micro, pb, replayed, scoped, timestamp};
 use crate::domain::{
-    model::{Transfer, Verdict, transfer_not_found},
+    audit,
+    model::{DecisionRecord, StepRecord, Transfer, TransferDetail, Verdict, transfer_not_found},
     service::{CreateTransfer, Service},
 };
 
@@ -69,6 +70,16 @@ fn require_reviewer(
     }
 }
 
+fn require_admin(user: &payments_shared::platform::authn::User) -> Result<(), rust_micro::Error> {
+    if user.has_role(Role::Admin) {
+        Ok(())
+    } else {
+        Err(micro(
+            AppError::forbidden().detail("only an admin may do this"),
+        ))
+    }
+}
+
 fn review_transfer_pb(item: crate::domain::ReviewTransfer) -> pb::ReviewTransfer {
     pb::ReviewTransfer {
         user_id: item.transfer.user_id.to_string(),
@@ -76,6 +87,52 @@ fn review_transfer_pb(item: crate::domain::ReviewTransfer) -> pb::ReviewTransfer
         risk_reasons: item.risk_reasons,
         review_requested_at: Some(timestamp(item.review_requested_at)),
     }
+}
+
+fn decision_pb(decision: DecisionRecord) -> pb::RiskDecision {
+    pb::RiskDecision {
+        decision: decision.decision,
+        reasons: decision.reasons,
+        decided_by: decision.decided_by,
+        note: decision.note,
+        created_at: Some(timestamp(decision.created_at)),
+    }
+}
+
+fn step_pb(step: StepRecord) -> pb::TransferStep {
+    pb::TransferStep {
+        step: step.step,
+        outcome: step.outcome,
+        detail: step.detail,
+        created_at: Some(timestamp(step.created_at)),
+    }
+}
+
+fn detail_pb(detail: TransferDetail) -> pb::ReviewTransferDetail {
+    pb::ReviewTransferDetail {
+        user_id: detail.transfer.user_id.to_string(),
+        transfer: Some(transfer_pb(&detail.transfer)),
+        risk_reasons: detail.risk_reasons,
+        review_requested_at: Some(timestamp(detail.review_requested_at)),
+        risk_decisions: detail.risk_decisions.into_iter().map(decision_pb).collect(),
+        steps: detail.steps.into_iter().map(step_pb).collect(),
+    }
+}
+
+fn audit_entry_pb(entry: audit::Entry) -> Result<pb::AuditLogEntry, rust_micro::Error> {
+    let details = serde_json::to_string(&entry.details)
+        .map_err(|error| micro(AppError::internal(error).context("encode audit details")))?;
+    Ok(pb::AuditLogEntry {
+        id: entry.id,
+        at: Some(timestamp(entry.at)),
+        actor: entry.actor,
+        action: entry.action,
+        target: entry.target,
+        details,
+        client: entry.client,
+        request_id: entry.request_id,
+        trace_id: entry.trace_id,
+    })
 }
 
 impl TransferServiceHandler {
@@ -225,6 +282,55 @@ impl TransferServiceService for TransferServiceHandler {
                 })
             },
         )
+        .await
+    }
+
+    async fn get_review_transfer_detail(
+        &self,
+        ctx: Context,
+        request: pb::GetReviewTransferDetailRequest,
+    ) -> rust_micro::Result<pb::GetReviewTransferDetailResponse> {
+        scoped(
+            &ctx,
+            "/transfer.v1.TransferService/GetReviewTransferDetail",
+            async {
+                let user = caller(&ctx, &self.verifier)?;
+                require_reviewer(&user)?;
+                let id = Uuid::parse_str(&request.transfer_id)
+                    .map_err(|_| micro(transfer_not_found()))?;
+                let detail = self.service.detail(id).await.map_err(micro)?;
+                Ok(pb::GetReviewTransferDetailResponse {
+                    detail: Some(detail_pb(detail)),
+                })
+            },
+        )
+        .await
+    }
+
+    async fn list_audit_log(
+        &self,
+        ctx: Context,
+        request: pb::ListAuditLogRequest,
+    ) -> rust_micro::Result<pb::ListAuditLogResponse> {
+        scoped(&ctx, "/transfer.v1.TransferService/ListAuditLog", async {
+            let user = caller(&ctx, &self.verifier)?;
+            require_admin(&user)?;
+            let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+            let page = self
+                .service
+                .list_audit(&request.query, cursor, i64::from(request.limit))
+                .await
+                .map_err(micro)?;
+            let entries = page
+                .entries
+                .into_iter()
+                .map(audit_entry_pb)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(pb::ListAuditLogResponse {
+                entries,
+                next_cursor: page.next_cursor.unwrap_or_default(),
+            })
+        })
         .await
     }
 }

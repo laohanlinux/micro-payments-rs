@@ -67,6 +67,35 @@ pub struct ReviewQueue {
     pub next_cursor: Option<String>,
 }
 
+/// One risk decision recorded for a transfer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionRecord {
+    pub decision: String,
+    pub reasons: Vec<String>,
+    pub decided_by: String,
+    pub note: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// One try of a saga step, ordered with the other steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepRecord {
+    pub step: String,
+    pub outcome: String,
+    pub detail: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// A transfer with its review context, risk decisions, and saga steps.
+#[derive(Clone, Debug)]
+pub struct TransferDetail {
+    pub transfer: Transfer,
+    pub risk_reasons: Vec<String>,
+    pub review_requested_at: DateTime<Utc>,
+    pub risk_decisions: Vec<DecisionRecord>,
+    pub steps: Vec<StepRecord>,
+}
+
 /// One try of a saga step, for the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {

@@ -1,6 +1,7 @@
 //! Transfer's domain: transfer sagas, risk rules, velocity, wallet calls, and
 //! review.
 
+pub mod audit;
 pub mod events;
 pub mod model;
 pub mod pagination;

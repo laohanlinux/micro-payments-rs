@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReviewTransfer } from '../types';
 
 const listReviews = vi.fn();
 const approveTransfer = vi.fn();
 const rejectTransfer = vi.fn();
+const getReviewDetail = vi.fn();
 
 vi.mock('../api', () => ({
   listReviews: (...args: unknown[]) => listReviews(...args),
   approveTransfer: (...args: unknown[]) => approveTransfer(...args),
   rejectTransfer: (...args: unknown[]) => rejectTransfer(...args),
+  getReviewDetail: (...args: unknown[]) => getReviewDetail(...args),
 }));
 
 import Reviews from './Reviews';
@@ -37,6 +39,7 @@ describe('transfer review page', () => {
     listReviews.mockReset();
     approveTransfer.mockReset();
     rejectTransfer.mockReset();
+    getReviewDetail.mockReset();
     listReviews.mockResolvedValue({ transfers: [item('t1')], next_cursor: '' });
   });
 
@@ -52,6 +55,9 @@ describe('transfer review page', () => {
     approveTransfer.mockResolvedValue({
       transfer: { ...item('t1'), state: 'funds_held' },
     });
+    listReviews
+      .mockResolvedValueOnce({ transfers: [item('t1')], next_cursor: '' })
+      .mockResolvedValueOnce({ transfers: [], next_cursor: '' });
     const user = userEvent.setup();
     render(<Reviews />);
 
@@ -64,7 +70,8 @@ describe('transfer review page', () => {
     await user.click(screen.getByRole('button', { name: '确认批准' }));
 
     await waitFor(() => expect(approveTransfer).toHaveBeenCalledWith('t1', 'called Alice'));
-    await waitFor(() => expect(screen.queryByText('t1')).not.toBeInTheDocument());
+    expect(await screen.findByRole('status')).toHaveTextContent('已批准该转账');
+    await waitFor(() => expect(listReviews).toHaveBeenCalledTimes(2));
     expect(screen.getByText('暂无待审核转账')).toBeInTheDocument();
   });
 
@@ -72,6 +79,9 @@ describe('transfer review page', () => {
     rejectTransfer.mockResolvedValue({
       transfer: { ...item('t1'), state: 'compensating' },
     });
+    listReviews
+      .mockResolvedValueOnce({ transfers: [item('t1')], next_cursor: '' })
+      .mockResolvedValueOnce({ transfers: [], next_cursor: '' });
     const user = userEvent.setup();
     render(<Reviews />);
 
@@ -80,6 +90,7 @@ describe('transfer review page', () => {
     await user.click(screen.getByRole('button', { name: '确认拒绝' }));
 
     await waitFor(() => expect(rejectTransfer).toHaveBeenCalledWith('t1', 'wrong recipient'));
+    expect(await screen.findByRole('status')).toHaveTextContent('已拒绝该转账');
   });
 
   it('shows a conflict and reloads the queue', async () => {
@@ -112,5 +123,83 @@ describe('transfer review page', () => {
     expect(await screen.findByText('t2')).toBeInTheDocument();
     expect(screen.getByText('new wallet')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '上一页' })).toBeEnabled();
+  });
+
+  it('shows transfer detail with risk decisions and saga steps', async () => {
+    getReviewDetail.mockResolvedValue({
+      ...item('t1'),
+      risk_decisions: [
+        {
+          decision: 'review',
+          reasons: ['high amount'],
+          decided_by: 'risk engine',
+          note: '',
+          created_at: '2023-11-14T22:15:00Z',
+        },
+        {
+          decision: 'approve',
+          reasons: [],
+          decided_by: 'reviewer-1',
+          note: 'called Alice',
+          created_at: '2023-11-14T22:16:00Z',
+        },
+      ],
+      steps: [
+        {
+          step: 'hold',
+          outcome: 'succeeded',
+          detail: 'held',
+          created_at: '2023-11-14T22:14:00Z',
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(<Reviews />);
+
+    await user.click(await screen.findByRole('button', { name: '详情' }));
+    const dialog = await screen.findByRole('dialog', { name: '转账详情' });
+    expect(getReviewDetail).toHaveBeenCalledWith('t1');
+    expect(await within(dialog).findByText('转人工审核')).toBeInTheDocument();
+    expect(within(dialog).getByText('reviewer-1')).toBeInTheDocument();
+    expect(within(dialog).getByText('called Alice')).toBeInTheDocument();
+    expect(within(dialog).getByText('hold')).toBeInTheDocument();
+    expect(within(dialog).getByText('成功')).toBeInTheDocument();
+    expect(within(dialog).getByText('15.00 USD')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows detail errors without closing the dialog', async () => {
+    getReviewDetail.mockRejectedValue(new Error('详情加载失败'));
+    const user = userEvent.setup();
+    render(<Reviews />);
+
+    await user.click(await screen.findByRole('button', { name: '详情' }));
+    const dialog = await screen.findByRole('dialog', { name: '转账详情' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('详情加载失败');
+    expect(within(dialog).queryByText('风险决策')).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows empty history and failure reason in the detail dialog', async () => {
+    getReviewDetail.mockResolvedValue({
+      ...item('t1'),
+      state: 'failed',
+      failure_reason: 'insufficient funds',
+      risk_decisions: [],
+      steps: [],
+    });
+    const user = userEvent.setup();
+    render(<Reviews />);
+
+    await user.click(await screen.findByRole('button', { name: '详情' }));
+    const dialog = await screen.findByRole('dialog', { name: '转账详情' });
+    expect(await within(dialog).findByText('insufficient funds')).toBeInTheDocument();
+    expect(within(dialog).getByText('失败', { selector: 'dd' })).toBeInTheDocument();
+    expect(within(dialog).getByText('暂无风险决策')).toBeInTheDocument();
+    expect(within(dialog).getByText('暂无执行步骤')).toBeInTheDocument();
   });
 });

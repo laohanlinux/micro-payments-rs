@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   approveTransfer,
+  getReviewDetail,
+  listAudit,
   listReviews,
   listUsers,
   refreshSession,
@@ -149,6 +151,22 @@ describe('admin api client', () => {
     expect(url).toBe('/api/reviews/t1/approve');
     expect(init.body).toBe(JSON.stringify({ note: 'called Alice' }));
     expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-123');
+  });
+
+  it('requests review detail and audit pages with query parameters', async () => {
+    csrf();
+    const fetchMock = vi.fn(async (url: string) =>
+      reply(200, url.startsWith('/api/audit') ? { entries: [], next_cursor: '' } : { id: 't1' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getReviewDetail('t/1');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/reviews/t%2F1');
+
+    await listAudit('transfer', 'called Alice', 'next', 25);
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      '/api/audit?source=transfer&query=called+Alice&cursor=next&limit=25',
+    );
   });
 });
 
