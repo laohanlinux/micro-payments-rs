@@ -507,39 +507,11 @@ pub fn register_postgres_metrics(name: &str, pool: sqlx::PgPool) {
         &[("pool", name)],
         move || max,
     );
-    let acquired_pool = pool.clone();
-    gauge_func_async(
+    gauge_func(
         "db_pool_acquired_conns",
         "Connections in use right now.",
         &[("pool", name)],
-        move || {
-            let pool = acquired_pool.clone();
-            Box::pin(async move {
-                let stats = pool.stats();
-                (stats.size as usize).saturating_sub(stats.num_idle) as f64
-            })
-        },
-    );
-    let acquires_pool = pool.clone();
-    counter_func(
-        "db_pool_acquires_total",
-        "Connections handed out.",
-        &[("pool", name)],
-        move || acquires_pool.stats().acquires as f64,
-    );
-    let waits_pool = pool.clone();
-    counter_func(
-        "db_pool_waits_total",
-        "Acquires that waited: every connection was busy.",
-        &[("pool", name)],
-        move || waits_pool.stats().waits as f64,
-    );
-    let wait_time_pool = pool;
-    counter_func(
-        "db_pool_wait_seconds_total",
-        "Time spent waiting for a connection.",
-        &[("pool", name)],
-        move || wait_time_pool.stats().wait_time.as_secs_f64(),
+        move || (pool.size() as usize).saturating_sub(pool.num_idle()) as f64,
     );
 }
 

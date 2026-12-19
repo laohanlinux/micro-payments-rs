@@ -55,6 +55,3 @@ micro-build = { git = "https://github.com/rust-infra/rust-micro.git", branch = "
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
-
-[patch.crates-io]
-sqlx-core = { path = "vendor/sqlx-core" }

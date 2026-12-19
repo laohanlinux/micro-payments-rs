@@ -417,7 +417,7 @@ async fn elector_keeps_one_leader_and_hands_over() {
 }
 
 #[tokio::test]
-async fn postgres_pool_metrics_report_acquires_and_waits() {
+async fn postgres_pool_metrics_report_connections() {
     let Some(database) = TestSchema::new("pool-metrics").await else {
         eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
         return;
@@ -429,37 +429,24 @@ async fn postgres_pool_metrics_report_acquires_and_waits() {
     for _ in 0..4 {
         held.push(database.pool.acquire().await.unwrap());
     }
-    let pool = database.pool.clone();
-    let waiter = tokio::spawn(async move {
-        let connection = pool.acquire().await.unwrap();
-        drop(connection);
-    });
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    held.clear();
-    waiter.await.unwrap();
-
-    let stats = database.pool.stats();
-    assert!(stats.acquires >= 5, "{stats:?}");
-    assert!(stats.waits >= 1, "{stats:?}");
-    assert!(stats.wait_time > Duration::ZERO, "{stats:?}");
+    assert_eq!(database.pool.size(), 4);
+    assert_eq!(database.pool.num_idle(), 0);
 
     let text = metrics::render().await;
+    assert!(text.contains("# TYPE db_pool_max_conns gauge"), "{text}");
     assert!(
-        text.contains("# TYPE db_pool_acquires_total counter"),
+        text.contains("# TYPE db_pool_acquired_conns gauge"),
         "{text}"
     );
     assert!(
-        text.contains(&format!("db_pool_acquires_total{{pool=\"{name}\"}}")),
+        text.contains(&format!("db_pool_max_conns{{pool=\"{name}\"}} 4")),
         "{text}"
     );
     assert!(
-        text.contains(&format!("db_pool_waits_total{{pool=\"{name}\"}}")),
-        "{text}"
-    );
-    assert!(
-        text.contains(&format!("db_pool_wait_seconds_total{{pool=\"{name}\"}}")),
+        text.contains(&format!("db_pool_acquired_conns{{pool=\"{name}\"}} 4")),
         "{text}"
     );
 
+    drop(held);
     database.cleanup().await;
 }
