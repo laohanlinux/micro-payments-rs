@@ -23,6 +23,9 @@ cargo run -p gateway
   migrations, and rust-micro service definitions.
 - `tools/micro-payments-tools`: development and operations binaries (`devca`,
   `eventlog`, `webhook-receiver`, `chaos`).
+- `scripts/`, `deploy/`, `Dockerfile`, `docker-compose.yml`: local container
+  deployment, dependency initialization, and secret generation; see
+  `docs/deployment.md`.
 
 Inspect a running service's versions, endpoints, schemas, and nodes:
 

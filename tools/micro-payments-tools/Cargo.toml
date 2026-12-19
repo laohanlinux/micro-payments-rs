@@ -6,7 +6,9 @@ edition.workspace = true
 [dependencies]
 async-nats.workspace = true
 chrono.workspace = true
+ed25519-dalek.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 payments-shared.workspace = true
 rand.workspace = true
 reqwest.workspace = true
