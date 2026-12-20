@@ -23,6 +23,7 @@ pub fn authorizer_rules() -> Vec<(&'static str, &'static [&'static str])> {
     vec![
         ("AuthService.ListUsers", &["admin"]),
         ("AuthService.SetUserRoles", &["admin"]),
+        ("AuthService.ListAuditLog", &["admin"]),
         ("AuthService.GetUser", &["notification"]),
         ("AuthService.Login", &["gateway", "admin"]),
         ("AuthService.Refresh", &["gateway", "admin"]),

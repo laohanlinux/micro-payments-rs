@@ -13,10 +13,13 @@ use payments_shared::platform::{
 use crate::{
     dao::CreateTransferParams,
     domain::{
+        audit,
         model::{
-            ReviewQueue, ReviewTransfer, Transfer, Verdict, rejection_reason, transfer_not_found,
+            DecisionRecord, ReviewQueue, ReviewTransfer, StepRecord, Transfer, TransferDetail,
+            Verdict, rejection_reason, transfer_not_found,
         },
         pagination,
+        state::State,
         store::Store,
         wallet::WalletInfo,
     },
@@ -213,12 +216,172 @@ impl Service {
         })
     }
 
+    /// Lists transfers newest first, optionally filtered by state and user.
+    pub async fn list_transfers(
+        &self,
+        state: Option<State>,
+        user_id: Option<Uuid>,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<ReviewQueue, AppError> {
+        let limit = pagination::page_limit(limit)?;
+        let after = match cursor.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(pagination::decode(value)?),
+            None => None,
+        };
+        let mut rows = self
+            .store
+            .list_transfers(state.map(State::as_str), user_id, after, limit + 1)
+            .await?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next_cursor = has_more
+            .then(|| {
+                rows.last()
+                    .map(|transfer| pagination::encode(transfer.created_at, transfer.id))
+            })
+            .flatten();
+        let ids: Vec<Uuid> = rows.iter().map(|transfer| transfer.id).collect();
+        let decisions = self.store.latest_review_decisions(&ids).await?;
+        let mut reasons: HashMap<Uuid, (Vec<String>, DateTime<Utc>)> = decisions
+            .into_iter()
+            .map(|decision| {
+                (
+                    decision.transfer_id,
+                    (decision.reasons, decision.created_at),
+                )
+            })
+            .collect();
+        let transfers = rows
+            .into_iter()
+            .map(|transfer| {
+                let (risk_reasons, review_requested_at) = reasons
+                    .remove(&transfer.id)
+                    .unwrap_or_else(|| (Vec::new(), transfer.updated_at));
+                ReviewTransfer {
+                    transfer,
+                    risk_reasons,
+                    review_requested_at,
+                }
+            })
+            .collect();
+        Ok(ReviewQueue {
+            transfers,
+            next_cursor,
+        })
+    }
+
     /// Records a reviewer's verdict on a transfer in review.
     pub async fn review(&self, id: Uuid, verdict: Verdict) -> Result<Transfer, AppError> {
         let transfer = self.store.get(id).await?;
         let moved = self.store.review(&transfer, verdict).await?;
         (self.wake)();
         Ok(moved)
+    }
+
+    /// Returns a transfer with its review context, risk decisions, and saga steps.
+    pub async fn detail(&self, id: Uuid) -> Result<TransferDetail, AppError> {
+        let transfer = self.store.get(id).await?;
+        let decisions = self.store.risk_decisions(id).await?;
+        let steps = self.store.steps(id).await?;
+        let latest_review = decisions
+            .iter()
+            .rev()
+            .find(|decision| decision.decision == "review");
+        let (risk_reasons, review_requested_at) = match latest_review {
+            Some(decision) => (decision.reasons.clone(), decision.created_at),
+            None => (Vec::new(), transfer.updated_at),
+        };
+        Ok(TransferDetail {
+            transfer,
+            risk_reasons,
+            review_requested_at,
+            risk_decisions: decisions
+                .into_iter()
+                .map(|decision| DecisionRecord {
+                    decision: decision.decision,
+                    reasons: decision.reasons,
+                    decided_by: decision.decided_by,
+                    note: decision.note,
+                    created_at: decision.created_at,
+                })
+                .collect(),
+            steps: steps
+                .into_iter()
+                .map(|step| StepRecord {
+                    step: step.step,
+                    outcome: step.outcome,
+                    detail: step.detail,
+                    created_at: step.created_at,
+                })
+                .collect(),
+        })
+    }
+
+    /// Lists recorded sensitive actions, newest first, with an opaque keyset cursor.
+    pub async fn list_audit(
+        &self,
+        filter: audit::Filter,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<audit::Page, AppError> {
+        let query = filter.query.trim().to_owned();
+        let action = filter.action.trim().to_owned();
+        let from = filter.from;
+        let to = filter.to;
+        let mut validation = Validation::new();
+        if query.chars().count() > 254 {
+            validation.add("query", "must be at most 254 characters");
+        }
+        if action.chars().count() > 128 {
+            validation.add("action", "must be at most 128 characters");
+        }
+        if let (Some(from), Some(to)) = (from, to)
+            && from > to
+        {
+            validation.add("to", "must be at or after from");
+        }
+        if let Some(error) = validation.finish() {
+            return Err(error);
+        }
+        let limit = pagination::page_limit(limit)?;
+        let after = match cursor.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(audit::decode(value)?),
+            None => None,
+        };
+        let filter = audit::Filter {
+            query,
+            action,
+            from,
+            to,
+        };
+        let mut rows = self.store.list_audit(&filter, after, limit + 1).await?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next_cursor = has_more
+            .then(|| rows.last().map(|row| audit::encode(row.at, row.id)))
+            .flatten();
+        Ok(audit::Page {
+            entries: rows
+                .into_iter()
+                .map(|row| audit::Entry {
+                    id: row.id,
+                    at: row.at,
+                    actor: row.actor,
+                    action: row.action,
+                    target: row.target,
+                    details: row.details,
+                    client: row.client,
+                    request_id: row.request_id,
+                    trace_id: row.trace_id,
+                })
+                .collect(),
+            next_cursor,
+        })
     }
 }
 

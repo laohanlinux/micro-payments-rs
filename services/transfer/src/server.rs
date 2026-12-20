@@ -22,6 +22,9 @@ pub const OPS_NAME: &str = "transfer-ops";
 pub fn authorizer_rules() -> Vec<(&'static str, &'static [&'static str])> {
     vec![
         ("TransferService.ListReviewTransfers", &["admin"]),
+        ("TransferService.ListTransfers", &["admin"]),
+        ("TransferService.GetReviewTransferDetail", &["admin"]),
+        ("TransferService.ListAuditLog", &["admin"]),
         ("TransferService.ApproveTransfer", &["admin", "ops"]),
         ("TransferService.RejectTransfer", &["admin", "ops"]),
         ("TransferService", &["gateway"]),

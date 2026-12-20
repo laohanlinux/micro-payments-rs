@@ -769,6 +769,17 @@ fn auth_cursor_roundtrips_and_rejects_garbage() {
     assert!(error.fields().unwrap().contains_key("cursor"));
 }
 
+#[test]
+fn auth_audit_cursor_roundtrips_and_rejects_garbage() {
+    use auth::domain::audit;
+
+    let at = Utc::now();
+    assert_eq!(audit::decode(&audit::encode(at, 42)).unwrap(), (at, 42));
+    let error = audit::decode("not-a-cursor").unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert!(error.fields().unwrap().contains_key("cursor"));
+}
+
 #[tokio::test]
 async fn admin_role_management_lists_updates_and_audits() {
     let Some(database) = TestSchema::new("admin-roles").await else {
@@ -809,6 +820,133 @@ async fn admin_role_management_lists_updates_and_audits() {
     assert_eq!(updated.id, alice.id);
     assert_eq!(updated.roles, ["admin", "reviewer"]);
 
+    let admins = service.list_users("", "admin", None, 0).await.unwrap();
+    assert_eq!(admins.users.len(), 2);
+    let reviewers = service.list_users("", "reviewer", None, 0).await.unwrap();
+    assert_eq!(reviewers.users.len(), 1);
+    assert_eq!(reviewers.users[0].email, "alice@example.com");
+    let no_roles = service.list_users("", "none", None, 0).await.unwrap();
+    assert_eq!(no_roles.users.len(), 1);
+    assert_eq!(no_roles.users[0].email, "bob@example.com");
+    let bad_role_filter = service.list_users("", "ops", None, 0).await.unwrap_err();
+    assert_eq!(bad_role_filter.status(), 422);
+    assert!(bad_role_filter.fields().unwrap().contains_key("role"));
+
+    use auth::domain::audit::Filter;
+
+    let audit = service
+        .list_audit(Filter::default(), None, 0)
+        .await
+        .unwrap();
+    assert!(audit.entries.len() >= 2);
+    assert_eq!(audit.entries[0].action, "user.roles.set");
+    assert_eq!(audit.entries[0].actor, admin.id.to_string());
+    assert_eq!(
+        audit.entries[0].details["after"],
+        serde_json::json!(["admin", "reviewer"])
+    );
+    let filtered = service
+        .list_audit(
+            Filter {
+                query: "CLI".to_owned(),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.entries.len(), 1);
+    assert_eq!(filtered.entries[0].actor, "cli");
+    let by_action = service
+        .list_audit(
+            Filter {
+                action: "user.roles.set".to_owned(),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(by_action.entries.len() >= 2);
+    let other_action = service
+        .list_audit(
+            Filter {
+                action: "transfer.approve".to_owned(),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(other_action.entries.is_empty());
+    let at = audit.entries[0].at;
+    let in_range = service
+        .list_audit(
+            Filter {
+                from: Some(at - TimeDelta::hours(1)),
+                to: Some(at + TimeDelta::hours(1)),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(!in_range.entries.is_empty());
+    let future = service
+        .list_audit(
+            Filter {
+                from: Some(at + TimeDelta::hours(1)),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(future.entries.is_empty());
+    let bad_range = service
+        .list_audit(
+            Filter {
+                from: Some(at + TimeDelta::hours(1)),
+                to: Some(at),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_range.status(), 422);
+    assert!(bad_range.fields().unwrap().contains_key("to"));
+    let first_audit = service
+        .list_audit(Filter::default(), None, 1)
+        .await
+        .unwrap();
+    assert_eq!(first_audit.entries.len(), 1);
+    assert!(first_audit.next_cursor.is_some());
+    let second_audit = service
+        .list_audit(Filter::default(), first_audit.next_cursor.as_deref(), 1)
+        .await
+        .unwrap();
+    assert_eq!(second_audit.entries.len(), 1);
+    assert_ne!(first_audit.entries[0].id, second_audit.entries[0].id);
+    let bad_audit_cursor = service
+        .list_audit(Filter::default(), Some("nope"), 20)
+        .await
+        .unwrap_err();
+    assert_eq!(bad_audit_cursor.status(), 422);
+    assert!(bad_audit_cursor.fields().unwrap().contains_key("cursor"));
+    let bad_audit_limit = service
+        .list_audit(Filter::default(), None, 101)
+        .await
+        .unwrap_err();
+    assert_eq!(bad_audit_limit.status(), 422);
+    assert!(bad_audit_limit.fields().unwrap().contains_key("limit"));
+
     let (actor, action, target, details): (String, String, String, serde_json::Value) =
         sqlx::query_as(
             "SELECT actor, action, target, details FROM audit_log WHERE target = $1 ORDER BY id DESC LIMIT 1",
@@ -845,25 +983,28 @@ async fn admin_role_management_lists_updates_and_audits() {
     let withdrawn = service.set_roles(admin.id, alice.id, &[]).await.unwrap();
     assert!(withdrawn.roles.is_empty());
 
-    let first = service.list_users("", None, 1).await.unwrap();
+    let first = service.list_users("", "", None, 1).await.unwrap();
     assert_eq!(first.users.len(), 1);
     assert!(first.next_cursor.is_some());
     let second = service
-        .list_users("", first.next_cursor.as_deref(), 1)
+        .list_users("", "", first.next_cursor.as_deref(), 1)
         .await
         .unwrap();
     assert_eq!(second.users.len(), 1);
     assert_ne!(first.users[0].id, second.users[0].id);
 
-    let found = service.list_users("ALICE", None, 0).await.unwrap();
+    let found = service.list_users("ALICE", "", None, 0).await.unwrap();
     assert_eq!(found.users.len(), 1);
     assert_eq!(found.users[0].email, "alice@example.com");
 
-    let bad_cursor = service.list_users("", Some("nope"), 20).await.unwrap_err();
+    let bad_cursor = service
+        .list_users("", "", Some("nope"), 20)
+        .await
+        .unwrap_err();
     assert_eq!(bad_cursor.status(), 422);
     assert!(bad_cursor.fields().unwrap().contains_key("cursor"));
 
-    let bad_limit = service.list_users("", None, 101).await.unwrap_err();
+    let bad_limit = service.list_users("", "", None, 101).await.unwrap_err();
     assert_eq!(bad_limit.status(), 422);
     assert!(bad_limit.fields().unwrap().contains_key("limit"));
 
@@ -922,6 +1063,7 @@ fn auth_mtls_rules_limit_admin_rpcs() {
     };
     assert_eq!(peers("AuthService.ListUsers"), ["admin"]);
     assert_eq!(peers("AuthService.SetUserRoles"), ["admin"]);
+    assert_eq!(peers("AuthService.ListAuditLog"), ["admin"]);
     for endpoint in [
         "AuthService.Login",
         "AuthService.Refresh",
@@ -991,9 +1133,7 @@ async fn admin_rpcs_require_current_admin_role() {
         "auth",
     );
     let list = || payments_shared::proto::generated::auth::v1::ListUsersRequest {
-        query: String::new(),
-        cursor: String::new(),
-        limit: 0,
+        ..Default::default()
     };
 
     let denied = client
@@ -1031,6 +1171,70 @@ async fn admin_rpcs_require_current_admin_role() {
         .await
         .unwrap();
     assert_eq!(updated.user.unwrap().roles, ["reviewer"]);
+    let reviewer_only = client
+        .list_users(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListUsersRequest {
+                role: "reviewer".to_owned(),
+                ..list()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(reviewer_only.users.len(), 1);
+    assert_eq!(reviewer_only.users[0].id, target.id.to_string());
+    let bad_role = client
+        .list_users(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListUsersRequest {
+                role: "ops".to_owned(),
+                ..list()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_role.code, 422);
+    assert!(bad_role.detail.contains("role"), "{}", bad_role.detail);
+
+    let audit_req = payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
+        ..Default::default()
+    };
+    let audit_denied = client
+        .list_audit_log(&bearer_ctx(&target_tokens.access), &audit_req)
+        .await
+        .unwrap_err();
+    assert_eq!(audit_denied.code, 403);
+    let audit = client
+        .list_audit_log(&bearer_ctx(&admin_tokens.access), &audit_req)
+        .await
+        .unwrap();
+    assert!(!audit.entries.is_empty());
+    assert_eq!(audit.entries[0].action, "user.roles.set");
+    assert_eq!(audit.entries[0].actor, admin.id.to_string());
+    let audit_details: serde_json::Value = serde_json::from_str(&audit.entries[0].details).unwrap();
+    assert_eq!(audit_details["after"], serde_json::json!(["reviewer"]));
+    let filtered_audit = client
+        .list_audit_log(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
+                action: "user.roles.set".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!filtered_audit.entries.is_empty());
+    let empty_audit = client
+        .list_audit_log(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
+                action: "transfer.approve".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(empty_audit.entries.is_empty());
 
     service
         .set_roles_by_email("admin@example.com", &[])
@@ -1041,37 +1245,55 @@ async fn admin_rpcs_require_current_admin_role() {
         .await
         .unwrap_err();
     assert_eq!(revoked.code, 403);
+    let revoked_audit = client
+        .list_audit_log(&bearer_ctx(&admin_tokens.access), &audit_req)
+        .await
+        .unwrap_err();
+    assert_eq!(revoked_audit.code, 403);
 
     rpc.stop().await.unwrap();
     database.cleanup().await;
 }
 
 #[tokio::test]
-async fn admin_migration_grants_only_role_updates_and_audit_inserts() {
+async fn admin_migration_grants_role_updates_and_read_only_audit_access() {
     let Some(database) = TestSchema::new("admin-grants").await else {
         eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
         return;
     };
     let users = format!("{}.users", database.name);
     let audit = format!("{}.audit_log", database.name);
-    let (role_update, email_update, audit_insert, audit_select): (bool, bool, bool, bool) =
-        sqlx::query_as(
-            r#"
-            SELECT
-                has_column_privilege('auth_app', $1, 'roles', 'UPDATE'),
-                has_column_privilege('auth_app', $1, 'email', 'UPDATE'),
-                has_table_privilege('auth_app', $2, 'INSERT'),
-                has_table_privilege('auth_app', $2, 'SELECT')
-            "#,
-        )
-        .bind(&users)
-        .bind(&audit)
-        .fetch_one(&database.pool)
-        .await
-        .unwrap();
+    let (role_update, email_update, audit_insert, audit_select, audit_update, audit_delete): (
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+    ) = sqlx::query_as(
+        r#"
+        SELECT
+            has_column_privilege('auth_app', $1, 'roles', 'UPDATE'),
+            has_column_privilege('auth_app', $1, 'email', 'UPDATE'),
+            has_table_privilege('auth_app', $2, 'INSERT'),
+            has_table_privilege('auth_app', $2, 'SELECT'),
+            has_table_privilege('auth_app', $2, 'UPDATE'),
+            has_table_privilege('auth_app', $2, 'DELETE')
+        "#,
+    )
+    .bind(&users)
+    .bind(&audit)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
     assert!(role_update, "auth_app may update users.roles");
     assert!(!email_update, "auth_app must not update other user columns");
     assert!(audit_insert, "auth_app may insert audit rows");
-    assert!(!audit_select, "auth_app must not read audit rows");
+    assert!(
+        audit_select,
+        "auth_app may read audit rows for the admin API"
+    );
+    assert!(!audit_update, "audit rows stay append-only");
+    assert!(!audit_delete, "audit rows stay append-only");
     database.cleanup().await;
 }

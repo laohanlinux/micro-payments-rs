@@ -1,5 +1,6 @@
 //! Auth's domain: users, credentials, tokens, and session rotation.
 
+pub mod audit;
 pub mod cursor;
 pub mod password;
 pub mod roles;

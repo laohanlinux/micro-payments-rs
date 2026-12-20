@@ -2,8 +2,10 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { getSession, setSessionListener } from './api';
 import AppShell from './components/AppShell';
+import Audit from './pages/Audit';
 import Login from './pages/Login';
 import Reviews from './pages/Reviews';
+import Transfers from './pages/Transfers';
 import Users from './pages/Users';
 import type { User } from './types';
 
@@ -109,10 +111,26 @@ export function AppRoutes() {
               }
             />
             <Route
+              path="/transfers"
+              element={
+                <RequireRole role="reviewer">
+                  <Transfers />
+                </RequireRole>
+              }
+            />
+            <Route
               path="/users"
               element={
                 <RequireRole role="admin">
                   <Users />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/audit"
+              element={
+                <RequireRole role="admin">
+                  <Audit />
                 </RequireRole>
               }
             />

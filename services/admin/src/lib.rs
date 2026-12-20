@@ -1,6 +1,7 @@
 //! The admin API for internal operations and risk review.
 
 pub mod app;
+pub mod audit;
 pub mod config;
 pub mod cookies;
 pub mod errors;
@@ -10,6 +11,7 @@ pub mod reviews;
 pub mod server;
 pub mod session;
 pub mod static_files;
+pub mod transfers;
 pub mod users;
 
 pub use config::Config;

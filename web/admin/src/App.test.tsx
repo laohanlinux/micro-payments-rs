@@ -64,7 +64,9 @@ describe('admin app shell', () => {
 
     expect(await screen.findByText('admin@example.com')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '用户角色' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '审计日志' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '转账审核' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '转账记录' })).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: '用户角色管理' })).toBeInTheDocument();
   });
 
@@ -87,7 +89,9 @@ describe('admin app shell', () => {
 
     expect(await screen.findByText('reviewer@example.com')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '转账审核' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '转账记录' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '用户角色' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '审计日志' })).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/session',
       expect.objectContaining({ credentials: 'same-origin' }),

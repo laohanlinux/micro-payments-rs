@@ -86,6 +86,7 @@ pub async fn list(
                 query: query.get("query").cloned().unwrap_or_default(),
                 cursor: query.get("cursor").cloned().unwrap_or_default(),
                 limit,
+                role: query.get("role").cloned().unwrap_or_default(),
             },
         )
         .await

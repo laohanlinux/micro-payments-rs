@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { listUsers, setUserRoles } from '../api';
 import { useSession } from '../App';
 import Modal from '../components/Modal';
@@ -20,8 +21,10 @@ function formatTime(value: string): string {
 
 export default function Users() {
   const { user: currentUser } = useSession();
+  const navigate = useNavigate();
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -33,26 +36,26 @@ export default function Users() {
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [modalError, setModalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmed = queryInput.trim();
-      setQuery((current) => {
-        if (current !== trimmed) {
-          setPageIndex(0);
-          setCursors(['']);
-        }
-        return trimmed;
-      });
+      if (trimmed !== query) {
+        setQuery(trimmed);
+        setPageIndex(0);
+        setCursors(['']);
+        setStatus(null);
+      }
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [queryInput]);
+  }, [queryInput, query]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
-    listUsers(query, cursors[pageIndex] ?? '')
+    listUsers({ query, cursor: cursors[pageIndex] ?? '', role: roleFilter })
       .then((response) => {
         if (!active) return;
         setUsers(response.users);
@@ -68,7 +71,14 @@ export default function Users() {
     return () => {
       active = false;
     };
-  }, [query, cursors, pageIndex, reloadKey]);
+  }, [query, roleFilter, cursors, pageIndex, reloadKey]);
+
+  function changeRole(value: string) {
+    setRoleFilter(value);
+    setPageIndex(0);
+    setCursors(['']);
+    setStatus(null);
+  }
 
   function edit(user: AdminUser) {
     setEditing(user);
@@ -95,6 +105,7 @@ export default function Users() {
         current.map((item) => (item.id === editing.id ? response.user : item)),
       );
       setEditing(null);
+      setStatus('角色已更新');
     } catch (caught: unknown) {
       const fieldError = (caught as { fields?: Record<string, string> }).fields?.roles;
       setModalError(fieldError ?? (caught instanceof Error ? caught.message : '保存失败'));
@@ -131,10 +142,28 @@ export default function Users() {
             placeholder="输入邮箱的一部分"
           />
         </div>
+        <div className="search-field">
+          <label htmlFor="user-role">角色</label>
+          <select
+            id="user-role"
+            value={roleFilter}
+            onChange={(event) => changeRole(event.target.value)}
+          >
+            <option value="">全部角色</option>
+            <option value="admin">管理员</option>
+            <option value="reviewer">审核员</option>
+            <option value="none">无角色</option>
+          </select>
+        </div>
         <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>
           刷新
         </button>
       </div>
+      {status && (
+        <p role="status" className="notice">
+          {status}
+        </p>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -149,6 +178,7 @@ export default function Users() {
           <thead>
             <tr>
               <th>邮箱</th>
+              <th>用户 ID</th>
               <th>角色</th>
               <th>创建时间</th>
               <th>操作</th>
@@ -161,21 +191,35 @@ export default function Users() {
                 <tr key={user.id}>
                   <td>{user.email}</td>
                   <td>
+                    <code>{user.id}</code>
+                  </td>
+                  <td>
                     {user.roles.length > 0
                       ? user.roles.map(roleLabel).join(' / ')
                       : '—'}
                   </td>
                   <td>{formatTime(user.created_at)}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => edit(user)}
-                      disabled={isSelf}
-                      title={isSelf ? '不能修改自己的角色' : undefined}
-                    >
-                      编辑角色
-                    </button>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => edit(user)}
+                        disabled={isSelf}
+                        title={isSelf ? '不能修改自己的角色' : undefined}
+                      >
+                        编辑角色
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() =>
+                          navigate(`/audit?source=auth&query=${encodeURIComponent(user.id)}`)
+                        }
+                      >
+                        审计记录
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -211,6 +255,9 @@ export default function Users() {
               </label>
             ))}
           </div>
+          {selectedRoles.length === 0 && (
+            <p className="warning">保存后将撤销该用户的全部后台角色</p>
+          )}
           {modalError && (
             <p role="alert" className="error">
               {modalError}

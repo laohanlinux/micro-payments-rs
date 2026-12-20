@@ -83,11 +83,40 @@ ORDER BY updated_at ASC, id ASC
 LIMIT $3
 "#;
 
+const LIST_TRANSFERS: &str = r#"
+SELECT * FROM transfers
+WHERE ($1 = '' OR state = $1)
+  AND ($2::uuid IS NULL OR user_id = $2)
+ORDER BY created_at DESC, id DESC
+LIMIT $3
+"#;
+
+const LIST_TRANSFERS_AFTER: &str = r#"
+SELECT * FROM transfers
+WHERE ($1 = '' OR state = $1)
+  AND ($2::uuid IS NULL OR user_id = $2)
+  AND (created_at, id) < ($3, $4)
+ORDER BY created_at DESC, id DESC
+LIMIT $5
+"#;
+
 const LATEST_REVIEW_DECISIONS: &str = r#"
 SELECT DISTINCT ON (transfer_id) transfer_id, reasons, created_at
 FROM risk_decisions
 WHERE transfer_id = ANY($1) AND decision = 'review'
 ORDER BY transfer_id, id DESC
+"#;
+
+const LIST_RISK_DECISIONS: &str = r#"
+SELECT * FROM risk_decisions
+WHERE transfer_id = $1
+ORDER BY id ASC
+"#;
+
+const LIST_TRANSFER_STEPS: &str = r#"
+SELECT * FROM transfer_steps
+WHERE transfer_id = $1
+ORDER BY id ASC
 "#;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow)]
@@ -387,6 +416,64 @@ where
 {
     sqlx::query_as::<_, ReviewReason>(LATEST_REVIEW_DECISIONS)
         .bind(transfer_ids)
+        .fetch_all(executor)
+        .await
+}
+
+pub async fn list_transfers<'e, E>(
+    executor: E,
+    state: &str,
+    user_id: Option<Uuid>,
+    after: Option<(DateTime<Utc>, Uuid)>,
+    limit: i64,
+) -> sqlx::Result<Vec<Transfer>>
+where
+    E: PgExecutor<'e>,
+{
+    match after {
+        Some((created_at, id)) => {
+            sqlx::query_as::<_, Transfer>(LIST_TRANSFERS_AFTER)
+                .bind(state)
+                .bind(user_id)
+                .bind(created_at)
+                .bind(id)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+        None => {
+            sqlx::query_as::<_, Transfer>(LIST_TRANSFERS)
+                .bind(state)
+                .bind(user_id)
+                .bind(limit)
+                .fetch_all(executor)
+                .await
+        }
+    }
+}
+
+pub async fn list_risk_decisions<'e, E>(
+    executor: E,
+    transfer_id: Uuid,
+) -> sqlx::Result<Vec<RiskDecision>>
+where
+    E: PgExecutor<'e>,
+{
+    sqlx::query_as::<_, RiskDecision>(LIST_RISK_DECISIONS)
+        .bind(transfer_id)
+        .fetch_all(executor)
+        .await
+}
+
+pub async fn list_transfer_steps<'e, E>(
+    executor: E,
+    transfer_id: Uuid,
+) -> sqlx::Result<Vec<TransferStep>>
+where
+    E: PgExecutor<'e>,
+{
+    sqlx::query_as::<_, TransferStep>(LIST_TRANSFER_STEPS)
+        .bind(transfer_id)
         .fetch_all(executor)
         .await
 }

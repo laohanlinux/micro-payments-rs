@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     dao::{self, CreateRefreshTokenParams, CreateUserParams},
     domain::{
-        cursor, password, roles,
+        audit, cursor, password, roles,
         tokens::{Signer, Tokens, hash_token, new_refresh_token},
     },
 };
@@ -222,13 +222,18 @@ impl Service {
     pub async fn list_users(
         &self,
         query: &str,
+        role: &str,
         cursor: Option<&str>,
         limit: i64,
     ) -> Result<UserPage, AppError> {
         let query = query.trim();
+        let role = role.trim();
         let mut validation = Validation::new();
         if query.chars().count() > 254 {
             validation.add("query", "must be at most 254 characters");
+        }
+        if !role.is_empty() && role != "none" && Role::parse(role).is_none() {
+            validation.add("role", "must be admin, reviewer, or none");
         }
         if let Some(error) = validation.finish() {
             return Err(error);
@@ -242,6 +247,7 @@ impl Service {
             &self.pool,
             dao::ListUsersParams {
                 query: query.to_owned(),
+                role: role.to_owned(),
                 after,
                 limit: limit + 1,
             },
@@ -260,6 +266,72 @@ impl Service {
             .flatten();
         Ok(UserPage {
             users: rows.into_iter().map(to_managed).collect(),
+            next_cursor,
+        })
+    }
+
+    /// Lists recorded sensitive actions, newest first, with an opaque keyset cursor.
+    pub async fn list_audit(
+        &self,
+        filter: audit::Filter,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<audit::Page, AppError> {
+        let query = filter.query.trim().to_owned();
+        let action = filter.action.trim().to_owned();
+        let mut validation = Validation::new();
+        if query.chars().count() > 254 {
+            validation.add("query", "must be at most 254 characters");
+        }
+        if action.chars().count() > 128 {
+            validation.add("action", "must be at most 128 characters");
+        }
+        if let (Some(from), Some(to)) = (filter.from, filter.to)
+            && from > to
+        {
+            validation.add("to", "must be at or after from");
+        }
+        if let Some(error) = validation.finish() {
+            return Err(error);
+        }
+        let limit = roles::page_limit(limit)?;
+        let after = match cursor.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(audit::decode(value)?),
+            None => None,
+        };
+        let mut rows = dao::audit::list_audit(
+            &self.pool,
+            &query,
+            &action,
+            filter.from,
+            filter.to,
+            after,
+            limit + 1,
+        )
+        .await
+        .map_err(|error| AppError::internal(error).context("list audit log"))?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next_cursor = has_more
+            .then(|| rows.last().map(|row| audit::encode(row.at, row.id)))
+            .flatten();
+        Ok(audit::Page {
+            entries: rows
+                .into_iter()
+                .map(|row| audit::Entry {
+                    id: row.id,
+                    at: row.at,
+                    actor: row.actor,
+                    action: row.action,
+                    target: row.target,
+                    details: row.details,
+                    client: row.client,
+                    request_id: row.request_id,
+                    trace_id: row.trace_id,
+                })
+                .collect(),
             next_cursor,
         })
     }

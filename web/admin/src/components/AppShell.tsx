@@ -39,9 +39,19 @@ export default function AppShell() {
               转账审核
             </NavLink>
           )}
+          {canReview(user) && (
+            <NavLink to="/transfers" className={({ isActive }) => (isActive ? 'active' : '')}>
+              转账记录
+            </NavLink>
+          )}
           {canAdmin(user) && (
             <NavLink to="/users" className={({ isActive }) => (isActive ? 'active' : '')}>
               用户角色
+            </NavLink>
+          )}
+          {canAdmin(user) && (
+            <NavLink to="/audit" className={({ isActive }) => (isActive ? 'active' : '')}>
+              审计日志
             </NavLink>
           )}
         </nav>

@@ -177,6 +177,13 @@ struct FakeUser {
     roles: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AuditFilterCall {
+    action: String,
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
 struct FakeAuth {
     signer: TestSigner,
     users: Mutex<Vec<FakeUser>>,
@@ -187,6 +194,9 @@ struct FakeAuth {
     role_overrides: Mutex<std::collections::HashMap<String, Vec<String>>>,
     list_seen: Mutex<Vec<(String, String, String, i32)>>,
     set_seen: Mutex<Vec<(String, String, Vec<String>)>>,
+    audit_seen: Mutex<Vec<(String, String, String, i32)>>,
+    audit_filters_seen: Mutex<Vec<AuditFilterCall>>,
+    list_roles_seen: Mutex<Vec<String>>,
 }
 
 impl FakeAuth {
@@ -201,6 +211,9 @@ impl FakeAuth {
             role_overrides: Mutex::new(std::collections::HashMap::new()),
             list_seen: Mutex::new(Vec::new()),
             set_seen: Mutex::new(Vec::new()),
+            audit_seen: Mutex::new(Vec::new()),
+            audit_filters_seen: Mutex::new(Vec::new()),
+            list_roles_seen: Mutex::new(Vec::new()),
         }
     }
 
@@ -377,10 +390,19 @@ impl AuthServiceService for FakeAuth {
             request.cursor.clone(),
             request.limit,
         ));
+        self.list_roles_seen
+            .lock()
+            .unwrap()
+            .push(request.role.clone());
         if request.query == "revoked" {
             return Err(auth_error(
                 AppError::forbidden().detail("only an admin may do this"),
             ));
+        }
+        if request.role == "bad" {
+            let mut validation = payments_shared::platform::errors::Validation::new();
+            validation.add("role", "must be admin, reviewer, or none");
+            return Err(auth_error(validation.finish().unwrap()));
         }
         let created_at = Some(prost_types::Timestamp {
             seconds: 1_700_000_000,
@@ -400,14 +422,19 @@ impl AuthServiceService for FakeAuth {
                 created_at,
             },
         ];
+        let role = request.role.as_str();
         let filtered: Vec<_> = all
             .into_iter()
             .filter(|user| {
-                request.query.is_empty()
+                let matches_query = request.query.is_empty()
                     || user
                         .email
                         .to_lowercase()
-                        .contains(&request.query.to_lowercase())
+                        .contains(&request.query.to_lowercase());
+                let matches_role = role.is_empty()
+                    || (role == "none" && user.roles.is_empty())
+                    || user.roles.iter().any(|value| value == role);
+                matches_query && matches_role
             })
             .collect();
         let limit = if request.limit == 0 {
@@ -462,12 +489,62 @@ impl AuthServiceService for FakeAuth {
             }),
         })
     }
+
+    async fn list_audit_log(
+        &self,
+        ctx: rust_micro::Context,
+        request: auth_pb::ListAuditLogRequest,
+    ) -> rust_micro::Result<auth_pb::ListAuditLogResponse> {
+        let token = self.auth_header(&ctx);
+        self.audit_seen.lock().unwrap().push((
+            token,
+            request.query.clone(),
+            request.cursor.clone(),
+            request.limit,
+        ));
+        self.audit_filters_seen
+            .lock()
+            .unwrap()
+            .push(AuditFilterCall {
+                action: request.action.clone(),
+                from: request.from.map(|value| value.seconds),
+                to: request.to.map(|value| value.seconds),
+            });
+        if request.query == "forbidden" {
+            return Err(auth_error(
+                AppError::forbidden().detail("only an admin may do this"),
+            ));
+        }
+        Ok(auth_pb::ListAuditLogResponse {
+            entries: vec![auth_pb::AuditLogEntry {
+                id: 7,
+                at: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_200,
+                    nanos: 0,
+                }),
+                actor: "admin-1".to_owned(),
+                action: "user.roles.set".to_owned(),
+                target: "user-2".to_owned(),
+                details: r#"{"before":["reviewer"],"after":["admin","reviewer"]}"#.to_owned(),
+                client: "admin".to_owned(),
+                request_id: "req-audit".to_owned(),
+                trace_id: "trace-audit".to_owned(),
+            }],
+            next_cursor: "next-auth-audit".to_owned(),
+        })
+    }
 }
+
+type TransferHistoryCall = (String, String, String, String, i32);
 
 #[derive(Default)]
 struct FakeTransfer {
     list_seen: Mutex<Vec<(String, String, i32)>>,
     action_seen: Mutex<Vec<(String, String, String, String)>>,
+    detail_seen: Mutex<Vec<(String, String)>>,
+    audit_seen: Mutex<Vec<(String, String, String, i32)>>,
+    audit_filters_seen: Mutex<Vec<AuditFilterCall>>,
+    history_seen: Mutex<Vec<TransferHistoryCall>>,
 }
 
 fn transfer_error(error: AppError) -> rust_micro::Error {
@@ -595,6 +672,175 @@ impl TransferServiceService for FakeTransfer {
                 }),
             }],
             next_cursor: "next-review".to_owned(),
+        })
+    }
+
+    async fn list_transfers(
+        &self,
+        ctx: rust_micro::Context,
+        request: transfer_pb::ListTransfersRequest,
+    ) -> rust_micro::Result<transfer_pb::ListTransfersResponse> {
+        let token = ctx
+            .value("authorization")
+            .or_else(|| ctx.value("Authorization"))
+            .unwrap_or("")
+            .to_owned();
+        self.history_seen.lock().unwrap().push((
+            token,
+            request.state.clone(),
+            request.user_id.clone(),
+            request.cursor.clone(),
+            request.limit,
+        ));
+        let mut validation = payments_shared::platform::errors::Validation::new();
+        if request.state == "bad" {
+            validation.add("state", "must be a known transfer state");
+        }
+        if request.user_id == "bad" {
+            validation.add("user_id", "must be a user ID");
+        }
+        if let Some(error) = validation.finish() {
+            return Err(transfer_error(error));
+        }
+        let state = if request.state.is_empty() {
+            "completed".to_owned()
+        } else {
+            request.state.clone()
+        };
+        let user_id = if request.user_id.is_empty() {
+            "66666666-6666-4666-8666-666666666666".to_owned()
+        } else {
+            request.user_id.clone()
+        };
+        Ok(transfer_pb::ListTransfersResponse {
+            transfers: vec![transfer_pb::ReviewTransfer {
+                transfer: Some(transfer_message(
+                    "77777777-7777-4777-8777-777777777777",
+                    &state,
+                    "",
+                )),
+                user_id,
+                risk_reasons: vec!["manual review".to_owned()],
+                review_requested_at: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_400,
+                    nanos: 0,
+                }),
+            }],
+            next_cursor: "next-history".to_owned(),
+        })
+    }
+
+    async fn get_review_transfer_detail(
+        &self,
+        ctx: rust_micro::Context,
+        request: transfer_pb::GetReviewTransferDetailRequest,
+    ) -> rust_micro::Result<transfer_pb::GetReviewTransferDetailResponse> {
+        let token = ctx
+            .value("authorization")
+            .or_else(|| ctx.value("Authorization"))
+            .unwrap_or("")
+            .to_owned();
+        self.detail_seen
+            .lock()
+            .unwrap()
+            .push((token, request.transfer_id.clone()));
+        match request.transfer_id.as_str() {
+            "missing" => Err(transfer_error(AppError::not_found_message(
+                "transfer not found",
+            ))),
+            "forbidden" => Err(transfer_error(
+                AppError::forbidden().detail("only a reviewer may do this"),
+            )),
+            _ => Ok(transfer_pb::GetReviewTransferDetailResponse {
+                detail: Some(transfer_pb::ReviewTransferDetail {
+                    transfer: Some(transfer_message(&request.transfer_id, "in_review", "")),
+                    user_id: "66666666-6666-4666-8666-666666666666".to_owned(),
+                    risk_reasons: vec!["high amount".to_owned()],
+                    review_requested_at: Some(prost_types::Timestamp {
+                        seconds: 1_700_000_200,
+                        nanos: 0,
+                    }),
+                    risk_decisions: vec![
+                        transfer_pb::RiskDecision {
+                            decision: "review".to_owned(),
+                            reasons: vec!["high amount".to_owned()],
+                            decided_by: "risk engine".to_owned(),
+                            note: String::new(),
+                            created_at: Some(prost_types::Timestamp {
+                                seconds: 1_700_000_100,
+                                nanos: 0,
+                            }),
+                        },
+                        transfer_pb::RiskDecision {
+                            decision: "approve".to_owned(),
+                            reasons: Vec::new(),
+                            decided_by: "reviewer-1".to_owned(),
+                            note: "called Alice".to_owned(),
+                            created_at: Some(prost_types::Timestamp {
+                                seconds: 1_700_000_300,
+                                nanos: 0,
+                            }),
+                        },
+                    ],
+                    steps: vec![transfer_pb::TransferStep {
+                        step: "hold".to_owned(),
+                        outcome: "succeeded".to_owned(),
+                        detail: String::new(),
+                        created_at: Some(prost_types::Timestamp {
+                            seconds: 1_700_000_050,
+                            nanos: 0,
+                        }),
+                    }],
+                }),
+            }),
+        }
+    }
+
+    async fn list_audit_log(
+        &self,
+        ctx: rust_micro::Context,
+        request: transfer_pb::ListAuditLogRequest,
+    ) -> rust_micro::Result<transfer_pb::ListAuditLogResponse> {
+        let token = ctx
+            .value("authorization")
+            .or_else(|| ctx.value("Authorization"))
+            .unwrap_or("")
+            .to_owned();
+        self.audit_seen.lock().unwrap().push((
+            token,
+            request.query.clone(),
+            request.cursor.clone(),
+            request.limit,
+        ));
+        self.audit_filters_seen
+            .lock()
+            .unwrap()
+            .push(AuditFilterCall {
+                action: request.action.clone(),
+                from: request.from.map(|value| value.seconds),
+                to: request.to.map(|value| value.seconds),
+            });
+        if request.query == "forbidden" {
+            return Err(transfer_error(
+                AppError::forbidden().detail("only an admin may do this"),
+            ));
+        }
+        Ok(transfer_pb::ListAuditLogResponse {
+            entries: vec![transfer_pb::AuditLogEntry {
+                id: 9,
+                at: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_300,
+                    nanos: 0,
+                }),
+                actor: "reviewer-1".to_owned(),
+                action: "transfer.approve".to_owned(),
+                target: "55555555-5555-4555-8555-555555555555".to_owned(),
+                details: r#"{"note":"called Alice","amount":1500,"currency":"USD"}"#.to_owned(),
+                client: "admin".to_owned(),
+                request_id: "req-review".to_owned(),
+                trace_id: "trace-review".to_owned(),
+            }],
+            next_cursor: "next-transfer-audit".to_owned(),
         })
     }
 }
@@ -1196,6 +1442,30 @@ async fn role_gates_and_review_queue_proxy() {
     assert_eq!(body["users"].as_array().unwrap().len(), 1);
     assert_eq!(body["users"][0]["email"], "alice@example.com");
     assert_eq!(body["next_cursor"], "");
+
+    let by_role = send(
+        &h.router,
+        authed(Method::GET, "/api/users?role=reviewer", &admin),
+    )
+    .await;
+    assert_eq!(by_role.status(), StatusCode::OK);
+    let body = json_body(by_role).await;
+    assert_eq!(body["users"].as_array().unwrap().len(), 1);
+    assert_eq!(body["users"][0]["email"], "bob@example.com");
+    assert_eq!(
+        h.fake.list_roles_seen.lock().unwrap().last().unwrap(),
+        "reviewer"
+    );
+
+    let bad_role = send(
+        &h.router,
+        authed(Method::GET, "/api/users?role=bad", &admin),
+    )
+    .await;
+    assert_eq!(bad_role.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(bad_role).await;
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(body["error"]["fields"]["role"].is_string());
 }
 
 #[tokio::test]
@@ -1515,4 +1785,303 @@ async fn api_errors_are_never_cached() {
         forbidden.headers().get(header::CACHE_CONTROL).unwrap(),
         "no-store"
     );
+}
+
+#[tokio::test]
+async fn review_detail_requires_reviewer_and_returns_history() {
+    let h = harness(10, false).await;
+    let admin = login(&h.router, "admin@example.com").await;
+    let reviewer = login(&h.router, "reviewer@example.com").await;
+
+    let denied = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/reviews/55555555-5555-4555-8555-555555555555",
+            &admin,
+        ),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(h.fake_transfer.detail_seen.lock().unwrap().is_empty());
+
+    let response = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/reviews/55555555-5555-4555-8555-555555555555",
+            &reviewer,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["id"], "55555555-5555-4555-8555-555555555555");
+    assert_eq!(body["user_id"], "66666666-6666-4666-8666-666666666666");
+    assert_eq!(body["state"], "in_review");
+    assert_eq!(body["risk_reasons"], json!(["high amount"]));
+    assert_eq!(body["review_requested_at"], "2023-11-14T22:16:40Z");
+    assert_eq!(body["risk_decisions"].as_array().unwrap().len(), 2);
+    assert_eq!(body["risk_decisions"][0]["decision"], "review");
+    assert_eq!(body["risk_decisions"][0]["decided_by"], "risk engine");
+    assert_eq!(body["risk_decisions"][1]["decision"], "approve");
+    assert_eq!(body["risk_decisions"][1]["note"], "called Alice");
+    assert_eq!(body["steps"][0]["step"], "hold");
+    assert_eq!(body["steps"][0]["outcome"], "succeeded");
+    {
+        let seen = h.fake_transfer.detail_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            (
+                format!("Bearer {}", reviewer.get("admin_access").unwrap()),
+                "55555555-5555-4555-8555-555555555555".to_owned(),
+            )
+        );
+    }
+
+    let missing = send(
+        &h.router,
+        authed(Method::GET, "/api/reviews/missing", &reviewer),
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_body(missing).await["error"]["code"], "not_found");
+
+    let forbidden = send(
+        &h.router,
+        authed(Method::GET, "/api/reviews/forbidden", &reviewer),
+    )
+    .await;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn audit_log_requires_admin_and_forwards_source() {
+    let h = harness(10, false).await;
+    let admin = login(&h.router, "admin@example.com").await;
+    let reviewer = login(&h.router, "reviewer@example.com").await;
+
+    let denied = send(&h.router, authed(Method::GET, "/api/audit", &reviewer)).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    let users = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/audit?source=auth&query=roles&limit=5&cursor=abc",
+            &admin,
+        ),
+    )
+    .await;
+    assert_eq!(users.status(), StatusCode::OK);
+    let body = json_body(users).await;
+    assert_eq!(body["next_cursor"], "next-auth-audit");
+    let entry = &body["entries"][0];
+    assert_eq!(entry["id"], "7");
+    assert_eq!(entry["at"], "2023-11-14T22:16:40Z");
+    assert_eq!(entry["actor"], "admin-1");
+    assert_eq!(entry["action"], "user.roles.set");
+    assert_eq!(entry["target"], "user-2");
+    assert_eq!(entry["details"]["after"], json!(["admin", "reviewer"]));
+    assert_eq!(entry["client"], "admin");
+    assert_eq!(entry["request_id"], "req-audit");
+    assert_eq!(entry["trace_id"], "trace-audit");
+    {
+        let seen = h.fake.audit_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            (
+                format!("Bearer {}", admin.get("admin_access").unwrap()),
+                "roles".to_owned(),
+                "abc".to_owned(),
+                5,
+            )
+        );
+    }
+
+    let transfers = send(
+        &h.router,
+        authed(Method::GET, "/api/audit?source=transfer&limit=1", &admin),
+    )
+    .await;
+    assert_eq!(transfers.status(), StatusCode::OK);
+    let body = json_body(transfers).await;
+    assert_eq!(body["next_cursor"], "next-transfer-audit");
+    assert_eq!(body["entries"][0]["id"], "9");
+    assert_eq!(body["entries"][0]["action"], "transfer.approve");
+    assert_eq!(body["entries"][0]["details"]["note"], "called Alice");
+    {
+        let seen = h.fake_transfer.audit_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            (
+                format!("Bearer {}", admin.get("admin_access").unwrap()),
+                String::new(),
+                String::new(),
+                1,
+            )
+        );
+    }
+
+    let bad_source = send(
+        &h.router,
+        authed(Method::GET, "/api/audit?source=wallet", &admin),
+    )
+    .await;
+    assert_eq!(bad_source.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(bad_source).await;
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(body["error"]["fields"]["source"].is_string());
+
+    let upstream_forbidden = send(
+        &h.router,
+        authed(Method::GET, "/api/audit?query=forbidden", &admin),
+    )
+    .await;
+    assert_eq!(upstream_forbidden.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(upstream_forbidden).await["error"]["code"],
+        "forbidden"
+    );
+
+    let no_store = send(&h.router, authed(Method::GET, "/api/audit", &admin)).await;
+    assert_eq!(no_store.status(), StatusCode::OK);
+    assert_eq!(
+        no_store.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+}
+
+#[tokio::test]
+async fn transfer_history_requires_reviewer_and_forwards_filters() {
+    let h = harness(10, false).await;
+    let admin = login(&h.router, "admin@example.com").await;
+    let reviewer = login(&h.router, "reviewer@example.com").await;
+
+    let denied = send(
+        &h.router,
+        authed(Method::GET, "/api/transfers?state=completed", &admin),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(h.fake_transfer.history_seen.lock().unwrap().is_empty());
+
+    let response = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/transfers?state=completed&user_id=66666666-6666-4666-8666-666666666666&cursor=abc&limit=5",
+            &reviewer,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["next_cursor"], "next-history");
+    assert_eq!(body["transfers"].as_array().unwrap().len(), 1);
+    let item = &body["transfers"][0];
+    assert_eq!(item["id"], "77777777-7777-4777-8777-777777777777");
+    assert_eq!(item["user_id"], "66666666-6666-4666-8666-666666666666");
+    assert_eq!(item["state"], "completed");
+    assert_eq!(item["risk_reasons"], json!(["manual review"]));
+    assert_eq!(item["review_requested_at"], "2023-11-14T22:20:00Z");
+    {
+        let seen = h.fake_transfer.history_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            (
+                format!("Bearer {}", reviewer.get("admin_access").unwrap()),
+                "completed".to_owned(),
+                "66666666-6666-4666-8666-666666666666".to_owned(),
+                "abc".to_owned(),
+                5,
+            )
+        );
+    }
+
+    let bad_state = send(
+        &h.router,
+        authed(Method::GET, "/api/transfers?state=bad", &reviewer),
+    )
+    .await;
+    assert_eq!(bad_state.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(bad_state).await;
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(body["error"]["fields"]["state"].is_string());
+
+    let bad_user = send(
+        &h.router,
+        authed(Method::GET, "/api/transfers?user_id=bad", &reviewer),
+    )
+    .await;
+    assert_eq!(bad_user.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json_body(bad_user).await["error"]["fields"]["user_id"].is_string());
+}
+
+#[tokio::test]
+async fn audit_log_forwards_action_and_time_filters() {
+    let h = harness(10, false).await;
+    let admin = login(&h.router, "admin@example.com").await;
+
+    let response = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/audit?source=transfer&action=transfer.approve&from=2023-11-14T22:13:20Z&to=2023-11-14T22:16:40Z",
+            &admin,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    {
+        let seen = h.fake_transfer.audit_filters_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            AuditFilterCall {
+                action: "transfer.approve".to_owned(),
+                from: Some(1_700_000_000),
+                to: Some(1_700_000_200),
+            }
+        );
+    }
+
+    let auth_response = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/audit?source=auth&action=user.roles.set&from=2023-11-14T22:13:20Z&to=2023-11-14T22:16:40Z",
+            &admin,
+        ),
+    )
+    .await;
+    assert_eq!(auth_response.status(), StatusCode::OK);
+    {
+        let seen = h.fake.audit_filters_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            AuditFilterCall {
+                action: "user.roles.set".to_owned(),
+                from: Some(1_700_000_000),
+                to: Some(1_700_000_200),
+            }
+        );
+    }
+
+    let bad_from = send(
+        &h.router,
+        authed(Method::GET, "/api/audit?from=not-a-time", &admin),
+    )
+    .await;
+    assert_eq!(bad_from.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(bad_from).await;
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(body["error"]["fields"]["from"].is_string());
+
+    let bad_to = send(
+        &h.router,
+        authed(Method::GET, "/api/audit?to=2023-11-14", &admin),
+    )
+    .await;
+    assert_eq!(bad_to.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json_body(bad_to).await["error"]["fields"]["to"].is_string());
 }

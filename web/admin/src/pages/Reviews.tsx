@@ -1,16 +1,9 @@
 import { useEffect, useState } from 'react';
 import { approveTransfer, listReviews, rejectTransfer } from '../api';
 import Modal from '../components/Modal';
+import TransferDetailModal from '../components/TransferDetailModal';
+import { formatAmount, formatTime } from '../format';
 import type { ReviewTransfer } from '../types';
-
-function formatAmount(amount: number, currency: string): string {
-  return `${(amount / 100).toFixed(2)} ${currency}`;
-}
-
-function formatTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
-}
 
 interface Selection {
   item: ReviewTransfer;
@@ -22,6 +15,7 @@ export default function Reviews() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
   const [cursors, setCursors] = useState<string[]>(['']);
   const [pageIndex, setPageIndex] = useState(0);
   const [nextCursor, setNextCursor] = useState('');
@@ -30,6 +24,7 @@ export default function Reviews() {
   const [note, setNote] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [detailTarget, setDetailTarget] = useState<ReviewTransfer | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -77,10 +72,13 @@ export default function Reviews() {
       setTransfers((current) => current.filter((item) => item.id !== selection.item.id));
       setSelection(null);
       setNotice(null);
+      setStatus(selection.approve ? '已批准该转账' : '已拒绝该转账');
+      setReloadKey((key) => key + 1);
     } catch (caught: unknown) {
-      const status = (caught as { status?: number }).status;
-      if (status === 409) {
+      const statusCode = (caught as { status?: number }).status;
+      if (statusCode === 409) {
         setSelection(null);
+        setStatus(null);
         setNotice('该转账已被处理，列表已刷新');
         setReloadKey((key) => key + 1);
       } else {
@@ -99,14 +97,23 @@ export default function Reviews() {
       return updated;
     });
     setPageIndex((current) => current + 1);
+    setStatus(null);
     setNotice(null);
   }
 
   function previousPage() {
     if (pageIndex > 0) {
       setPageIndex((current) => current - 1);
+      setStatus(null);
       setNotice(null);
     }
+  }
+
+  function startReview(approve: boolean) {
+    const item = detailTarget;
+    if (!item) return;
+    setDetailTarget(null);
+    open(item, approve);
   }
 
   return (
@@ -117,6 +124,11 @@ export default function Reviews() {
           刷新
         </button>
       </div>
+      {status && (
+        <p role="status" className="notice">
+          {status}
+        </p>
+      )}
       {notice && (
         <p role="alert" className="error">
           {notice}
@@ -159,6 +171,13 @@ export default function Reviews() {
                 <td>{item.risk_reasons.length > 0 ? item.risk_reasons.join('、') : '—'}</td>
                 <td>
                   <div className="actions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => setDetailTarget(item)}
+                    >
+                      详情
+                    </button>
                     <button type="button" onClick={() => open(item, true)}>
                       批准
                     </button>
@@ -191,6 +210,22 @@ export default function Reviews() {
           onClose={() => setSelection(null)}
         >
           <p className="muted">转账 {selection.item.id}</p>
+          <dl className="detail-grid">
+            <dt>金额</dt>
+            <dd>{formatAmount(selection.item.amount, selection.item.currency)}</dd>
+            <dt>用户 ID</dt>
+            <dd>{selection.item.user_id}</dd>
+            <dt>转出钱包</dt>
+            <dd>{selection.item.from_wallet_id}</dd>
+            <dt>转入钱包</dt>
+            <dd>{selection.item.to_wallet_id}</dd>
+            <dt>风险原因</dt>
+            <dd>
+              {selection.item.risk_reasons.length > 0
+                ? selection.item.risk_reasons.join('、')
+                : '—'}
+            </dd>
+          </dl>
           <label htmlFor="review-note">审核原因</label>
           <textarea
             id="review-note"
@@ -212,6 +247,15 @@ export default function Reviews() {
             </button>
           </div>
         </Modal>
+      )}
+      {detailTarget && (
+        <TransferDetailModal
+          key={detailTarget.id}
+          id={detailTarget.id}
+          onClose={() => setDetailTarget(null)}
+          onApprove={() => startReview(true)}
+          onReject={() => startReview(false)}
+        />
       )}
     </section>
   );

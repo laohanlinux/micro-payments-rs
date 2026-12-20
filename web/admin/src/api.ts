@@ -1,4 +1,14 @@
-import type { AdminUser, ReviewList, Transfer, User, UserList } from './types';
+import type {
+  AdminUser,
+  AuditList,
+  AuditSource,
+  ReviewList,
+  ReviewTransferDetail,
+  Transfer,
+  TransferList,
+  User,
+  UserList,
+} from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -200,6 +210,27 @@ export function listReviews(cursor = '', limit?: number): Promise<ReviewList> {
   return request(`/api/reviews?${params.toString()}`);
 }
 
+export function getReviewDetail(id: string): Promise<ReviewTransferDetail> {
+  return request(`/api/reviews/${encodeURIComponent(id)}`);
+}
+
+export interface TransferQuery {
+  state?: string;
+  userId?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export function listTransfers(options: TransferQuery = {}): Promise<TransferList> {
+  const params = new URLSearchParams();
+  if (options.state) params.set('state', options.state);
+  if (options.userId) params.set('user_id', options.userId);
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  const query = params.toString();
+  return request(`/api/transfers${query ? `?${query}` : ''}`);
+}
+
 export function approveTransfer(id: string, note: string): Promise<{ transfer: Transfer }> {
   return request(`/api/reviews/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
@@ -214,11 +245,19 @@ export function rejectTransfer(id: string, note: string): Promise<{ transfer: Tr
   });
 }
 
-export function listUsers(query = '', cursor = '', limit?: number): Promise<UserList> {
+export interface UserQuery {
+  query?: string;
+  cursor?: string;
+  limit?: number;
+  role?: string;
+}
+
+export function listUsers(options: UserQuery = {}): Promise<UserList> {
   const params = new URLSearchParams();
-  if (query) params.set('query', query);
-  if (cursor) params.set('cursor', cursor);
-  if (limit !== undefined) params.set('limit', String(limit));
+  if (options.query) params.set('query', options.query);
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.role) params.set('role', options.role);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
   const search = params.toString();
   return request(`/api/users${search ? `?${search}` : ''}`);
 }
@@ -228,4 +267,24 @@ export function setUserRoles(id: string, roles: string[]): Promise<{ user: Admin
     method: 'PUT',
     body: JSON.stringify({ roles }),
   });
+}
+
+export interface AuditQuery {
+  query?: string;
+  cursor?: string;
+  limit?: number;
+  action?: string;
+  from?: string;
+  to?: string;
+}
+
+export function listAudit(source: AuditSource, options: AuditQuery = {}): Promise<AuditList> {
+  const params = new URLSearchParams({ source });
+  if (options.query) params.set('query', options.query);
+  if (options.action) params.set('action', options.action);
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  return request(`/api/audit?${params.toString()}`);
 }
