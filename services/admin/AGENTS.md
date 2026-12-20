@@ -56,9 +56,16 @@ IPs.
   `POST /api/reviews/{id}/approve`, and `POST /api/reviews/{id}/reject` require
   the `reviewer` role. Detail returns the transfer, risk decisions oldest
   first, and saga steps.
-- `GET /api/users` and `PUT /api/users/{id}/roles` require the `admin` role.
-- `GET /api/audit?source=auth|transfer&query=&cursor=&limit=` requires the
-  `admin` role and proxies newest-first audit entries from the chosen service.
+- `GET /api/transfers?state=&user_id=&cursor=&limit=` requires the `reviewer`
+  role and proxies transfer history newest first with optional state and user
+  filters.
+- `GET /api/users?query=&role=&cursor=&limit=` and `PUT /api/users/{id}/roles`
+  require the `admin` role. `role` filters by `admin`, `reviewer`, or `none`
+  (users with no roles).
+- `GET /api/audit?source=auth|transfer&query=&action=&from=&to=&cursor=&limit=`
+  requires the `admin` role and proxies newest-first audit entries from the
+  chosen service. `action` is an exact match; `from` and `to` are inclusive
+  RFC3339 timestamps.
 - Cookies: `admin_access` (`Path=/`, HttpOnly), `admin_refresh`
   (`Path=/api/session`, HttpOnly), `admin_csrf` (`Path=/`). All are
   `SameSite=Strict` and `Secure` when configured.
@@ -75,7 +82,8 @@ IPs.
 - `src/app.rs`: router, state, middleware, static fallback.
 - `src/session.rs`, `src/cookies.rs`: login/refresh/logout, cookie attributes,
   Origin/CSRF guards, current-user reads.
-- `src/reviews.rs`, `src/users.rs`, `src/audit.rs`: HTTP-to-gRPC translations.
+- `src/reviews.rs`, `src/transfers.rs`, `src/users.rs`, `src/audit.rs`:
+  HTTP-to-gRPC translations.
 - `src/static_files.rs`: built frontend serving with SPA fallback and traversal
   rejection.
 - `src/middleware.rs`, `src/errors.rs`: login limiter, secure headers, body

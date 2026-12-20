@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use payments_shared::{
     platform::{
         authn::Role,
-        errors::Validation,
+        errors::{AppError, Validation},
         http::{error_response, query_int},
     },
     proto::generated::{auth::v1 as auth_pb, transfer::v1 as transfer_pb},
@@ -76,6 +76,28 @@ fn transfer_entry(entry: transfer_pb::AuditLogEntry) -> AuditEntryJson {
     }
 }
 
+fn parse_time(
+    value: Option<&String>,
+    field: &str,
+) -> Result<Option<prost_types::Timestamp>, AppError> {
+    let Some(raw) = value
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    let parsed = DateTime::parse_from_rfc3339(raw).map_err(|_| {
+        let mut validation = Validation::new();
+        validation.add(field, "must be an RFC3339 timestamp");
+        validation.finish().expect("a recorded field")
+    })?;
+    let utc = parsed.with_timezone(&Utc);
+    Ok(Some(prost_types::Timestamp {
+        seconds: utc.timestamp(),
+        nanos: utc.timestamp_subsec_nanos() as i32,
+    }))
+}
+
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -104,7 +126,16 @@ pub async fn list(
         return error_response(&validation.finish().expect("a recorded field"), None);
     };
     let text = query.get("query").cloned().unwrap_or_default();
+    let action = query.get("action").cloned().unwrap_or_default();
     let cursor = query.get("cursor").cloned().unwrap_or_default();
+    let from = match parse_time(query.get("from"), "from") {
+        Ok(value) => value,
+        Err(error) => return error_response(&error, None),
+    };
+    let to = match parse_time(query.get("to"), "to") {
+        Ok(value) => value,
+        Err(error) => return error_response(&error, None),
+    };
     let context = session::call_context(&headers, Some(&session.token));
 
     let (entries, next_cursor) = if source == "auth" {
@@ -119,6 +150,9 @@ pub async fn list(
                     query: text,
                     cursor,
                     limit,
+                    action,
+                    from,
+                    to,
                 },
             )
             .await
@@ -142,6 +176,9 @@ pub async fn list(
                     query: text,
                     cursor,
                     limit,
+                    action,
+                    from,
+                    to,
                 },
             )
             .await

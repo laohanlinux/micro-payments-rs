@@ -62,6 +62,12 @@ describe('transfer review page', () => {
     render(<Reviews />);
 
     await user.click(await screen.findByRole('button', { name: '批准' }));
+    const dialog = await screen.findByRole('dialog', { name: '批准转账' });
+    expect(within(dialog).getByText('15.00 USD')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('66666666-6666-4666-8666-666666666666'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('high amount')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '确认批准' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('请填写审核原因');
     expect(approveTransfer).not.toHaveBeenCalled();
@@ -201,5 +207,26 @@ describe('transfer review page', () => {
     expect(within(dialog).getByText('失败', { selector: 'dd' })).toBeInTheDocument();
     expect(within(dialog).getByText('暂无风险决策')).toBeInTheDocument();
     expect(within(dialog).getByText('暂无执行步骤')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: '批准' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument();
+  });
+
+  it('starts review actions from the detail dialog', async () => {
+    getReviewDetail.mockResolvedValue({
+      ...item('t1'),
+      risk_decisions: [],
+      steps: [],
+    });
+    const user = userEvent.setup();
+    render(<Reviews />);
+
+    await user.click(await screen.findByRole('button', { name: '详情' }));
+    const dialog = await screen.findByRole('dialog', { name: '转账详情' });
+    await within(dialog).findByText('暂无风险决策');
+    await user.click(within(dialog).getByRole('button', { name: '批准' }));
+
+    const confirm = await screen.findByRole('dialog', { name: '批准转账' });
+    expect(within(confirm).getByLabelText('审核原因')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '转账详情' })).not.toBeInTheDocument();
   });
 });

@@ -75,6 +75,11 @@ export interface ReviewList {
   next_cursor: string;
 }
 
+export interface TransferList {
+  transfers: ReviewTransfer[];
+  next_cursor: string;
+}
+
 export interface UserList {
   users: AdminUser[];
   next_cursor: string;

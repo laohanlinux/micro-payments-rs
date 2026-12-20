@@ -1115,6 +1115,14 @@ impl TransferServiceService for FakeTransfer {
         Ok(transfer_pb::ListReviewTransfersResponse::default())
     }
 
+    async fn list_transfers(
+        &self,
+        _ctx: rust_micro::Context,
+        _request: transfer_pb::ListTransfersRequest,
+    ) -> rust_micro::Result<transfer_pb::ListTransfersResponse> {
+        Ok(transfer_pb::ListTransfersResponse::default())
+    }
+
     async fn get_review_transfer_detail(
         &self,
         _ctx: rust_micro::Context,

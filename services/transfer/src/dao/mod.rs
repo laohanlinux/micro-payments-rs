@@ -12,5 +12,5 @@ pub use transfer::{
     RiskDecision, Transfer as TransferRow, TransferStep, advance_transfer, claim_transfers,
     create_transfer, get_transfer, get_transfer_by_key, insert_decision, insert_step,
     latest_review_decisions, list_review_transfers, list_risk_decisions, list_transfer_steps,
-    paid_before, retry_transfer,
+    list_transfers, paid_before, retry_transfer,
 };

@@ -1,52 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { approveTransfer, getReviewDetail, listReviews, rejectTransfer } from '../api';
+import { useEffect, useState } from 'react';
+import { approveTransfer, listReviews, rejectTransfer } from '../api';
 import Modal from '../components/Modal';
-import type { ReviewTransfer, ReviewTransferDetail } from '../types';
-
-const STATE_LABELS: Record<string, string> = {
-  pending: '待处理',
-  in_review: '待审核',
-  funds_held: '资金冻结',
-  completed: '已完成',
-  compensating: '补偿中',
-  failed: '失败',
-  reversed: '已冲正',
-};
-
-const DECISION_LABELS: Record<string, string> = {
-  allow: '放行',
-  review: '转人工审核',
-  deny: '拒绝',
-  approve: '批准',
-  reject: '拒绝',
-};
-
-const OUTCOME_LABELS: Record<string, string> = {
-  succeeded: '成功',
-  rejected: '被拒绝',
-  failed: '失败',
-};
-
-function formatAmount(amount: number, currency: string): string {
-  return `${(amount / 100).toFixed(2)} ${currency}`;
-}
-
-function formatTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
-}
-
-function stateLabel(state: string): string {
-  return STATE_LABELS[state] ?? state;
-}
-
-function decisionLabel(decision: string): string {
-  return DECISION_LABELS[decision] ?? decision;
-}
-
-function outcomeLabel(outcome: string): string {
-  return OUTCOME_LABELS[outcome] ?? outcome;
-}
+import TransferDetailModal from '../components/TransferDetailModal';
+import { formatAmount, formatTime } from '../format';
+import type { ReviewTransfer } from '../types';
 
 interface Selection {
   item: ReviewTransfer;
@@ -68,10 +25,6 @@ export default function Reviews() {
   const [modalError, setModalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [detailTarget, setDetailTarget] = useState<ReviewTransfer | null>(null);
-  const [detail, setDetail] = useState<ReviewTransferDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const detailRequest = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -99,34 +52,6 @@ export default function Reviews() {
     setSelection({ item, approve });
     setNote('');
     setModalError(null);
-  }
-
-  function openDetail(item: ReviewTransfer) {
-    const request = ++detailRequest.current;
-    setDetailTarget(item);
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(true);
-    getReviewDetail(item.id)
-      .then((response) => {
-        if (detailRequest.current === request) setDetail(response);
-      })
-      .catch((caught: unknown) => {
-        if (detailRequest.current === request) {
-          setDetailError(caught instanceof Error ? caught.message : '加载详情失败');
-        }
-      })
-      .finally(() => {
-        if (detailRequest.current === request) setDetailLoading(false);
-      });
-  }
-
-  function closeDetail() {
-    detailRequest.current += 1;
-    setDetailTarget(null);
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(false);
   }
 
   async function submit() {
@@ -184,6 +109,13 @@ export default function Reviews() {
     }
   }
 
+  function startReview(approve: boolean) {
+    const item = detailTarget;
+    if (!item) return;
+    setDetailTarget(null);
+    open(item, approve);
+  }
+
   return (
     <section className="panel">
       <div className="toolbar">
@@ -239,7 +171,11 @@ export default function Reviews() {
                 <td>{item.risk_reasons.length > 0 ? item.risk_reasons.join('、') : '—'}</td>
                 <td>
                   <div className="actions">
-                    <button type="button" className="secondary" onClick={() => openDetail(item)}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => setDetailTarget(item)}
+                    >
                       详情
                     </button>
                     <button type="button" onClick={() => open(item, true)}>
@@ -274,6 +210,22 @@ export default function Reviews() {
           onClose={() => setSelection(null)}
         >
           <p className="muted">转账 {selection.item.id}</p>
+          <dl className="detail-grid">
+            <dt>金额</dt>
+            <dd>{formatAmount(selection.item.amount, selection.item.currency)}</dd>
+            <dt>用户 ID</dt>
+            <dd>{selection.item.user_id}</dd>
+            <dt>转出钱包</dt>
+            <dd>{selection.item.from_wallet_id}</dd>
+            <dt>转入钱包</dt>
+            <dd>{selection.item.to_wallet_id}</dd>
+            <dt>风险原因</dt>
+            <dd>
+              {selection.item.risk_reasons.length > 0
+                ? selection.item.risk_reasons.join('、')
+                : '—'}
+            </dd>
+          </dl>
           <label htmlFor="review-note">审核原因</label>
           <textarea
             id="review-note"
@@ -297,101 +249,13 @@ export default function Reviews() {
         </Modal>
       )}
       {detailTarget && (
-        <Modal title="转账详情" onClose={closeDetail} wide>
-          <p className="muted">转账 {detailTarget.id}</p>
-          {detailLoading && <p className="muted">加载中…</p>}
-          {detailError && (
-            <p role="alert" className="error">
-              {detailError}
-            </p>
-          )}
-          {detail && (
-            <>
-              <dl className="detail-grid">
-                <dt>状态</dt>
-                <dd>{stateLabel(detail.state)}</dd>
-                <dt>金额</dt>
-                <dd>{formatAmount(detail.amount, detail.currency)}</dd>
-                <dt>用户 ID</dt>
-                <dd>{detail.user_id}</dd>
-                <dt>转出钱包</dt>
-                <dd>{detail.from_wallet_id}</dd>
-                <dt>转入钱包</dt>
-                <dd>{detail.to_wallet_id}</dd>
-                <dt>审核请求时间</dt>
-                <dd>{formatTime(detail.review_requested_at)}</dd>
-                <dt>创建时间</dt>
-                <dd>{formatTime(detail.created_at)}</dd>
-                <dt>更新时间</dt>
-                <dd>{formatTime(detail.updated_at)}</dd>
-                {detail.failure_reason && (
-                  <>
-                    <dt>失败原因</dt>
-                    <dd>{detail.failure_reason}</dd>
-                  </>
-                )}
-                <dt>风险原因</dt>
-                <dd>
-                  {detail.risk_reasons.length > 0 ? detail.risk_reasons.join('、') : '—'}
-                </dd>
-              </dl>
-              <h3>风险决策</h3>
-              {detail.risk_decisions.length === 0 ? (
-                <p className="muted">暂无风险决策</p>
-              ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>时间</th>
-                      <th>决策</th>
-                      <th>决策者</th>
-                      <th>原因</th>
-                      <th>备注</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.risk_decisions.map((decision, index) => (
-                      <tr key={`${decision.created_at}-${index}`}>
-                        <td>{formatTime(decision.created_at)}</td>
-                        <td>{decisionLabel(decision.decision)}</td>
-                        <td>{decision.decided_by}</td>
-                        <td>
-                          {decision.reasons.length > 0 ? decision.reasons.join('、') : '—'}
-                        </td>
-                        <td>{decision.note || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              <h3>执行步骤</h3>
-              {detail.steps.length === 0 ? (
-                <p className="muted">暂无执行步骤</p>
-              ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>时间</th>
-                      <th>步骤</th>
-                      <th>结果</th>
-                      <th>详情</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.steps.map((step, index) => (
-                      <tr key={`${step.created_at}-${index}`}>
-                        <td>{formatTime(step.created_at)}</td>
-                        <td>{step.step}</td>
-                        <td>{outcomeLabel(step.outcome)}</td>
-                        <td>{step.detail || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </>
-          )}
-        </Modal>
+        <TransferDetailModal
+          key={detailTarget.id}
+          id={detailTarget.id}
+          onClose={() => setDetailTarget(null)}
+          onApprove={() => startReview(true)}
+          onReject={() => startReview(false)}
+        />
       )}
     </section>
   );

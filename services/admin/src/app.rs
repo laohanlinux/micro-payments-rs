@@ -13,7 +13,9 @@ use payments_shared::platform::{
 };
 use tower::ServiceBuilder;
 
-use crate::{AdminConfig, audit, middleware as security, reviews, session, static_files, users};
+use crate::{
+    AdminConfig, audit, middleware as security, reviews, session, static_files, transfers, users,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -41,6 +43,7 @@ pub fn router(config: AdminConfig) -> Router {
         .route("/reviews/{id}", get(reviews::detail))
         .route("/reviews/{id}/approve", post(reviews::approve))
         .route("/reviews/{id}/reject", post(reviews::reject))
+        .route("/transfers", get(transfers::list))
         .route("/audit", get(audit::list))
         .route("/users", get(users::list))
         .route("/users/{id}/roles", put(users::set_roles))

@@ -6,6 +6,15 @@ use serde_json::Value;
 
 use payments_shared::platform::errors::{AppError, Validation};
 
+/// Filters for an audit log query.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Filter {
+    pub query: String,
+    pub action: String,
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+}
+
 /// One recorded sensitive action.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {

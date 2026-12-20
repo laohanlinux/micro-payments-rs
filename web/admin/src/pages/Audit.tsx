@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { listAudit } from '../api';
 import type { AuditEntry, AuditSource } from '../types';
 
@@ -6,6 +7,14 @@ const SOURCES: { value: AuditSource; label: string }[] = [
   { value: 'auth', label: '用户角色' },
   { value: 'transfer', label: '转账审核' },
 ];
+
+const ACTIONS: Record<AuditSource, { value: string; label: string }[]> = {
+  auth: [{ value: 'user.roles.set', label: '修改用户角色' }],
+  transfer: [
+    { value: 'transfer.approve', label: '批准转账' },
+    { value: 'transfer.reject', label: '拒绝转账' },
+  ],
+};
 
 const ACTION_LABELS: Record<string, string> = {
   'user.roles.set': '修改用户角色',
@@ -32,10 +41,39 @@ function formatDetails(details: unknown): string {
   }
 }
 
+function sourceFromParam(value: string | null): AuditSource {
+  return value === 'transfer' ? 'transfer' : 'auth';
+}
+
+function actionFromParam(source: AuditSource, value: string | null): string {
+  if (!value) return '';
+  return ACTIONS[source].some((option) => option.value === value) ? value : '';
+}
+
+function dayStartIso(value: string): string {
+  if (!value) return '';
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+}
+
+function dayEndIso(value: string): string {
+  if (!value) return '';
+  const date = new Date(`${value}T23:59:59.999`);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+}
+
 export default function Audit() {
-  const [source, setSource] = useState<AuditSource>('auth');
-  const [queryInput, setQueryInput] = useState('');
-  const [query, setQuery] = useState('');
+  const [searchParams] = useSearchParams();
+  const [source, setSource] = useState<AuditSource>(() =>
+    sourceFromParam(searchParams.get('source')),
+  );
+  const [queryInput, setQueryInput] = useState(() => searchParams.get('query') ?? '');
+  const [query, setQuery] = useState(() => (searchParams.get('query') ?? '').trim());
+  const [actionFilter, setActionFilter] = useState(() =>
+    actionFromParam(sourceFromParam(searchParams.get('source')), searchParams.get('action')),
+  );
+  const [fromDate, setFromDate] = useState(() => searchParams.get('from') ?? '');
+  const [toDate, setToDate] = useState(() => searchParams.get('to') ?? '');
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +81,27 @@ export default function Audit() {
   const [pageIndex, setPageIndex] = useState(0);
   const [nextCursor, setNextCursor] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const queryString = searchParams.toString();
+  const lastQueryString = useRef(queryString);
+
+  useEffect(() => {
+    if (lastQueryString.current === queryString) return;
+    lastQueryString.current = queryString;
+    const nextSource = sourceFromParam(searchParams.get('source'));
+    const nextQuery = searchParams.get('query') ?? '';
+    setSource(nextSource);
+    setQueryInput(nextQuery);
+    setQuery(nextQuery.trim());
+    setActionFilter(actionFromParam(nextSource, searchParams.get('action')));
+    setFromDate(searchParams.get('from') ?? '');
+    setToDate(searchParams.get('to') ?? '');
+    setCursors(['']);
+    setPageIndex(0);
+    setEntries([]);
+    setNextCursor('');
+    setError(null);
+    setLoading(true);
+  }, [queryString, searchParams]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -60,7 +119,13 @@ export default function Audit() {
     let active = true;
     setLoading(true);
     setError(null);
-    listAudit(source, query, cursors[pageIndex] ?? '')
+    listAudit(source, {
+      query,
+      cursor: cursors[pageIndex] ?? '',
+      action: actionFilter,
+      from: dayStartIso(fromDate),
+      to: dayEndIso(toDate),
+    })
       .then((response) => {
         if (!active) return;
         setEntries(response.entries);
@@ -76,19 +141,50 @@ export default function Audit() {
     return () => {
       active = false;
     };
-  }, [source, query, cursors, pageIndex, reloadKey]);
+  }, [source, query, actionFilter, fromDate, toDate, cursors, pageIndex, reloadKey]);
 
-  function selectSource(value: AuditSource) {
-    if (value === source) return;
-    setSource(value);
+  function resetForFilter() {
     setCursors(['']);
     setPageIndex(0);
-    setQueryInput('');
-    setQuery('');
     setEntries([]);
     setNextCursor('');
     setError(null);
     setLoading(true);
+  }
+
+  function selectSource(value: AuditSource) {
+    if (value === source) return;
+    setSource(value);
+    setQueryInput('');
+    setQuery('');
+    setActionFilter('');
+    setFromDate('');
+    setToDate('');
+    resetForFilter();
+  }
+
+  function changeAction(value: string) {
+    setActionFilter(value);
+    resetForFilter();
+  }
+
+  function changeFromDate(value: string) {
+    setFromDate(value);
+    resetForFilter();
+  }
+
+  function changeToDate(value: string) {
+    setToDate(value);
+    resetForFilter();
+  }
+
+  function clearFilters() {
+    setQueryInput('');
+    setQuery('');
+    setActionFilter('');
+    setFromDate('');
+    setToDate('');
+    resetForFilter();
   }
 
   function nextPage() {
@@ -122,6 +218,11 @@ export default function Audit() {
             </button>
           ))}
         </div>
+        <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>
+          刷新
+        </button>
+      </div>
+      <div className="toolbar">
         <div className="search-field">
           <label htmlFor="audit-search">搜索</label>
           <input
@@ -132,8 +233,41 @@ export default function Audit() {
             placeholder="操作者、动作或目标"
           />
         </div>
-        <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>
-          刷新
+        <div className="search-field">
+          <label htmlFor="audit-action">动作</label>
+          <select
+            id="audit-action"
+            value={actionFilter}
+            onChange={(event) => changeAction(event.target.value)}
+          >
+            <option value="">全部动作</option>
+            {ACTIONS[source].map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="search-field">
+          <label htmlFor="audit-from">开始日期</label>
+          <input
+            id="audit-from"
+            type="date"
+            value={fromDate}
+            onChange={(event) => changeFromDate(event.target.value)}
+          />
+        </div>
+        <div className="search-field">
+          <label htmlFor="audit-to">结束日期</label>
+          <input
+            id="audit-to"
+            type="date"
+            value={toDate}
+            onChange={(event) => changeToDate(event.target.value)}
+          />
+        </div>
+        <button type="button" className="secondary" onClick={clearFilters}>
+          清空筛选
         </button>
       </div>
       {error && (

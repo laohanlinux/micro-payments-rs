@@ -27,13 +27,13 @@ struct NoteBody {
 }
 
 #[derive(Serialize)]
-struct ReviewListResponse {
-    transfers: Vec<ReviewTransferJson>,
-    next_cursor: String,
+pub(crate) struct ReviewListResponse {
+    pub(crate) transfers: Vec<ReviewTransferJson>,
+    pub(crate) next_cursor: String,
 }
 
 #[derive(Serialize)]
-struct ReviewTransferJson {
+pub(crate) struct ReviewTransferJson {
     id: String,
     user_id: String,
     from_wallet_id: String,
@@ -119,7 +119,7 @@ fn from_pb_transfer(transfer: pb::Transfer) -> TransferJson {
     }
 }
 
-fn from_pb_review(item: pb::ReviewTransfer) -> Result<ReviewTransferJson, AppError> {
+pub(crate) fn from_pb_review(item: pb::ReviewTransfer) -> Result<ReviewTransferJson, AppError> {
     let transfer = item
         .transfer
         .ok_or_else(|| internal("review transfer is missing"))?;

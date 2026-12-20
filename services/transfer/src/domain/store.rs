@@ -99,6 +99,20 @@ impl Store {
         rows.into_iter().map(Transfer::from_row).collect()
     }
 
+    /// Lists transfers newest first, optionally by state and user.
+    pub async fn list_transfers(
+        &self,
+        state: Option<&str>,
+        user_id: Option<Uuid>,
+        after: Option<(DateTime<Utc>, Uuid)>,
+        limit: i64,
+    ) -> Result<Vec<Transfer>, AppError> {
+        let rows = dbt::list_transfers(&self.pool, state.unwrap_or(""), user_id, after, limit)
+            .await
+            .map_err(|error| AppError::internal(error).context("list transfers"))?;
+        rows.into_iter().map(Transfer::from_row).collect()
+    }
+
     /// Returns the latest review reasons and decision time for each transfer.
     pub async fn latest_review_decisions(
         &self,
@@ -132,13 +146,21 @@ impl Store {
     /// Lists audit log entries, newest first.
     pub async fn list_audit(
         &self,
-        query: &str,
+        filter: &crate::domain::audit::Filter,
         after: Option<(DateTime<Utc>, i64)>,
         limit: i64,
     ) -> Result<Vec<dbt::AuditLogRow>, AppError> {
-        dbt::audit::list_audit(&self.pool, query, after, limit)
-            .await
-            .map_err(|error| AppError::internal(error).context("list audit log"))
+        dbt::audit::list_audit(
+            &self.pool,
+            &filter.query,
+            &filter.action,
+            filter.from,
+            filter.to,
+            after,
+            limit,
+        )
+        .await
+        .map_err(|error| AppError::internal(error).context("list audit log"))
     }
 
     /// Returns the transfer a user created with `key`, and whether it exists.

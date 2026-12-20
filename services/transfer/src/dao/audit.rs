@@ -8,17 +8,23 @@ use payments_shared::platform::{errors::AppError, request_context};
 
 const LIST_AUDIT: &str = r#"
 SELECT * FROM audit_log
-WHERE $1 = '' OR position(lower($1) in lower(actor || ' ' || action || ' ' || target)) > 0
+WHERE ($1 = '' OR position(lower($1) in lower(actor || ' ' || action || ' ' || target)) > 0)
+  AND ($2 = '' OR action = $2)
+  AND ($3::timestamptz IS NULL OR at >= $3)
+  AND ($4::timestamptz IS NULL OR at <= $4)
 ORDER BY at DESC, id DESC
-LIMIT $2
+LIMIT $5
 "#;
 
 const LIST_AUDIT_AFTER: &str = r#"
 SELECT * FROM audit_log
 WHERE ($1 = '' OR position(lower($1) in lower(actor || ' ' || action || ' ' || target)) > 0)
-  AND (at, id) < ($2, $3)
+  AND ($2 = '' OR action = $2)
+  AND ($3::timestamptz IS NULL OR at >= $3)
+  AND ($4::timestamptz IS NULL OR at <= $4)
+  AND (at, id) < ($5, $6)
 ORDER BY at DESC, id DESC
-LIMIT $4
+LIMIT $7
 "#;
 
 /// One row of the audit log, as the admin API reads it.
@@ -38,6 +44,9 @@ pub struct AuditLogRow {
 pub async fn list_audit<'e, E>(
     executor: E,
     query: &str,
+    action: &str,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
     after: Option<(DateTime<Utc>, i64)>,
     limit: i64,
 ) -> sqlx::Result<Vec<AuditLogRow>>
@@ -48,6 +57,9 @@ where
         Some((at, id)) => {
             sqlx::query_as::<_, AuditLogRow>(LIST_AUDIT_AFTER)
                 .bind(query)
+                .bind(action)
+                .bind(from)
+                .bind(to)
                 .bind(at)
                 .bind(id)
                 .bind(limit)
@@ -57,6 +69,9 @@ where
         None => {
             sqlx::query_as::<_, AuditLogRow>(LIST_AUDIT)
                 .bind(query)
+                .bind(action)
+                .bind(from)
+                .bind(to)
                 .bind(limit)
                 .fetch_all(executor)
                 .await

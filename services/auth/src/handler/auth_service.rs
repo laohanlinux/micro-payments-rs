@@ -63,6 +63,14 @@ fn timestamp(value: chrono::DateTime<chrono::Utc>) -> Timestamp {
     }
 }
 
+fn datetime_from_pb(
+    value: Option<prost_types::Timestamp>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let value = value?;
+    let nanos = u32::try_from(value.nanos).ok()?;
+    chrono::DateTime::from_timestamp(value.seconds, nanos)
+}
+
 fn user_pb(user: User) -> pb::User {
     pb::User {
         id: user.id.to_string(),
@@ -213,7 +221,12 @@ impl AuthServiceService for AuthServiceHandler {
         let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
         let page = self
             .service
-            .list_users(&request.query, cursor, i64::from(request.limit))
+            .list_users(
+                &request.query,
+                &request.role,
+                cursor,
+                i64::from(request.limit),
+            )
             .await
             .map_err(micro)?;
         Ok(pb::ListUsersResponse {
@@ -249,10 +262,40 @@ impl AuthServiceService for AuthServiceHandler {
         request: pb::ListAuditLogRequest,
     ) -> rust_micro::Result<pb::ListAuditLogResponse> {
         self.require_admin(&ctx).await?;
+        let mut validation = Validation::new();
+        let from = match request.from {
+            Some(value) => match datetime_from_pb(Some(value)) {
+                Some(time) => Some(time),
+                None => {
+                    validation.add("from", "must be a valid timestamp");
+                    None
+                }
+            },
+            None => None,
+        };
+        let to = match request.to {
+            Some(value) => match datetime_from_pb(Some(value)) {
+                Some(time) => Some(time),
+                None => {
+                    validation.add("to", "must be a valid timestamp");
+                    None
+                }
+            },
+            None => None,
+        };
+        if let Some(error) = validation.finish() {
+            return Err(micro(error));
+        }
         let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+        let filter = crate::domain::audit::Filter {
+            query: request.query,
+            action: request.action,
+            from,
+            to,
+        };
         let page = self
             .service
-            .list_audit(&request.query, cursor, i64::from(request.limit))
+            .list_audit(filter, cursor, i64::from(request.limit))
             .await
             .map_err(micro)?;
         let entries = page

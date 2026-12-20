@@ -635,15 +635,34 @@ sequenceDiagram
     T-->>A: ReviewTransferDetail
     A-->>B: 200 {transfer, risk_decisions, steps}
 
-    B->>A: GET /api/audit?source=auth|transfer&query=&cursor=&limit=
+    B->>A: GET /api/audit?source=auth|transfer&query=&action=&from=&to=&cursor=&limit=
     A->>A: 校验会话与 admin 角色
     alt source=auth
         A->>AU: ListAuditLog(admin mTLS + bearer token)
-        AU->>DB: 查调用者当前 admin 角色，按 (at, id) 倒序分页
+        AU->>DB: 查调用者当前 admin 角色，按 query/action/时间范围过滤，(at, id) 倒序分页
     else source=transfer
         A->>T: ListAuditLog(admin mTLS + bearer token)
         T->>T: 校验 JWT admin 角色
     end
     DB-->>A: AuditLogEntry[]
     A-->>B: 200 {entries, next_cursor}
+```
+
+### 8.5 转账历史查询
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as 浏览器（reviewer）
+    participant A as admin API
+    participant T as transfer gRPC
+    participant DB as transfer DB
+
+    B->>A: GET /api/transfers?state=&user_id=&cursor=&limit=
+    A->>A: 校验会话与 reviewer 角色
+    A->>T: ListTransfers(admin mTLS + bearer token)
+    T->>DB: 按 state / user_id 过滤，ORDER BY created_at DESC, id DESC 分页
+    DB-->>T: transfers, 最近 review 风险原因
+    T-->>A: ReviewTransfer[]
+    A-->>B: 200 {transfers, next_cursor}
 ```

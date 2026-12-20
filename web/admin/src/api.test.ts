@@ -5,6 +5,7 @@ import {
   getReviewDetail,
   listAudit,
   listReviews,
+  listTransfers,
   listUsers,
   refreshSession,
   setSessionListener,
@@ -68,7 +69,7 @@ describe('admin api client', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await listUsers('');
+    const result = await listUsers();
     expect(result.users).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/session/refresh')).toHaveLength(1);
@@ -96,7 +97,7 @@ describe('admin api client', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const results = await Promise.allSettled([listReviews(''), listUsers('')]);
+    const results = await Promise.allSettled([listReviews(''), listUsers()]);
     expect(results[0].status).toBe('fulfilled');
     expect(results[1].status).toBe('fulfilled');
     expect(refreshCalls).toBe(1);
@@ -163,9 +164,44 @@ describe('admin api client', () => {
     await getReviewDetail('t/1');
     expect(fetchMock.mock.calls[0][0]).toBe('/api/reviews/t%2F1');
 
-    await listAudit('transfer', 'called Alice', 'next', 25);
+    await listAudit('transfer', {
+      query: 'called Alice',
+      cursor: 'next',
+      limit: 25,
+      action: 'transfer.approve',
+      from: '2023-11-14T00:00:00Z',
+      to: '2023-11-15T00:00:00Z',
+    });
     expect(fetchMock.mock.calls[1][0]).toBe(
-      '/api/audit?source=transfer&query=called+Alice&cursor=next&limit=25',
+      '/api/audit?source=transfer&query=called+Alice&action=transfer.approve&from=2023-11-14T00%3A00%3A00Z&to=2023-11-15T00%3A00%3A00Z&cursor=next&limit=25',
+    );
+
+    await listAudit('auth');
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/audit?source=auth');
+  });
+
+  it('requests filtered transfer history', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(reply(200, { transfers: [], next_cursor: '' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listTransfers({ state: 'failed', userId: 'u1', cursor: 'abc', limit: 10 });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/transfers?state=failed&user_id=u1&cursor=abc&limit=10',
+    );
+
+    await listTransfers();
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/transfers');
+  });
+
+  it('requests users with role filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(reply(200, { users: [], next_cursor: '' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listUsers({ query: 'bob', role: 'reviewer', cursor: 'next', limit: 5 });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/users?query=bob&cursor=next&role=reviewer&limit=5',
     );
   });
 });
