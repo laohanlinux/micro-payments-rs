@@ -12,8 +12,8 @@ pub use account::{
     get_system_account, get_wallet_by_currency, list_accounts_by_owner, lock_account,
 };
 pub use fx::{
-    CreateQuoteParams, FxQuote, LockQuoteParams, LockQuoteRow, UseQuoteParams, create_quote,
-    lock_quote, use_quote,
+    ConversionRow, CreateQuoteParams, FxQuote, LockQuoteParams, LockQuoteRow, UseQuoteParams,
+    create_quote, list_conversions, lock_quote, use_quote,
 };
 pub use hold::{
     CreateHoldParams, Hold, HoldStatus, SettleHoldParams, create_hold, get_hold, lock_hold,

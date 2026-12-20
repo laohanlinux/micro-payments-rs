@@ -4,6 +4,7 @@ import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/format.dart';
 import '../../core/idempotency.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/amount_field.dart';
 import '../../core/widgets/error_banner.dart';
@@ -71,7 +72,8 @@ class _DepositSheetState extends State<DepositSheet> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '充值失败，请稍后重试';
+        _error = AppStrings.current
+            .t('充值失败，请稍后重试', 'Deposit failed; please try again');
         _submitting = false;
       });
     }
@@ -104,15 +106,15 @@ class _DepositSheetState extends State<DepositSheet> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      '充值',
-                      style:
-                          TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                      context.tr('充值', 'Deposit'),
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w700),
                     ),
                   ),
                   IconButton(
-                    tooltip: '关闭',
+                    tooltip: context.tr('关闭', 'Close'),
                     onPressed:
                         _submitting ? null : () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close),
@@ -120,7 +122,8 @@ class _DepositSheetState extends State<DepositSheet> {
                 ],
               ),
               Text(
-                '充值到 $currency 钱包 · ${shortId(widget.wallet.id)}',
+                context.tr('充值到 $currency 钱包 · ${shortId(widget.wallet.id)}',
+                    'Deposit to $currency wallet · ${shortId(widget.wallet.id)}'),
                 style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 16),
@@ -128,7 +131,7 @@ class _DepositSheetState extends State<DepositSheet> {
                 key: const Key('deposit-amount'),
                 controller: _amountController,
                 currency: currency,
-                label: '充值金额',
+                label: context.tr('充值金额', 'Deposit amount'),
                 validator: (value) => validateAmountText(value, currency),
                 enabled: !_submitting,
                 onChanged: (_) {
@@ -138,8 +141,10 @@ class _DepositSheetState extends State<DepositSheet> {
                 },
               ),
               const SizedBox(height: 12),
-              const InfoNote(
-                message: '单笔金额上限为 100,000,000 个最小货币单位。相同金额的重试会复用幂等键，避免重复入账。',
+              InfoNote(
+                message: context.tr(
+                    '单笔金额上限为 100,000,000 个最小货币单位。相同金额的重试会复用幂等键，避免重复入账。',
+                    'Maximum 100,000,000 minor units per deposit. Retrying the same amount reuses the idempotency key.'),
               ),
               if (_error.isNotEmpty) ...[
                 const SizedBox(height: 14),
@@ -148,9 +153,9 @@ class _DepositSheetState extends State<DepositSheet> {
               const SizedBox(height: 20),
               PrimaryButton(
                 key: const Key('deposit-submit'),
-                label: '确认充值',
+                label: context.tr('确认充值', 'Confirm deposit'),
                 loading: _submitting,
-                loadingLabel: '充值中…',
+                loadingLabel: context.tr('充值中…', 'Depositing…'),
                 onPressed: _submit,
               ),
             ],

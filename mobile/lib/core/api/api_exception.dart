@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../localization/app_strings.dart';
+
 enum ApiErrorKind { http, network, timeout, invalidResponse }
 
 class ApiException implements Exception {
@@ -103,92 +105,113 @@ class ApiException implements Exception {
   }
 
   static String _fieldLabel(String field) {
+    final strings = AppStrings.current;
     switch (field) {
       case 'email':
-        return '邮箱';
+        return strings.t('邮箱', 'Email');
       case 'password':
-        return '密码';
+        return strings.t('密码', 'Password');
       case 'amount':
-        return '金额';
+        return strings.t('金额', 'Amount');
       case 'currency':
-        return '币种';
+        return strings.t('币种', 'Currency');
       case 'to':
-        return '收款钱包';
+        return strings.t('收款钱包', 'Recipient wallet');
       case 'from':
-        return '付款钱包';
+        return strings.t('付款钱包', 'Payer wallet');
       case 'sell_amount':
-        return '卖出金额';
+        return strings.t('卖出金额', 'Sell amount');
       case 'buy_amount':
-        return '买入金额';
+        return strings.t('买入金额', 'Buy amount');
       case 'limit':
-        return '分页数量';
+        return strings.t('分页数量', 'Page size');
       case 'cursor':
-        return '分页游标';
+        return strings.t('分页游标', 'Cursor');
       default:
         return field;
     }
   }
 
   String get displayMessage {
+    final strings = AppStrings.current;
     switch (kind) {
       case ApiErrorKind.timeout:
-        return '请求超时，请检查网络后重试';
+        return strings.t('请求超时，请检查网络后重试',
+            'Request timed out; check your connection and retry');
       case ApiErrorKind.network:
-        return '无法连接服务器，请检查网络';
+        return strings.t(
+            '无法连接服务器，请检查网络', 'Cannot reach the server; check your connection');
       case ApiErrorKind.invalidResponse:
-        return '服务器返回了无法识别的数据';
+        return strings.t(
+            '服务器返回了无法识别的数据', 'The server returned unrecognized data');
       case ApiErrorKind.http:
         break;
     }
     switch (code) {
       case 'unauthenticated':
         if (message.toLowerCase().contains('invalid email')) {
-          return '邮箱或密码不正确';
+          return strings.t('邮箱或密码不正确', 'Incorrect email or password');
         }
-        return '登录已失效，请重新登录';
+        return strings.t(
+            '登录已失效，请重新登录', 'Session expired; please sign in again');
       case 'insufficient_funds':
-        return '余额不足';
+        return strings.t('余额不足', 'Insufficient funds');
       case 'wallet_frozen':
-        return '钱包已冻结，无法操作';
+        return strings.t('钱包已冻结，无法操作', 'Wallet is frozen');
       case 'currency_mismatch':
-        return '钱包币种不一致';
+        return strings.t('钱包币种不一致', 'Wallet currencies do not match');
       case 'wallet_required':
-        return '缺少对应币种的钱包，请先开通';
+        return strings.t(
+            '缺少对应币种的钱包，请先开通', 'Open a wallet in that currency first');
       case 'quote_expired':
-        return '报价已过期，请重新询价';
+        return strings.t('报价已过期，请重新询价', 'Quote expired; request a new one');
       case 'quote_used':
-        return '该报价已被使用';
+        return strings.t('该报价已被使用', 'This quote has already been used');
       case 'idempotency_key_required':
-        return '缺少幂等键，请重试';
+        return strings.t('缺少幂等键，请重试', 'Missing idempotency key; retry');
       case 'idempotency_key_reused':
-        return '相同幂等键被用于不同请求，请重新提交';
+        return strings.t('相同幂等键被用于不同请求，请重新提交',
+            'The idempotency key was reused for a different request; submit again');
       case 'request_in_progress':
-        return '请求仍在处理中，请稍后重试';
+        return strings.t('请求仍在处理中，请稍后重试',
+            'The request is still in progress; try again later');
       case 'rate_limited':
-        return '操作过于频繁，请稍后再试';
+        return strings.t('操作过于频繁，请稍后再试', 'Too many requests; try again later');
       case 'upstream_timeout':
-        return '服务响应超时，请重试';
+        return strings.t('服务响应超时，请重试', 'Service timed out; please retry');
       case 'upstream_unavailable':
-        return '服务暂时不可用，请稍后重试';
+        return strings.t('服务暂时不可用，请稍后重试',
+            'Service temporarily unavailable; try again later');
       case 'not_found':
-        return '未找到对应记录';
+        return strings.t('未找到对应记录', 'Record not found');
       case 'forbidden':
-        return '没有权限执行此操作';
+        return strings.t('没有权限执行此操作', 'You do not have permission to do that');
       case 'invalid_input':
         if (fields.isNotEmpty) {
-          return '请检查输入：${fields.keys.map(_fieldLabel).join('、')}';
+          return strings.t('请检查输入：${fields.keys.map(_fieldLabel).join('、')}',
+              'Check these fields: ${fields.keys.map(_fieldLabel).join(', ')}');
         }
-        return message.replaceFirst('invalid input: ', '输入有误：');
+        return message.replaceFirst(
+            'invalid input: ', strings.t('输入有误：', 'Invalid input: '));
       case 'conflict':
-        if (message.contains('email already registered')) return '该邮箱已注册';
-        if (message.contains('already has a wallet')) return '该币种钱包已存在';
-        return '数据已存在或冲突';
+        if (message.contains('email already registered')) {
+          return strings.t('该邮箱已注册', 'This email is already registered');
+        }
+        if (message.contains('already has a wallet')) {
+          return strings.t(
+              '该币种钱包已存在', 'A wallet in this currency already exists');
+        }
+        return strings.t('数据已存在或冲突', 'Data already exists or conflicts');
       case 'bad_request':
-        return message.replaceFirst('bad_request: ', '请求有误：');
+        return message.replaceFirst(
+            'bad_request: ', strings.t('请求有误：', 'Bad request: '));
       default:
-        if (statusCode >= 500) return '服务暂时不可用，请稍后重试';
+        if (statusCode >= 500) {
+          return strings.t('服务暂时不可用，请稍后重试',
+              'Service temporarily unavailable; try again later');
+        }
         if (message.isNotEmpty && !message.startsWith('http_')) return message;
-        return '请求失败（$statusCode）';
+        return strings.t('请求失败（$statusCode）', 'Request failed ($statusCode)');
     }
   }
 

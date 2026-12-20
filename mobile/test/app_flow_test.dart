@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:payments_mobile/core/api/token_store.dart';
+import 'package:payments_mobile/core/money.dart';
+import 'package:payments_mobile/features/fx/fx_history_tracker.dart';
+import 'package:payments_mobile/features/fx/models.dart';
 import 'package:payments_mobile/features/home_shell.dart';
+import 'package:payments_mobile/features/transfer/demo_accounts.dart';
 
 import 'support/fake_gateway.dart';
 import 'support/test_harness.dart';
@@ -45,8 +49,8 @@ void main() {
     await tester.tap(find.byKey(const Key('create-wallet-submit')));
     await tester.pumpAndSettle();
     expect(find.text(r'$0.00'), findsOneWidget);
-    final walletId =
-        harness.gateway.wallets.keys.firstWhere((id) => id != 'w-target');
+    final walletId = harness.gateway.wallets.keys
+        .firstWhere((id) => id != FakeGateway.targetWalletId);
 
     // Open wallet detail and deposit.
     await tester.tap(find.byKey(Key('wallet-balance-$walletId')));
@@ -63,7 +67,7 @@ void main() {
     expect(find.text('入账'), findsOneWidget);
 
     // Back to the wallet list.
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
     expect(find.text(r'$12.50'), findsOneWidget);
 
@@ -71,10 +75,22 @@ void main() {
     await tester.tap(find.text('转账'));
     await tester.pumpAndSettle();
     expect(find.text('还没有转账记录'), findsOneWidget);
+    expect(find.text('账号列表'), findsOneWidget);
+    expect(find.text('Bob'), findsWidgets);
     await tester.tap(find.text('发起转账').first);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('transfer-to')), 'w-target');
+    expect(find.text('账号列表'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('transfer-account-selector')));
+    await tester.pumpAndSettle();
+    await tester.tap(find
+        .byKey(Key('transfer-account-${demoTransferAccounts.first.walletId}')));
+    await tester.pumpAndSettle();
+    expect(find.text(demoTransferAccounts.first.walletId), findsOneWidget);
+    await tester.enterText(
+        find.byKey(const Key('transfer-to')), FakeGateway.targetWalletId);
     await _enterAmount(tester, const Key('transfer-amount'), '5.00');
+    await tester.ensureVisible(find.byKey(const Key('transfer-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('transfer-submit')));
     await tester.pumpAndSettle();
 
@@ -88,11 +104,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已完成'), findsOneWidget);
 
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('已完成'), 200);
     expect(find.text('已完成'), findsOneWidget);
+
+    // Open a EUR wallet so the FX page has both sell and buy wallets.
+    await tester.tap(find.text('钱包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开通新币种钱包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('currency-EUR')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('create-wallet-submit')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
 
     // FX quote and conversion.
     await tester.tap(find.text('兑换'));
@@ -112,6 +141,73 @@ void main() {
             .where((entry) => entry == 'POST /v1/fx/conversions')
             .length,
         1);
+
+    // The FX page reloads history from the server after the conversion.
+    expect(
+      harness.gateway.requestLog
+          .where((entry) => entry == 'GET /v1/fx/conversions')
+          .length,
+      greaterThanOrEqualTo(2),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('fx-history-fx-tx-q-1')),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('兑换历史'), findsOneWidget);
+    expect(find.byKey(const Key('fx-history-fx-tx-q-1')), findsOneWidget);
+    expect(find.text('1 笔'), findsOneWidget);
+  });
+
+  testWidgets('shows cached FX history when the history request fails',
+      (tester) async {
+    final harness = TestHarness();
+    final cached = FxConversion(
+      id: 'fx-tx-cached',
+      sell: const Money(amountMinor: 5000, currency: 'USD'),
+      buy: const Money(amountMinor: 4607, currency: 'EUR'),
+      fee: const Money(amountMinor: 25, currency: 'USD'),
+      rate: '0.9215',
+      status: FxConversionStatus.completed,
+      createdAt: DateTime.utc(2026, 12, 18, 9),
+    );
+    await FxHistoryTracker(harness.store).cache(FakeGateway.userId, [cached]);
+    harness.gateway.failConversionHistory = true;
+    await tester.pumpWidget(harness.app);
+    await tester.pumpAndSettle();
+    await _login(tester);
+    await tester.tap(find.text('兑换'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('fx-history-fx-tx-cached')),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('fx-history-fx-tx-cached')), findsOneWidget);
+    expect(find.text('兑换历史加载失败，已显示本地记录'), findsOneWidget);
+
+    harness.gateway.failConversionHistory = false;
+    harness.gateway.conversions.add({
+      'id': 'fx-tx-server',
+      'sell': {'amount': 8000, 'currency': 'USD'},
+      'buy': {'amount': 7372, 'currency': 'EUR'},
+      'fee': {'amount': 40, 'currency': 'USD'},
+      'rate': '0.9215',
+      'status': 'completed',
+      'created_at': '2026-12-20T08:00:00Z',
+    });
+    await tester.ensureVisible(find.byKey(const Key('fx-history-retry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('fx-history-retry')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('fx-history-fx-tx-server')),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('fx-history-fx-tx-server')), findsOneWidget);
+    expect(find.byKey(const Key('fx-history-fx-tx-cached')), findsNothing);
   });
 
   testWidgets(

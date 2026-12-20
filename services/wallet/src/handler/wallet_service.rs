@@ -20,7 +20,7 @@ use super::common::{
     caller, decode_response, from_money, micro, money_pb, parse_id, pb, replayed, scoped, timestamp,
 };
 use crate::domain::{
-    model::{Account, Entry, EntryPage, FxQuote, Money, StatementLine},
+    model::{Account, Conversion, Entry, EntryPage, FxQuote, Money, StatementLine},
     service::{DEFAULT_PAGE_SIZE, QuoteRequest as ServiceQuoteRequest, Service},
 };
 
@@ -134,6 +134,28 @@ fn entries_pb(page: EntryPage) -> pb::ListEntriesResponse {
     pb::ListEntriesResponse {
         entries: page.entries.iter().map(entry_pb).collect(),
         next_cursor: page.next_cursor,
+    }
+}
+
+fn conversion_pb(conversion: &Conversion) -> pb::Conversion {
+    pb::Conversion {
+        transaction_id: conversion.transaction_id.to_string(),
+        quote_id: conversion.quote_id.to_string(),
+        sell: Some(pb::Money {
+            amount_minor: conversion.sell_amount,
+            currency: conversion.sell_currency.clone(),
+        }),
+        buy: Some(pb::Money {
+            amount_minor: conversion.buy_amount,
+            currency: conversion.buy_currency.clone(),
+        }),
+        fee: Some(pb::Money {
+            amount_minor: conversion.fee,
+            currency: conversion.sell_currency.clone(),
+        }),
+        rate: conversion.rate.to_string(),
+        status: "completed".to_owned(),
+        create_time: Some(timestamp(conversion.created_at)),
     }
 }
 
@@ -424,6 +446,31 @@ impl WalletServiceService for WalletServiceHandler {
                 .map_err(micro)?;
             replayed(&ctx, stored.replayed);
             decode_response(&stored.body)
+        })
+        .await
+    }
+
+    async fn list_conversions(
+        &self,
+        ctx: Context,
+        request: pb::ListConversionsRequest,
+    ) -> rust_micro::Result<pb::ListConversionsResponse> {
+        scoped(&ctx, "/wallet.v1.WalletService/ListConversions", async {
+            let caller = caller(&ctx, &self.verifier)?;
+            let limit = if request.limit == 0 {
+                DEFAULT_PAGE_SIZE
+            } else {
+                request.limit
+            };
+            let page = self
+                .service
+                .conversions(caller, &request.cursor, limit)
+                .await
+                .map_err(micro)?;
+            Ok(pb::ListConversionsResponse {
+                conversions: page.conversions.iter().map(conversion_pb).collect(),
+                next_cursor: page.next_cursor,
+            })
         })
         .await
     }

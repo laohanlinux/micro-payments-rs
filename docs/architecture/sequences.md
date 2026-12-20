@@ -219,6 +219,16 @@ sequenceDiagram
     K-->>W: ConvertResponse(quote) + replayed
     W-->>G: ConvertResponse + Idempotent-Replayed metadata
     G-->>C: 201 Created quote JSON（重放时带 Idempotent-Replayed: true）
+
+    C->>G: GET /v1/fx/conversions?cursor=&limit=
+    G->>W: WalletService.ListConversions mTLS gRPC
+    W->>W: 校验 bearer token，规范化 cursor / limit
+    W->>D: Service::conversions(owner, cursor, limit)
+    D->>DB: 按 owner_id 查询已成交 fx_quotes<br/>关联 transactions.created_at，keyset 倒序分页
+    DB-->>D: Conversion 行
+    D-->>W: ConversionPage(conversions, next_cursor)
+    W-->>G: ListConversionsResponse
+    G-->>C: 200 OK {conversions, next_cursor}
 ```
 
 ## 3. 转账业务（Transfer Saga）

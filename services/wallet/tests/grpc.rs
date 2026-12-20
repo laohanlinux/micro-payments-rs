@@ -806,3 +806,190 @@ async fn grpc_quotes_and_conversions_are_idempotent() {
     harness.service.stop().await.unwrap();
     database.cleanup().await;
 }
+
+#[tokio::test]
+async fn grpc_list_conversions_is_scoped_and_paginated() {
+    let Some(database) = TestSchema::new("fx-history").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let harness = start(&database.pool).await;
+    let service = wallet_service(&database.pool);
+    let usd = service
+        .create_wallet(&harness.user.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    service
+        .create_wallet(&harness.user.to_string(), "EUR")
+        .await
+        .unwrap();
+    service
+        .deposit(
+            usd,
+            wallet::domain::Money {
+                amount: 100_000,
+                currency: "USD".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut converted = Vec::new();
+    for (index, amount) in [10_000, 20_000].into_iter().enumerate() {
+        let quote = harness
+            .wallet
+            .quote(
+                &authorized(&harness.token),
+                &pb::QuoteRequest {
+                    from_currency: "USD".to_owned(),
+                    to_currency: "EUR".to_owned(),
+                    sell_amount_minor: amount,
+                    buy_amount_minor: 0,
+                },
+            )
+            .await
+            .unwrap()
+            .quote
+            .unwrap();
+        let used = harness
+            .wallet
+            .convert(
+                &authorized(&harness.token),
+                &pb::ConvertRequest {
+                    idempotency_key: format!("history-convert-{index}"),
+                    quote_id: quote.id.clone(),
+                },
+            )
+            .await
+            .unwrap()
+            .quote
+            .unwrap();
+        converted.push((quote.id, used.transaction_id));
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+
+    let other = Uuid::new_v4();
+    let other_usd = service
+        .create_wallet(&other.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    service
+        .create_wallet(&other.to_string(), "EUR")
+        .await
+        .unwrap();
+    service
+        .deposit(
+            other_usd,
+            wallet::domain::Money {
+                amount: 20_000,
+                currency: "USD".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let other_quote = service
+        .quote(
+            other,
+            wallet::domain::service::QuoteRequest {
+                from: "USD".to_owned(),
+                to: "EUR".to_owned(),
+                sell_amount: 5_000,
+                buy_amount: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let other_tx = service
+        .convert(other, other_quote.id)
+        .await
+        .unwrap()
+        .transaction_id
+        .unwrap();
+
+    let anonymous_error = harness
+        .wallet
+        .list_conversions(
+            &anonymous(),
+            &pb::ListConversionsRequest {
+                cursor: String::new(),
+                limit: 20,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(anonymous_error.code, 401);
+
+    let first = harness
+        .wallet
+        .list_conversions(
+            &authorized(&harness.token),
+            &pb::ListConversionsRequest {
+                cursor: String::new(),
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.conversions.len(), 1);
+    assert!(!first.next_cursor.is_empty());
+    let newest = &first.conversions[0];
+    assert_eq!(newest.transaction_id, converted[1].1);
+    assert_eq!(newest.quote_id, converted[1].0);
+    assert_eq!(newest.status, "completed");
+    assert_eq!(newest.rate, "0.9215");
+    assert_eq!(newest.sell.as_ref().unwrap().amount_minor, 20_000);
+    assert_eq!(newest.sell.as_ref().unwrap().currency, "USD");
+    assert_eq!(newest.buy.as_ref().unwrap().amount_minor, 18_430);
+    assert_eq!(newest.buy.as_ref().unwrap().currency, "EUR");
+    assert_eq!(newest.fee.as_ref().unwrap().amount_minor, 100);
+    assert!(newest.create_time.is_some());
+
+    let second = harness
+        .wallet
+        .list_conversions(
+            &authorized(&harness.token),
+            &pb::ListConversionsRequest {
+                cursor: first.next_cursor,
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.conversions.len(), 1);
+    assert!(second.next_cursor.is_empty());
+    assert_eq!(second.conversions[0].transaction_id, converted[0].1);
+    assert_ne!(second.conversions[0].transaction_id, other_tx.to_string());
+
+    let bad_cursor = harness
+        .wallet
+        .list_conversions(
+            &authorized(&harness.token),
+            &pb::ListConversionsRequest {
+                cursor: "not a cursor".to_owned(),
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_cursor.code, 422);
+    assert_eq!(bad_cursor.detail, "invalid input: cursor");
+
+    let bad_limit = harness
+        .wallet
+        .list_conversions(
+            &authorized(&harness.token),
+            &pb::ListConversionsRequest {
+                cursor: String::new(),
+                limit: 101,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_limit.code, 422);
+    assert_eq!(bad_limit.detail, "invalid input: limit");
+
+    harness.service.stop().await.unwrap();
+    database.cleanup().await;
+}

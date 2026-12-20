@@ -750,6 +750,91 @@ async fn a_quote_prices_a_sale_and_converts_both_currencies() {
 }
 
 #[tokio::test]
+async fn conversions_page_newest_first_and_scope_to_their_owner() {
+    let Some(database) = TestSchema::new("fx-history").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let service = service(&database.pool);
+    let owner = Uuid::new_v4();
+    let usd = open_wallet(&service, owner, "USD").await;
+    open_wallet(&service, owner, "EUR").await;
+    service.deposit(usd, usd_money(100_000)).await.unwrap();
+
+    let empty = service.conversions(owner, "", 20).await.unwrap();
+    assert!(empty.conversions.is_empty());
+    assert!(empty.next_cursor.is_empty());
+
+    let mut created = Vec::new();
+    for amount in [10_000, 20_000, 30_000] {
+        let quote = service
+            .quote(owner, price_quote("USD", "EUR", amount, 0))
+            .await
+            .unwrap();
+        let used = service.convert(owner, quote.id).await.unwrap();
+        created.push((used.id, used.transaction_id.unwrap()));
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+
+    let other = Uuid::new_v4();
+    let other_usd = open_wallet(&service, other, "USD").await;
+    open_wallet(&service, other, "EUR").await;
+    service.deposit(other_usd, usd_money(20_000)).await.unwrap();
+    let other_quote = service
+        .quote(other, price_quote("USD", "EUR", 5_000, 0))
+        .await
+        .unwrap();
+    let other_used = service.convert(other, other_quote.id).await.unwrap();
+
+    let first = service.conversions(owner, "", 2).await.unwrap();
+    assert_eq!(first.conversions.len(), 2);
+    assert!(!first.next_cursor.is_empty());
+    let newest = &first.conversions[0];
+    assert_eq!(newest.transaction_id, created[2].1);
+    assert_eq!(newest.quote_id, created[2].0);
+    assert_eq!(newest.sell_currency, "USD");
+    assert_eq!(newest.sell_amount, 30_000);
+    assert_eq!(newest.buy_currency, "EUR");
+    assert_eq!(newest.buy_amount, 27_645);
+    assert_eq!(newest.fee, 150);
+    assert_eq!(newest.rate.to_string(), "0.9215");
+    assert!(newest.created_at > first.conversions[1].created_at);
+    assert_eq!(first.conversions[1].transaction_id, created[1].1);
+
+    let second = service
+        .conversions(owner, &first.next_cursor, 2)
+        .await
+        .unwrap();
+    assert_eq!(second.conversions.len(), 1);
+    assert!(second.next_cursor.is_empty());
+    assert_eq!(second.conversions[0].transaction_id, created[0].1);
+    assert_ne!(
+        second.conversions[0].transaction_id,
+        other_used.transaction_id.unwrap()
+    );
+
+    let other_page = service.conversions(other, "", 20).await.unwrap();
+    assert_eq!(other_page.conversions.len(), 1);
+    assert_eq!(
+        other_page.conversions[0].transaction_id,
+        other_used.transaction_id.unwrap()
+    );
+    assert_eq!(other_page.conversions[0].sell_amount, 5_000);
+
+    let bad = service
+        .conversions(owner, "not a cursor", 20)
+        .await
+        .unwrap_err();
+    assert_eq!(bad.fields().unwrap()["cursor"], "invalid cursor");
+    let bad = service.conversions(owner, "", 0).await.unwrap_err();
+    assert_eq!(bad.fields().unwrap()["limit"], "must be between 1 and 100");
+    let bad = service.conversions(owner, "", 101).await.unwrap_err();
+    assert_eq!(bad.fields().unwrap()["limit"], "must be between 1 and 100");
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
 async fn a_quote_prices_a_purchase_with_the_cost_rounded_up() {
     let Some(database) = TestSchema::new("fx-buy").await else {
         eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");

@@ -137,6 +137,26 @@ struct QuoteJson {
     transaction_id: Option<String>,
 }
 
+#[derive(Serialize)]
+struct ConversionJson {
+    /// The transaction that posted the conversion.
+    id: String,
+    quote_id: String,
+    sell: MoneyJson,
+    buy: MoneyJson,
+    fee: MoneyJson,
+    rate: String,
+    status: String,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+struct ConversionsJson {
+    conversions: Vec<ConversionJson>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    next_cursor: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateWalletRequest {
@@ -240,6 +260,19 @@ fn to_entry(entry: pb::Entry) -> EntryJson {
         direction: entry.direction,
         amount: to_money(entry.amount.as_ref()),
         created_at: to_timestamp(entry.create_time),
+    }
+}
+
+fn to_conversion(conversion: pb::Conversion) -> ConversionJson {
+    ConversionJson {
+        id: conversion.transaction_id,
+        quote_id: conversion.quote_id,
+        sell: to_money(conversion.sell.as_ref()),
+        buy: to_money(conversion.buy.as_ref()),
+        fee: to_money(conversion.fee.as_ref()),
+        rate: conversion.rate,
+        status: conversion.status,
+        created_at: to_timestamp(conversion.create_time),
     }
 }
 
@@ -542,4 +575,45 @@ pub async fn convert(
     };
     let response = json_response(StatusCode::CREATED, &to_quote(response.quote));
     with_replay(response, &ctx)
+}
+
+pub async fn conversions(
+    State(api): State<Arc<WalletAPI>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let limit = match query_int(
+        query.get("limit").map(String::as_str),
+        "limit",
+        DEFAULT_PAGE_SIZE,
+    ) {
+        Ok(limit) => limit,
+        Err(error) => return error_response(&error, None),
+    };
+    let cursor = query.get("cursor").cloned().unwrap_or_default();
+    let client = match api.client() {
+        Ok(client) => client,
+        Err(error) => return error_response(&error, None),
+    };
+    let response = match client
+        .list_conversions(
+            &call_context(&headers, WALLET_DEADLINE),
+            &pb::ListConversionsRequest { cursor, limit },
+        )
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => return error_response(&from_rpc(error), None),
+    };
+    json_response(
+        StatusCode::OK,
+        &ConversionsJson {
+            conversions: response
+                .conversions
+                .into_iter()
+                .map(to_conversion)
+                .collect(),
+            next_cursor: response.next_cursor,
+        },
+    )
 }

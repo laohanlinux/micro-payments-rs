@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/format.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/empty_state.dart';
@@ -71,7 +72,8 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
       if (!mounted) return;
       setState(() {
         _balanceLoading = false;
-        _balanceError = '余额加载失败';
+        _balanceError =
+            AppStrings.current.t('余额加载失败', 'Failed to load balance');
       });
     }
   }
@@ -97,7 +99,8 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
       if (!mounted) return;
       setState(() {
         _entriesLoading = false;
-        _entriesError = '流水加载失败';
+        _entriesError =
+            AppStrings.current.t('流水加载失败', 'Failed to load entries');
       });
     }
   }
@@ -125,7 +128,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingMore = false);
-      messenger.showSnackBar(const SnackBar(content: Text('加载更多失败，请重试')));
+      messenger.showSnackBar(SnackBar(
+          content: Text(AppStrings.current
+              .t('加载更多失败，请重试', 'Failed to load more; please retry'))));
     }
   }
 
@@ -142,7 +147,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
     );
     if (receipt == null || !mounted) return;
     messenger.showSnackBar(
-      SnackBar(content: Text('充值成功 · ${formatMoney(receipt.amount)}')),
+      SnackBar(
+          content: Text(context.tr('充值成功 · ${formatMoney(receipt.amount)}',
+              'Deposit succeeded · ${formatMoney(receipt.amount)}'))),
     );
     await _refresh();
   }
@@ -163,7 +170,8 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
     final messenger = ScaffoldMessenger.of(context);
     await Clipboard.setData(ClipboardData(text: widget.wallet.id));
     if (!mounted) return;
-    messenger.showSnackBar(const SnackBar(content: Text('钱包 ID 已复制')));
+    messenger.showSnackBar(SnackBar(
+        content: Text(AppStrings.current.t('钱包 ID 已复制', 'Wallet ID copied'))));
   }
 
   @override
@@ -172,10 +180,11 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
     final wallet = widget.wallet;
     return Scaffold(
       appBar: AppBar(
-        title: Text('${wallet.currency} 钱包'),
+        title: Text(
+            context.tr('${wallet.currency} 钱包', '${wallet.currency} wallet')),
         actions: [
           IconButton(
-            tooltip: '刷新',
+            tooltip: context.tr('刷新', 'Refresh'),
             onPressed: _refresh,
             icon: const Icon(Icons.refresh),
           ),
@@ -198,7 +207,7 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
               children: [
                 Expanded(
                   child: _QuickAction(
-                    label: '充值',
+                    label: context.tr('充值', 'Deposit'),
                     icon: Icons.add_card_outlined,
                     onTap: _openDeposit,
                   ),
@@ -206,7 +215,7 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: _QuickAction(
-                    label: '导出账单',
+                    label: context.tr('导出账单', 'Statement'),
                     icon: Icons.receipt_long_outlined,
                     onTap: _openStatement,
                   ),
@@ -214,7 +223,7 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: _QuickAction(
-                    label: '复制钱包 ID',
+                    label: context.tr('复制钱包 ID', 'Copy wallet ID'),
                     icon: Icons.copy_outlined,
                     onTap: _copyWalletId,
                   ),
@@ -224,23 +233,35 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
             const SizedBox(height: 24),
             Row(
               children: [
-                const Text(
-                  '最近流水',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                Expanded(
+                  child: Text(
+                    context.tr('最近流水', 'Recent entries'),
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
                 ),
-                const Spacer(),
                 if (_entriesLoading)
-                  SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: scheme.primary),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: scheme.primary),
+                    ),
                   ),
               ],
             ),
             const SizedBox(height: 10),
             if (_entriesError.isNotEmpty) ...[
               ErrorBanner(message: _entriesError),
+              const SizedBox(height: 10),
+              SecondaryButton(
+                key: const Key('wallet-entries-retry'),
+                label: context.tr('重试', 'Retry'),
+                icon: Icons.refresh,
+                onPressed: _refresh,
+              ),
               const SizedBox(height: 10),
             ],
             if (_entriesLoading)
@@ -249,10 +270,11 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (_entries.isEmpty)
-              const EmptyState(
+              EmptyState(
                 icon: Icons.receipt_long_outlined,
-                title: '暂无流水',
-                message: '充值、转账和兑换完成后，资金变动会显示在这里。',
+                title: context.tr('暂无流水', 'No entries yet'),
+                message: context.tr('充值、转账和兑换完成后，资金变动会显示在这里。',
+                    'Deposits, transfers, and exchanges will appear here.'),
               )
             else ...[
               AppCard(
@@ -271,7 +293,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
               if (_nextCursor.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 SecondaryButton(
-                  label: _loadingMore ? '加载中…' : '加载更多',
+                  label: _loadingMore
+                      ? context.tr('加载中…', 'Loading…')
+                      : context.tr('加载更多', 'Load more'),
                   icon: Icons.expand_more,
                   onPressed: _loadingMore ? null : _loadMore,
                 ),
@@ -322,11 +346,14 @@ class _BalanceCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                '可用余额',
-                style: TextStyle(color: textColor.withAlpha(200), fontSize: 13),
+              Expanded(
+                child: Text(
+                  context.tr('可用余额', 'Available balance'),
+                  style:
+                      TextStyle(color: textColor.withAlpha(200), fontSize: 13),
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -382,14 +409,24 @@ class _BalanceCard extends StatelessWidget {
             children: [
               const Icon(Icons.tag, size: 14, color: Colors.white70),
               const SizedBox(width: 4),
-              Text(
-                shortId(wallet.id),
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              Flexible(
+                child: Text(
+                  shortId(wallet.id),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
               ),
-              const Spacer(),
-              Text(
-                '开通于 ${formatDate(wallet.createdAt)}',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr('开通于 ${formatDate(wallet.createdAt)}',
+                      'Opened ${formatDate(wallet.createdAt)}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
               ),
             ],
           ),
@@ -470,7 +507,9 @@ class _EntryTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  credit ? '入账' : '出账',
+                  credit
+                      ? context.tr('入账', 'Credit')
+                      : context.tr('出账', 'Debit'),
                   style: const TextStyle(
                       fontSize: 14, fontWeight: FontWeight.w600),
                 ),

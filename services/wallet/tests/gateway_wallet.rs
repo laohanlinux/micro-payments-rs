@@ -458,6 +458,22 @@ async fn gateway_wallet_entries_statements_and_fx_translate_rust_micro_grpc() {
     assert!(text.starts_with("date,description,amount,balance,currency,transaction_id\n"));
     assert!(text.contains("deposit,200.00,200.00,USD,"), "{text}");
 
+    let no_conversions = gateway
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/v1/fx/conversions",
+            Some(&auth),
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(no_conversions.status(), StatusCode::OK);
+    let body = read_body(no_conversions).await;
+    assert_eq!(body["conversions"], json!([]));
+    assert!(body.get("next_cursor").is_none());
+
     let quoted = gateway
         .clone()
         .oneshot(request(
@@ -499,6 +515,31 @@ async fn gateway_wallet_entries_statements_and_fx_translate_rust_micro_grpc() {
     assert_eq!(replay.status(), StatusCode::CREATED);
     assert_eq!(replay.headers().get("Idempotent-Replayed").unwrap(), "true");
     assert_eq!(read_body(replay).await, converted_body);
+
+    let history = gateway
+        .clone()
+        .oneshot(request(
+            "GET",
+            "/v1/fx/conversions?limit=10",
+            Some(&auth),
+            None,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(history.status(), StatusCode::OK);
+    let body = read_body(history).await;
+    let rows = body["conversions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], converted_body["transaction_id"]);
+    assert_eq!(rows[0]["quote_id"], quote_id);
+    assert_eq!(rows[0]["sell"], json!({"amount": 10000, "currency": "USD"}));
+    assert_eq!(rows[0]["buy"], json!({"amount": 9215, "currency": "EUR"}));
+    assert_eq!(rows[0]["fee"], json!({"amount": 50, "currency": "USD"}));
+    assert_eq!(rows[0]["rate"], "0.9215");
+    assert_eq!(rows[0]["status"], "completed");
+    assert!(rows[0]["created_at"].is_string());
+    assert!(body.get("next_cursor").is_none());
 
     micro.stop().await.unwrap();
     database.cleanup().await;

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/format.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/error_banner.dart';
@@ -60,7 +61,18 @@ class _WalletListScreenState extends State<WalletListScreen> {
     final services = AppScope.of(context);
     final user = services.session.user;
     if (user == null) return;
-    final wallets = await services.walletRegistry.walletsFor(user.id);
+    final List<Wallet> wallets;
+    try {
+      wallets = await services.walletRegistry.walletsFor(user.id);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = AppStrings.current
+            .t('钱包列表加载失败，请稍后重试', 'Failed to load wallets; please try again');
+      });
+      return;
+    }
     if (!mounted) return;
     if (wallets.isEmpty) {
       setState(() {
@@ -88,7 +100,9 @@ class _WalletListScreenState extends State<WalletListScreen> {
         } on ApiException catch (error) {
           return _WalletItem(wallet: wallet, error: error.displayMessage);
         } catch (_) {
-          return _WalletItem(wallet: wallet, error: '余额加载失败');
+          return _WalletItem(
+              wallet: wallet,
+              error: AppStrings.current.t('余额加载失败', 'Failed to load balance'));
         }
       }),
     );
@@ -117,7 +131,9 @@ class _WalletListScreenState extends State<WalletListScreen> {
     await services.walletRegistry.add(user.id, wallet);
     if (!mounted) return;
     messenger.showSnackBar(
-      SnackBar(content: Text('${wallet.currency} 钱包已开通')),
+      SnackBar(
+          content: Text(context.tr(
+              '${wallet.currency} 钱包已开通', '${wallet.currency} wallet opened'))),
     );
   }
 
@@ -139,7 +155,9 @@ class _WalletListScreenState extends State<WalletListScreen> {
     await services.walletRegistry.add(user.id, wallet);
     if (!mounted) return;
     messenger.showSnackBar(
-      SnackBar(content: Text('已关联 ${wallet.currency} 钱包')),
+      SnackBar(
+          content: Text(context.tr('已关联 ${wallet.currency} 钱包',
+              'Linked ${wallet.currency} wallet'))),
     );
   }
 
@@ -159,16 +177,16 @@ class _WalletListScreenState extends State<WalletListScreen> {
     final email = AppScope.of(context).session.user?.email ?? '';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('钱包'),
+        title: Text(context.tr('钱包', 'Wallets')),
         actions: [
           IconButton(
             key: const Key('adopt-wallet-action'),
-            tooltip: '关联已有钱包',
+            tooltip: context.tr('关联已有钱包', 'Link existing wallet'),
             onPressed: _openAdopt,
             icon: const Icon(Icons.link),
           ),
           IconButton(
-            tooltip: '刷新',
+            tooltip: context.tr('刷新', 'Refresh'),
             onPressed: _load,
             icon: const Icon(Icons.refresh),
           ),
@@ -186,7 +204,9 @@ class _WalletListScreenState extends State<WalletListScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    email.isEmpty ? '我的钱包' : '你好，$email',
+                    email.isEmpty
+                        ? context.tr('我的钱包', 'My wallets')
+                        : context.tr('你好，$email', 'Hello, $email'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -194,7 +214,10 @@ class _WalletListScreenState extends State<WalletListScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _loading ? '正在加载钱包…' : '已开通 ${_items.length} 个钱包 · 下拉刷新余额',
+                    _loading
+                        ? context.tr('正在加载钱包…', 'Loading wallets…')
+                        : context.tr('已开通 ${_items.length} 个钱包 · 下拉刷新余额',
+                            '${_items.length} wallets · pull to refresh balances'),
                     style:
                         TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                   ),
@@ -213,21 +236,27 @@ class _WalletListScreenState extends State<WalletListScreen> {
             else if (_items.isEmpty)
               EmptyState(
                 icon: Icons.account_balance_wallet_outlined,
-                title: '还没有钱包',
-                message: '开通一个币种钱包，即可充值、转账和兑换。\n如果钱包已在其他设备开通，可通过右上角关联。',
-                actionLabel: '开通钱包',
+                title: context.tr('还没有钱包', 'No wallets yet'),
+                message: context.tr(
+                    '开通一个币种钱包，即可充值、转账和兑换。\n如果钱包已在其他设备开通，可通过右上角关联。',
+                    'Open a currency wallet to deposit, transfer, and exchange.\nIf a wallet exists on another device, link it from the top right.'),
+                actionLabel: context.tr('开通钱包', 'Open wallet'),
                 onAction: _openCreate,
               )
             else ...[
               for (final item in _items) ...[
-                _WalletCard(item: item, onTap: () => _openWallet(item.wallet)),
+                _WalletCard(
+                  item: item,
+                  onTap: () => _openWallet(item.wallet),
+                  onRetry: _load,
+                ),
                 const SizedBox(height: 12),
               ],
               const SizedBox(height: 4),
               OutlinedButton.icon(
                 onPressed: _openCreate,
                 icon: const Icon(Icons.add),
-                label: const Text('开通新币种钱包'),
+                label: Text(context.tr('开通新币种钱包', 'Open another wallet')),
               ),
             ],
           ],
@@ -238,10 +267,15 @@ class _WalletListScreenState extends State<WalletListScreen> {
 }
 
 class _WalletCard extends StatelessWidget {
-  const _WalletCard({required this.item, required this.onTap});
+  const _WalletCard({
+    required this.item,
+    required this.onTap,
+    required this.onRetry,
+  });
 
   final _WalletItem item;
   final VoidCallback onTap;
+  final VoidCallback onRetry;
 
   static List<Color> _gradientFor(String currency) {
     switch (currency) {
@@ -266,7 +300,7 @@ class _WalletCard extends StatelessWidget {
     final balance = item.balance;
     final balanceText = balance != null
         ? formatMoney(balance)
-        : (item.error.isNotEmpty ? '—' : '加载中…');
+        : (item.error.isNotEmpty ? '—' : context.tr('加载中…', 'Loading…'));
     final radius = BorderRadius.circular(22);
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -327,10 +361,31 @@ class _WalletCard extends StatelessWidget {
                 ),
                 if (item.error.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    item.error,
-                    style:
-                        const TextStyle(color: Color(0xFFFFE0DD), fontSize: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.error,
+                          style: const TextStyle(
+                              color: Color(0xFFFFE0DD), fontSize: 12),
+                        ),
+                      ),
+                      TextButton(
+                        key: Key('wallet-retry-${wallet.id}'),
+                        onPressed: onRetry,
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(44, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                        ),
+                        child: Text(
+                          context.tr('重试', 'Retry'),
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 14),
@@ -338,18 +393,25 @@ class _WalletCard extends StatelessWidget {
                   children: [
                     const Icon(Icons.tag, size: 14, color: Colors.white70),
                     const SizedBox(width: 4),
-                    Text(
-                      shortId(wallet.id),
-                      style:
-                          const TextStyle(color: Colors.white70, fontSize: 12),
+                    Expanded(
+                      child: Text(
+                        shortId(wallet.id),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 12),
+                      ),
                     ),
-                    const Spacer(),
-                    const Text(
-                      '查看明细',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        context.tr('查看明细', 'View details'),
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],

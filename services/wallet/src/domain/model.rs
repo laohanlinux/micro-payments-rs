@@ -70,6 +70,45 @@ impl TryFrom<dao::FxQuote> for FxQuote {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct Conversion {
+    pub transaction_id: Uuid,
+    pub quote_id: Uuid,
+    pub sell_currency: String,
+    pub sell_amount: i64,
+    pub buy_currency: String,
+    pub buy_amount: i64,
+    pub fee: i64,
+    pub rate: Rate,
+    pub created_at: DateTime<Utc>,
+}
+
+impl TryFrom<dao::ConversionRow> for Conversion {
+    type Error = AppError;
+
+    fn try_from(row: dao::ConversionRow) -> Result<Self, Self::Error> {
+        let rate = Rate::try_from(row.rate)
+            .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
+        Ok(Self {
+            transaction_id: row.transaction_id,
+            quote_id: row.quote_id,
+            sell_currency: row.sell_currency,
+            sell_amount: row.sell_amount,
+            buy_currency: row.buy_currency,
+            buy_amount: row.buy_amount,
+            fee: row.fee,
+            rate,
+            created_at: row.created_at,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ConversionPage {
+    pub conversions: Vec<Conversion>,
+    pub next_cursor: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct Transfer {
     pub transaction_id: Uuid,
     pub from: Uuid,

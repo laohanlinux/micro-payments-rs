@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/format.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
@@ -20,11 +21,11 @@ class StatementSheet extends StatefulWidget {
 }
 
 class _StatementSheetState extends State<StatementSheet> {
-  static const List<(int, String)> _ranges = [
-    (7, '近 7 天'),
-    (30, '近 30 天'),
-    (90, '近 90 天'),
-    (365, '近 1 年'),
+  static const List<(int, String, String)> _ranges = [
+    (7, '近 7 天', 'Last 7 days'),
+    (30, '近 30 天', 'Last 30 days'),
+    (90, '近 90 天', 'Last 90 days'),
+    (365, '近 1 年', 'Last year'),
   ];
 
   int _days = 30;
@@ -32,6 +33,7 @@ class _StatementSheetState extends State<StatementSheet> {
   bool _loading = true;
   String _error = '';
   String _csv = '';
+  bool _copied = false;
 
   @override
   void didChangeDependencies() {
@@ -67,7 +69,8 @@ class _StatementSheetState extends State<StatementSheet> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '账单生成失败，请稍后重试';
+        _error = AppStrings.current
+            .t('账单生成失败，请稍后重试', 'Failed to build statement; please try again');
         _loading = false;
       });
     }
@@ -80,16 +83,16 @@ class _StatementSheetState extends State<StatementSheet> {
       _loading = true;
       _error = '';
       _csv = '';
+      _copied = false;
     });
     _fetch();
   }
 
   Future<void> _copyCsv() async {
     if (_csv.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
     await Clipboard.setData(ClipboardData(text: _csv));
     if (!mounted) return;
-    messenger.showSnackBar(const SnackBar(content: Text('CSV 已复制到剪贴板')));
+    setState(() => _copied = true);
   }
 
   int get _rowCount {
@@ -134,21 +137,24 @@ class _StatementSheetState extends State<StatementSheet> {
             const SizedBox(height: 16),
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    '导出账单',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                    context.tr('导出账单', 'Export statement'),
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.w700),
                   ),
                 ),
                 IconButton(
-                  tooltip: '关闭',
+                  tooltip: context.tr('关闭', 'Close'),
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close),
                 ),
               ],
             ),
             Text(
-              '${widget.wallet.currency} 钱包 · ${shortId(widget.wallet.id)} · 账单区间最长 12 个月',
+              context.tr(
+                  '${widget.wallet.currency} 钱包 · ${shortId(widget.wallet.id)} · 账单区间最长 12 个月',
+                  '${widget.wallet.currency} wallet · ${shortId(widget.wallet.id)} · up to 12 months'),
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 14),
@@ -159,7 +165,7 @@ class _StatementSheetState extends State<StatementSheet> {
                 for (final range in _ranges)
                   ChoiceChip(
                     key: Key('statement-range-${range.$1}'),
-                    label: Text(range.$2),
+                    label: Text(context.tr(range.$2, range.$3)),
                     selected: _days == range.$1,
                     onSelected: _loading ? null : (_) => _selectRange(range.$1),
                   ),
@@ -174,7 +180,8 @@ class _StatementSheetState extends State<StatementSheet> {
             else if (_error.isNotEmpty) ...[
               ErrorBanner(message: _error),
               const SizedBox(height: 12),
-              PrimaryButton(label: '重试', onPressed: _fetch),
+              PrimaryButton(
+                  label: context.tr('重试', 'Retry'), onPressed: _fetch),
             ] else ...[
               AppCard(
                 padding: const EdgeInsets.all(14),
@@ -183,14 +190,19 @@ class _StatementSheetState extends State<StatementSheet> {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          '共 $_rowCount 笔流水',
-                          style: const TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w700),
+                        Expanded(
+                          child: Text(
+                            context.tr(
+                                '共 $_rowCount 笔流水', '$_rowCount entries'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         Text(
-                          'CSV 预览',
+                          context.tr('CSV 预览', 'CSV preview'),
                           style: TextStyle(
                               fontSize: 12, color: scheme.onSurfaceVariant),
                         ),
@@ -207,7 +219,10 @@ class _StatementSheetState extends State<StatementSheet> {
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: SelectableText(
-                          _rowCount == 0 ? '所选区间暂无流水' : _preview,
+                          _rowCount == 0
+                              ? context.tr(
+                                  '所选区间暂无流水', 'No entries in this range')
+                              : _preview,
                           style: const TextStyle(
                             fontSize: 11,
                             height: 1.5,
@@ -220,14 +235,35 @@ class _StatementSheetState extends State<StatementSheet> {
                 ),
               ),
               const SizedBox(height: 12),
-              const InfoNote(
-                  message: '网关通过附件响应返回 CSV，本应用展示预览并支持复制；接入文件分享插件后可直接保存文件。'),
+              InfoNote(
+                  message: context.tr(
+                      '网关通过附件响应返回 CSV，本应用展示预览并支持复制；接入文件分享插件后可直接保存文件。',
+                      'The gateway returns CSV as an attachment; this app previews and copies it. A share plugin can save it as a file.')),
               const SizedBox(height: 16),
               PrimaryButton(
-                label: '复制 CSV',
+                label: context.tr('复制 CSV', 'Copy CSV'),
                 icon: Icons.copy,
                 onPressed: _rowCount == 0 ? null : _copyCsv,
               ),
+              if (_copied) ...[
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.check_circle, size: 16, color: scheme.primary),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        context.tr('CSV 已复制到剪贴板', 'CSV copied to clipboard'),
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.primary),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ],
         ),

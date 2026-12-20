@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/format.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
@@ -79,7 +80,8 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '转账状态加载失败';
+        _error =
+            AppStrings.current.t('转账状态加载失败', 'Failed to load transfer status');
       });
       _syncPolling();
     }
@@ -103,7 +105,8 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
     final messenger = ScaffoldMessenger.of(context);
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
-    messenger.showSnackBar(SnackBar(content: Text('$label已复制')));
+    messenger.showSnackBar(SnackBar(
+        content: Text(AppStrings.current.t('$label 已复制', '$label copied'))));
   }
 
   @override
@@ -112,10 +115,10 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
     final transfer = _transfer;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('转账详情'),
+        title: Text(context.tr('转账详情', 'Transfer details')),
         actions: [
           IconButton(
-            tooltip: '刷新',
+            tooltip: context.tr('刷新', 'Refresh'),
             onPressed: _fetch,
             icon: const Icon(Icons.refresh),
           ),
@@ -135,7 +138,8 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
             else if (transfer == null) ...[
               if (_error.isNotEmpty) ErrorBanner(message: _error),
               const SizedBox(height: 16),
-              PrimaryButton(label: '重新加载', onPressed: _fetch),
+              PrimaryButton(
+                  label: context.tr('重新加载', 'Reload'), onPressed: _fetch),
             ] else ...[
               AppCard(
                 padding: const EdgeInsets.all(22),
@@ -143,8 +147,13 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                   children: [
                     Row(
                       children: [
-                        TransferStateChip(state: transfer.state),
-                        const Spacer(),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: TransferStateChip(state: transfer.state),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         if (transfer.state.isFinal)
                           Icon(Icons.check_circle_outline,
                               color: scheme.primary)
@@ -175,7 +184,8 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                     if (!transfer.state.isFinal) ...[
                       const SizedBox(height: 12),
                       Text(
-                        '状态每 4 秒自动刷新，也可下拉刷新',
+                        context.tr('状态每 4 秒自动刷新，也可下拉刷新',
+                            'Refreshes every 4 seconds; pull to refresh too'),
                         style: TextStyle(
                             fontSize: 11, color: scheme.onSurfaceVariant),
                       ),
@@ -205,8 +215,8 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '失败原因',
+                            Text(
+                              context.tr('失败原因', 'Failure reason'),
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -236,48 +246,51 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                 child: Column(
                   children: [
                     _DetailRow(
-                      label: '转账编号',
+                      label: context.tr('转账编号', 'Transfer ID'),
                       value: transfer.id,
-                      onCopy: () => _copy(transfer.id, '转账编号'),
+                      onCopy: () =>
+                          _copy(transfer.id, context.tr('转账编号', 'Transfer ID')),
                     ),
                     const Divider(height: 1, color: Color(0xFFEDF0F6)),
                     _DetailRow(
-                      label: '付款钱包',
+                      label: context.tr('付款钱包', 'Payer wallet'),
                       value: shortId(transfer.fromWalletId),
                       trailing: IconButton(
-                        tooltip: '复制付款钱包 ID',
-                        visualDensity: VisualDensity.compact,
+                        tooltip:
+                            context.tr('复制付款钱包 ID', 'Copy payer wallet ID'),
                         icon: const Icon(Icons.copy_outlined, size: 16),
-                        onPressed: () =>
-                            _copy(transfer.fromWalletId, '付款钱包 ID'),
+                        onPressed: () => _copy(transfer.fromWalletId,
+                            context.tr('付款钱包 ID', 'Payer wallet ID')),
                       ),
                     ),
                     const Divider(height: 1, color: Color(0xFFEDF0F6)),
                     _DetailRow(
-                      label: '收款钱包',
+                      label: context.tr('收款钱包', 'Recipient wallet'),
                       value: shortId(transfer.toWalletId),
                       trailing: IconButton(
-                        tooltip: '复制收款钱包 ID',
-                        visualDensity: VisualDensity.compact,
+                        tooltip:
+                            context.tr('复制收款钱包 ID', 'Copy recipient wallet ID'),
                         icon: const Icon(Icons.copy_outlined, size: 16),
-                        onPressed: () => _copy(transfer.toWalletId, '收款钱包 ID'),
+                        onPressed: () => _copy(transfer.toWalletId,
+                            context.tr('收款钱包 ID', 'Recipient wallet ID')),
                       ),
                     ),
                     const Divider(height: 1, color: Color(0xFFEDF0F6)),
                     _DetailRow(
-                        label: '创建时间',
+                        label: context.tr('创建时间', 'Created'),
                         value: formatDateTime(transfer.createdAt)),
                     const Divider(height: 1, color: Color(0xFFEDF0F6)),
                     _DetailRow(
-                        label: '更新时间',
+                        label: context.tr('更新时间', 'Updated'),
                         value: formatDateTime(transfer.updatedAt)),
                   ],
                 ),
               ),
               const SizedBox(height: 14),
-              const InfoNote(
-                message:
+              InfoNote(
+                message: context.tr(
                     '转账在服务端按 Saga 推进：先冻结付款资金，再由收款或审核结果完成入账或退回。相同请求重试会复用幂等键。',
+                    'Transfers follow a server-side saga: funds are held first, then credited or returned after review. Retries reuse the idempotency key.'),
               ),
             ],
           ],
@@ -322,8 +335,7 @@ class _DetailRow extends StatelessWidget {
             trailing!
           else if (onCopy != null)
             IconButton(
-              tooltip: '复制',
-              visualDensity: VisualDensity.compact,
+              tooltip: context.tr('复制', 'Copy'),
               icon: const Icon(Icons.copy_outlined, size: 16),
               onPressed: onCopy,
             ),

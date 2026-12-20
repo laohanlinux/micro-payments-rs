@@ -35,4 +35,15 @@ class FxRepository {
     );
     return FxQuote.fromJson(json);
   }
+
+  Future<FxConversionPage> listConversions({
+    String cursor = '',
+    int limit = 20,
+  }) async {
+    final json = await _api.getJson(
+      '/v1/fx/conversions',
+      query: {'cursor': cursor, 'limit': '$limit'},
+    );
+    return FxConversionPage.fromJson(json);
+  }
 }
