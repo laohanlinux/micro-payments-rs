@@ -6,16 +6,17 @@ import 'package:payments_mobile/core/json_helpers.dart';
 
 class FakeGateway {
   FakeGateway() {
-    wallets['w-target'] = {
-      'id': 'w-target',
+    wallets[targetWalletId] = {
+      'id': targetWalletId,
       'owner_id': 'user-2',
       'currency': 'USD',
       'created_at': '2026-12-01T00:00:00Z',
     };
-    balances['w-target'] = 0;
-    entries['w-target'] = [];
+    balances[targetWalletId] = 0;
+    entries[targetWalletId] = [];
   }
 
+  static const String targetWalletId = '00000000-0000-4000-8000-000000000002';
   static const String accessToken = 'access-token-1';
   static const String refreshToken = 'refresh-token-1';
   static const String userId = 'user-1';
@@ -35,6 +36,10 @@ class FakeGateway {
   final Map<String, Map<String, dynamic>> conversionResponses = {};
   final List<Map<String, dynamic>> conversions = [];
   bool failConversionHistory = false;
+  final Set<String> failingRequests = {};
+  bool emptyStatement = false;
+  int entriesPageSize = 100;
+  Duration quoteTtl = const Duration(minutes: 5);
   final List<String> requestLog = [];
 
   int _walletSeq = 0;
@@ -56,6 +61,10 @@ class FakeGateway {
     final path = request.url.path;
     final parts = request.url.pathSegments;
     requestLog.add('$method $path');
+
+    if (failingRequests.contains('$method $path')) {
+      return _error(503, 'upstream_unavailable', 'injected failure');
+    }
 
     if (method == 'POST' && path == '/v1/auth/login') {
       final body = decodeJsonObject(request.body);
@@ -132,7 +141,8 @@ class FakeGateway {
         return _error(409, 'conflict',
             'conflict: owner already has a wallet in $currency');
       }
-      final id = 'w-${++_walletSeq}-${currency.toLowerCase()}';
+      final id =
+          '00000000-0000-4000-8000-${(++_walletSeq).toString().padLeft(12, '0')}';
       final wallet = {
         'id': id,
         'owner_id': userId,
@@ -200,12 +210,23 @@ class FakeGateway {
     }
     if (method == 'GET' && parts.length == 4 && parts[3] == 'entries') {
       final all = entries[walletId] ?? const <Map<String, dynamic>>[];
-      return _json(200, {'entries': all, 'next_cursor': ''});
+      final query = request.url.queryParameters;
+      final requested = int.tryParse(query['limit'] ?? '') ?? entriesPageSize;
+      final limit = requested < entriesPageSize ? requested : entriesPageSize;
+      final start = int.tryParse(query['cursor'] ?? '') ?? 0;
+      final safeStart = start.clamp(0, all.length);
+      final end = (safeStart + limit).clamp(safeStart, all.length);
+      return _json(200, {
+        'entries': all.sublist(safeStart, end),
+        'next_cursor': end < all.length ? '$end' : '',
+      });
     }
     if (method == 'GET' && parts.length == 4 && parts[3] == 'statement.csv') {
       final csv = StringBuffer()
-        ..writeln('date,description,amount,balance,currency,transaction_id')
-        ..writeln('2026-12-19T10:00:00Z,deposit,10.00,10.00,USD,tx-dep-1');
+        ..writeln('date,description,amount,balance,currency,transaction_id');
+      if (!emptyStatement) {
+        csv.writeln('2026-12-19T10:00:00Z,deposit,10.00,10.00,USD,tx-dep-1');
+      }
       return http.Response.bytes(
         utf8.encode(csv.toString()),
         200,
@@ -335,10 +356,7 @@ class FakeGateway {
         'buy': {'amount': buyMinor, 'currency': to},
         'fee': {'amount': sellMinor ~/ 100, 'currency': from},
         'rate': rate,
-        'expires_at': DateTime.now()
-            .toUtc()
-            .add(const Duration(minutes: 5))
-            .toIso8601String(),
+        'expires_at': DateTime.now().toUtc().add(quoteTtl).toIso8601String(),
       };
       quotes[id] = quote;
       return _json(201, quote);

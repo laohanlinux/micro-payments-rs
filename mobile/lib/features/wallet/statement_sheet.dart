@@ -183,12 +183,16 @@ class _StatementSheetState extends State<StatementSheet> {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          '共 $_rowCount 笔流水',
-                          style: const TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w700),
+                        Expanded(
+                          child: Text(
+                            '共 $_rowCount 笔流水',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         Text(
                           'CSV 预览',
                           style: TextStyle(

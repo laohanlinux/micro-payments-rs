@@ -13,7 +13,7 @@ class ProfileScreen extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     await Clipboard.setData(ClipboardData(text: value));
     if (!context.mounted) return;
-    messenger.showSnackBar(SnackBar(content: Text('$label已复制')));
+    messenger.showSnackBar(SnackBar(content: Text('$label 已复制')));
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -144,7 +144,7 @@ class ProfileScreen extends StatelessWidget {
                 const _InfoRow(
                   icon: Icons.devices_outlined,
                   label: '本机数据',
-                  value: '钱包索引与转账跟踪仅保存在本机',
+                  value: '钱包索引、转账跟踪与兑换历史缓存保存在本机',
                 ),
               ],
             ),

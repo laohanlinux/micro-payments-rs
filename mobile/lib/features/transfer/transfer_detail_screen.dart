@@ -103,7 +103,7 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
     final messenger = ScaffoldMessenger.of(context);
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
-    messenger.showSnackBar(SnackBar(content: Text('$label已复制')));
+    messenger.showSnackBar(SnackBar(content: Text('$label 已复制')));
   }
 
   @override
@@ -246,7 +246,6 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                       value: shortId(transfer.fromWalletId),
                       trailing: IconButton(
                         tooltip: '复制付款钱包 ID',
-                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.copy_outlined, size: 16),
                         onPressed: () =>
                             _copy(transfer.fromWalletId, '付款钱包 ID'),
@@ -258,7 +257,6 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                       value: shortId(transfer.toWalletId),
                       trailing: IconButton(
                         tooltip: '复制收款钱包 ID',
-                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.copy_outlined, size: 16),
                         onPressed: () => _copy(transfer.toWalletId, '收款钱包 ID'),
                       ),
@@ -323,7 +321,6 @@ class _DetailRow extends StatelessWidget {
           else if (onCopy != null)
             IconButton(
               tooltip: '复制',
-              visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.copy_outlined, size: 16),
               onPressed: onCopy,
             ),

@@ -25,7 +25,9 @@ class _TrackedItem {
 }
 
 class TransferListScreen extends StatefulWidget {
-  const TransferListScreen({super.key});
+  const TransferListScreen({super.key, this.onOpenWallets});
+
+  final VoidCallback? onOpenWallets;
 
   @override
   State<TransferListScreen> createState() => _TransferListScreenState();
@@ -111,6 +113,7 @@ class _TransferListScreenState extends State<TransferListScreen> {
         builder: (_) => CreateTransferScreen(
           initialToWalletId: account?.walletId,
           initialCurrency: account?.currency,
+          onOpenWallets: widget.onOpenWallets,
         ),
       ),
     );

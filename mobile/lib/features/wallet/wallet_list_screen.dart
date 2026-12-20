@@ -60,7 +60,17 @@ class _WalletListScreenState extends State<WalletListScreen> {
     final services = AppScope.of(context);
     final user = services.session.user;
     if (user == null) return;
-    final wallets = await services.walletRegistry.walletsFor(user.id);
+    final List<Wallet> wallets;
+    try {
+      wallets = await services.walletRegistry.walletsFor(user.id);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '钱包列表加载失败，请稍后重试';
+      });
+      return;
+    }
     if (!mounted) return;
     if (wallets.isEmpty) {
       setState(() {
@@ -220,7 +230,11 @@ class _WalletListScreenState extends State<WalletListScreen> {
               )
             else ...[
               for (final item in _items) ...[
-                _WalletCard(item: item, onTap: () => _openWallet(item.wallet)),
+                _WalletCard(
+                  item: item,
+                  onTap: () => _openWallet(item.wallet),
+                  onRetry: _load,
+                ),
                 const SizedBox(height: 12),
               ],
               const SizedBox(height: 4),
@@ -238,10 +252,15 @@ class _WalletListScreenState extends State<WalletListScreen> {
 }
 
 class _WalletCard extends StatelessWidget {
-  const _WalletCard({required this.item, required this.onTap});
+  const _WalletCard({
+    required this.item,
+    required this.onTap,
+    required this.onRetry,
+  });
 
   final _WalletItem item;
   final VoidCallback onTap;
+  final VoidCallback onRetry;
 
   static List<Color> _gradientFor(String currency) {
     switch (currency) {
@@ -327,10 +346,31 @@ class _WalletCard extends StatelessWidget {
                 ),
                 if (item.error.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    item.error,
-                    style:
-                        const TextStyle(color: Color(0xFFFFE0DD), fontSize: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.error,
+                          style: const TextStyle(
+                              color: Color(0xFFFFE0DD), fontSize: 12),
+                        ),
+                      ),
+                      TextButton(
+                        key: Key('wallet-retry-${wallet.id}'),
+                        onPressed: onRetry,
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(44, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                        ),
+                        child: const Text(
+                          '重试',
+                          style: TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 14),

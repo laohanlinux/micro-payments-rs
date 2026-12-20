@@ -15,12 +15,16 @@ class FxHistoryList extends StatelessWidget {
     required this.loading,
     required this.error,
     required this.onRetry,
+    this.loadingMore = false,
+    this.onLoadMore,
   });
 
   final List<FxConversion> records;
   final bool loading;
+  final bool loadingMore;
   final String error;
   final VoidCallback onRetry;
+  final VoidCallback? onLoadMore;
 
   @override
   Widget build(BuildContext context) {
@@ -67,13 +71,23 @@ class FxHistoryList extends StatelessWidget {
             ),
             const SizedBox(height: 10),
           ],
-          if (records.isNotEmpty)
+          if (records.isNotEmpty) ...[
             for (final record in records)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: _FxHistoryTile(record: record),
-              )
-          else if (error.isEmpty)
+              ),
+            if (onLoadMore != null) ...[
+              const SizedBox(height: 2),
+              SecondaryButton(
+                key: const Key('fx-history-load-more'),
+                label: loadingMore ? '加载中…' : '加载更多',
+                icon: Icons.expand_more,
+                onPressed: loadingMore ? null : onLoadMore,
+              ),
+              const SizedBox(height: 10),
+            ],
+          ] else if (error.isEmpty)
             const EmptyState(
               icon: Icons.history,
               title: '还没有兑换记录',

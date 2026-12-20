@@ -49,8 +49,8 @@ void main() {
     await tester.tap(find.byKey(const Key('create-wallet-submit')));
     await tester.pumpAndSettle();
     expect(find.text(r'$0.00'), findsOneWidget);
-    final walletId =
-        harness.gateway.wallets.keys.firstWhere((id) => id != 'w-target');
+    final walletId = harness.gateway.wallets.keys
+        .firstWhere((id) => id != FakeGateway.targetWalletId);
 
     // Open wallet detail and deposit.
     await tester.tap(find.byKey(Key('wallet-balance-$walletId')));
@@ -84,7 +84,8 @@ void main() {
         .byKey(Key('transfer-account-${demoTransferAccounts.first.walletId}')));
     await tester.pumpAndSettle();
     expect(find.text(demoTransferAccounts.first.walletId), findsOneWidget);
-    await tester.enterText(find.byKey(const Key('transfer-to')), 'w-target');
+    await tester.enterText(
+        find.byKey(const Key('transfer-to')), FakeGateway.targetWalletId);
     await _enterAmount(tester, const Key('transfer-amount'), '5.00');
     await tester.ensureVisible(find.byKey(const Key('transfer-submit')));
     await tester.pumpAndSettle();
@@ -107,6 +108,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('已完成'), 200);
     expect(find.text('已完成'), findsOneWidget);
+
+    // Open a EUR wallet so the FX page has both sell and buy wallets.
+    await tester.tap(find.text('钱包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开通新币种钱包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('currency-EUR')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('create-wallet-submit')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
 
     // FX quote and conversion.
     await tester.tap(find.text('兑换'));

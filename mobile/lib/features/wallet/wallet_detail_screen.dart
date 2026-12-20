@@ -242,6 +242,13 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
             if (_entriesError.isNotEmpty) ...[
               ErrorBanner(message: _entriesError),
               const SizedBox(height: 10),
+              SecondaryButton(
+                key: const Key('wallet-entries-retry'),
+                label: '重试',
+                icon: Icons.refresh,
+                onPressed: _refresh,
+              ),
+              const SizedBox(height: 10),
             ],
             if (_entriesLoading)
               const Padding(
@@ -382,14 +389,23 @@ class _BalanceCard extends StatelessWidget {
             children: [
               const Icon(Icons.tag, size: 14, color: Colors.white70),
               const SizedBox(width: 4),
-              Text(
-                shortId(wallet.id),
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              Flexible(
+                child: Text(
+                  shortId(wallet.id),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
               ),
-              const Spacer(),
-              Text(
-                '开通于 ${formatDate(wallet.createdAt)}',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '开通于 ${formatDate(wallet.createdAt)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
               ),
             ],
           ),

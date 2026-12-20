@@ -20,14 +20,20 @@ class CreateTransferScreen extends StatefulWidget {
     super.key,
     this.initialToWalletId,
     this.initialCurrency,
+    this.onOpenWallets,
   });
 
   final String? initialToWalletId;
   final String? initialCurrency;
+  final VoidCallback? onOpenWallets;
 
   @override
   State<CreateTransferScreen> createState() => _CreateTransferScreenState();
 }
+
+final RegExp _walletIdPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
 
 class _CreateTransferScreenState extends State<CreateTransferScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
@@ -83,9 +89,7 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
     }
     setState(() {
       _wallets = wallets;
-      _from = wallets.isEmpty
-          ? null
-          : (preferred ?? _from ?? wallets.first);
+      _from = wallets.isEmpty ? null : (preferred ?? _from ?? wallets.first);
       _loadingWallets = false;
     });
   }
@@ -95,6 +99,11 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
       if (wallet.currency == currency) return wallet;
     }
     return null;
+  }
+
+  void _openWallets() {
+    widget.onOpenWallets?.call();
+    Navigator.of(context).pop();
   }
 
   void _selectAccount(TransferAccount account) {
@@ -202,7 +211,7 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                       padding: EdgeInsets.symmetric(vertical: 16),
                       child: Center(child: CircularProgressIndicator()),
                     )
-                  else if (_wallets.isEmpty)
+                  else if (_wallets.isEmpty) ...[
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -214,8 +223,15 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                         style:
                             TextStyle(fontSize: 13, color: Color(0xFF92400E)),
                       ),
-                    )
-                  else
+                    ),
+                    const SizedBox(height: 10),
+                    SecondaryButton(
+                      key: const Key('transfer-open-wallets'),
+                      label: '去钱包页开通钱包',
+                      icon: Icons.account_balance_wallet_outlined,
+                      onPressed: _submitting ? null : _openWallets,
+                    ),
+                  ] else
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -256,8 +272,10 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                       prefixIcon: Icon(Icons.account_balance_wallet_outlined),
                     ),
                     validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return '请输入收款钱包 ID';
+                      final text = value?.trim() ?? '';
+                      if (text.isEmpty) return '请输入收款钱包 ID';
+                      if (!_walletIdPattern.hasMatch(text)) {
+                        return '请输入有效的钱包 UUID';
                       }
                       return null;
                     },

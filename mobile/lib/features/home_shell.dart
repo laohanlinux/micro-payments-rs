@@ -15,17 +15,22 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
-  static const List<Widget> _pages = [
-    WalletListScreen(),
-    TransferListScreen(),
-    FxScreen(),
-    ProfileScreen(),
-  ];
+  void _openWallets() {
+    if (_index != 0) {
+      setState(() => _index = 0);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final pages = [
+      const WalletListScreen(),
+      TransferListScreen(onOpenWallets: _openWallets),
+      FxScreen(onOpenWallets: _openWallets),
+      const ProfileScreen(),
+    ];
     return Scaffold(
-      body: IndexedStack(index: _index, children: _pages),
+      body: IndexedStack(index: _index, children: pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (index) => setState(() => _index = index),
