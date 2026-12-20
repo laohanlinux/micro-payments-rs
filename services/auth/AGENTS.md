@@ -26,7 +26,9 @@ Over mTLS, the gateway may call public auth RPCs; the `admin` service may call
 `ListAuditLog`; only `notification` may call `AuthService.GetUser`.
 `ListUsers`, `SetUserRoles`, and `ListAuditLog` verify the caller's current
 database admin role on every call, and an admin cannot change their own roles.
-`ListAuditLog` returns audit entries newest first with an opaque keyset cursor,
+`ListUsers` supports an exact `role` filter (`admin`, `reviewer`, or `none` for
+users with no roles). `ListAuditLog` returns audit entries newest first with an
+opaque keyset cursor,
 a case-insensitive match on actor, action, or target, an exact `action` filter,
 and optional inclusive `from`/`to` timestamps.
 

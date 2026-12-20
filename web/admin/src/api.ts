@@ -245,11 +245,19 @@ export function rejectTransfer(id: string, note: string): Promise<{ transfer: Tr
   });
 }
 
-export function listUsers(query = '', cursor = '', limit?: number): Promise<UserList> {
+export interface UserQuery {
+  query?: string;
+  cursor?: string;
+  limit?: number;
+  role?: string;
+}
+
+export function listUsers(options: UserQuery = {}): Promise<UserList> {
   const params = new URLSearchParams();
-  if (query) params.set('query', query);
-  if (cursor) params.set('cursor', cursor);
-  if (limit !== undefined) params.set('limit', String(limit));
+  if (options.query) params.set('query', options.query);
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.role) params.set('role', options.role);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
   const search = params.toString();
   return request(`/api/users${search ? `?${search}` : ''}`);
 }

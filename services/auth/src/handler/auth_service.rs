@@ -221,7 +221,12 @@ impl AuthServiceService for AuthServiceHandler {
         let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
         let page = self
             .service
-            .list_users(&request.query, cursor, i64::from(request.limit))
+            .list_users(
+                &request.query,
+                &request.role,
+                cursor,
+                i64::from(request.limit),
+            )
             .await
             .map_err(micro)?;
         Ok(pb::ListUsersResponse {

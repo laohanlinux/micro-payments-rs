@@ -196,6 +196,7 @@ struct FakeAuth {
     set_seen: Mutex<Vec<(String, String, Vec<String>)>>,
     audit_seen: Mutex<Vec<(String, String, String, i32)>>,
     audit_filters_seen: Mutex<Vec<AuditFilterCall>>,
+    list_roles_seen: Mutex<Vec<String>>,
 }
 
 impl FakeAuth {
@@ -212,6 +213,7 @@ impl FakeAuth {
             set_seen: Mutex::new(Vec::new()),
             audit_seen: Mutex::new(Vec::new()),
             audit_filters_seen: Mutex::new(Vec::new()),
+            list_roles_seen: Mutex::new(Vec::new()),
         }
     }
 
@@ -388,10 +390,19 @@ impl AuthServiceService for FakeAuth {
             request.cursor.clone(),
             request.limit,
         ));
+        self.list_roles_seen
+            .lock()
+            .unwrap()
+            .push(request.role.clone());
         if request.query == "revoked" {
             return Err(auth_error(
                 AppError::forbidden().detail("only an admin may do this"),
             ));
+        }
+        if request.role == "bad" {
+            let mut validation = payments_shared::platform::errors::Validation::new();
+            validation.add("role", "must be admin, reviewer, or none");
+            return Err(auth_error(validation.finish().unwrap()));
         }
         let created_at = Some(prost_types::Timestamp {
             seconds: 1_700_000_000,
@@ -411,14 +422,19 @@ impl AuthServiceService for FakeAuth {
                 created_at,
             },
         ];
+        let role = request.role.as_str();
         let filtered: Vec<_> = all
             .into_iter()
             .filter(|user| {
-                request.query.is_empty()
+                let matches_query = request.query.is_empty()
                     || user
                         .email
                         .to_lowercase()
-                        .contains(&request.query.to_lowercase())
+                        .contains(&request.query.to_lowercase());
+                let matches_role = role.is_empty()
+                    || (role == "none" && user.roles.is_empty())
+                    || user.roles.iter().any(|value| value == role);
+                matches_query && matches_role
             })
             .collect();
         let limit = if request.limit == 0 {
@@ -1426,6 +1442,30 @@ async fn role_gates_and_review_queue_proxy() {
     assert_eq!(body["users"].as_array().unwrap().len(), 1);
     assert_eq!(body["users"][0]["email"], "alice@example.com");
     assert_eq!(body["next_cursor"], "");
+
+    let by_role = send(
+        &h.router,
+        authed(Method::GET, "/api/users?role=reviewer", &admin),
+    )
+    .await;
+    assert_eq!(by_role.status(), StatusCode::OK);
+    let body = json_body(by_role).await;
+    assert_eq!(body["users"].as_array().unwrap().len(), 1);
+    assert_eq!(body["users"][0]["email"], "bob@example.com");
+    assert_eq!(
+        h.fake.list_roles_seen.lock().unwrap().last().unwrap(),
+        "reviewer"
+    );
+
+    let bad_role = send(
+        &h.router,
+        authed(Method::GET, "/api/users?role=bad", &admin),
+    )
+    .await;
+    assert_eq!(bad_role.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(bad_role).await;
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(body["error"]["fields"]["role"].is_string());
 }
 
 #[tokio::test]

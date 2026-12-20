@@ -36,17 +36,23 @@ RETURNING *
 
 const LIST_USERS: &str = r#"
 SELECT * FROM users
-WHERE $1 = '' OR position(lower($1) in lower(email::text)) > 0
+WHERE ($1 = '' OR position(lower($1) in lower(email::text)) > 0)
+  AND ($2::text = ''
+       OR ($2::text = 'none' AND cardinality(roles) = 0)
+       OR $2::text = ANY(roles))
 ORDER BY created_at DESC, id DESC
-LIMIT $2
+LIMIT $3
 "#;
 
 const LIST_USERS_AFTER: &str = r#"
 SELECT * FROM users
 WHERE ($1 = '' OR position(lower($1) in lower(email::text)) > 0)
-  AND (created_at, id) < ($2, $3)
+  AND ($2::text = ''
+       OR ($2::text = 'none' AND cardinality(roles) = 0)
+       OR $2::text = ANY(roles))
+  AND (created_at, id) < ($3, $4)
 ORDER BY created_at DESC, id DESC
-LIMIT $4
+LIMIT $5
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
@@ -61,6 +67,7 @@ pub struct UserRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListUsersParams {
     pub query: String,
+    pub role: String,
     pub after: Option<(DateTime<Utc>, Uuid)>,
     pub limit: i64,
 }
@@ -138,6 +145,7 @@ where
         Some((created_at, id)) => {
             sqlx::query_as::<_, UserRecord>(LIST_USERS_AFTER)
                 .bind(params.query)
+                .bind(params.role)
                 .bind(created_at)
                 .bind(id)
                 .bind(params.limit)
@@ -147,6 +155,7 @@ where
         None => {
             sqlx::query_as::<_, UserRecord>(LIST_USERS)
                 .bind(params.query)
+                .bind(params.role)
                 .bind(params.limit)
                 .fetch_all(executor)
                 .await

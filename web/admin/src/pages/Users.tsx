@@ -24,6 +24,7 @@ export default function Users() {
   const navigate = useNavigate();
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export default function Users() {
     let active = true;
     setLoading(true);
     setError(null);
-    listUsers(query, cursors[pageIndex] ?? '')
+    listUsers({ query, cursor: cursors[pageIndex] ?? '', role: roleFilter })
       .then((response) => {
         if (!active) return;
         setUsers(response.users);
@@ -70,7 +71,14 @@ export default function Users() {
     return () => {
       active = false;
     };
-  }, [query, cursors, pageIndex, reloadKey]);
+  }, [query, roleFilter, cursors, pageIndex, reloadKey]);
+
+  function changeRole(value: string) {
+    setRoleFilter(value);
+    setPageIndex(0);
+    setCursors(['']);
+    setStatus(null);
+  }
 
   function edit(user: AdminUser) {
     setEditing(user);
@@ -133,6 +141,19 @@ export default function Users() {
             onChange={(event) => setQueryInput(event.target.value)}
             placeholder="输入邮箱的一部分"
           />
+        </div>
+        <div className="search-field">
+          <label htmlFor="user-role">角色</label>
+          <select
+            id="user-role"
+            value={roleFilter}
+            onChange={(event) => changeRole(event.target.value)}
+          >
+            <option value="">全部角色</option>
+            <option value="admin">管理员</option>
+            <option value="reviewer">审核员</option>
+            <option value="none">无角色</option>
+          </select>
         </div>
         <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>
           刷新

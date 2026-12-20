@@ -71,11 +71,17 @@ describe('users and roles page', () => {
     renderUsers();
     expect(await screen.findByText('bob@example.com')).toBeInTheDocument();
     expect(screen.getByText('u2')).toBeInTheDocument();
-    expect(screen.getByText('审核员')).toBeInTheDocument();
+    const bobRow = screen.getByText('bob@example.com').closest('tr')!;
+    expect(within(bobRow).getByText('审核员')).toBeInTheDocument();
 
     await ui.type(screen.getByLabelText('搜索邮箱'), 'bob');
     await waitFor(
-      () => expect(listUsers).toHaveBeenLastCalledWith('bob', ''),
+      () =>
+        expect(listUsers).toHaveBeenLastCalledWith({
+          query: 'bob',
+          cursor: '',
+          role: '',
+        }),
       { timeout: 1500 },
     );
     await waitFor(() => expect(screen.queryByText('admin@example.com')).not.toBeInTheDocument());
@@ -134,6 +140,33 @@ describe('users and roles page', () => {
     await ui.click(within(row).getByRole('button', { name: '审计记录' }));
 
     expect(screen.getByTestId('location')).toHaveTextContent('/audit?source=auth&query=u2');
+  });
+
+  it('filters users by role', async () => {
+    listUsers.mockResolvedValueOnce({
+      users: [
+        user('self', 'admin@example.com', ['admin']),
+        user('u2', 'bob@example.com', ['reviewer']),
+      ],
+      next_cursor: '',
+    });
+    listUsers.mockResolvedValueOnce({
+      users: [user('u2', 'bob@example.com', ['reviewer'])],
+      next_cursor: '',
+    });
+    const ui = userEvent.setup();
+    renderUsers();
+    await screen.findByText('bob@example.com');
+
+    await ui.selectOptions(screen.getByLabelText('角色'), 'reviewer');
+    await waitFor(() =>
+      expect(listUsers).toHaveBeenLastCalledWith({
+        query: '',
+        cursor: '',
+        role: 'reviewer',
+      }),
+    );
+    expect(await screen.findByText('bob@example.com')).toBeInTheDocument();
   });
 
   it('warns before removing every role', async () => {

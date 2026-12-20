@@ -104,6 +104,8 @@ message ListUsersRequest {
   string cursor = 2;
   // Default 20, maximum 100.
   int32 limit = 3;
+  // Optional role filter: admin, reviewer, or none (users with no roles).
+  string role = 4;
 }
 
 message ListUsersResponse {

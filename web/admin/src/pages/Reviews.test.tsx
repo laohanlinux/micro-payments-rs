@@ -62,6 +62,12 @@ describe('transfer review page', () => {
     render(<Reviews />);
 
     await user.click(await screen.findByRole('button', { name: '批准' }));
+    const dialog = await screen.findByRole('dialog', { name: '批准转账' });
+    expect(within(dialog).getByText('15.00 USD')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('66666666-6666-4666-8666-666666666666'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('high amount')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '确认批准' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('请填写审核原因');
     expect(approveTransfer).not.toHaveBeenCalled();

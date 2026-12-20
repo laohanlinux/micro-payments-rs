@@ -222,13 +222,18 @@ impl Service {
     pub async fn list_users(
         &self,
         query: &str,
+        role: &str,
         cursor: Option<&str>,
         limit: i64,
     ) -> Result<UserPage, AppError> {
         let query = query.trim();
+        let role = role.trim();
         let mut validation = Validation::new();
         if query.chars().count() > 254 {
             validation.add("query", "must be at most 254 characters");
+        }
+        if !role.is_empty() && role != "none" && Role::parse(role).is_none() {
+            validation.add("role", "must be admin, reviewer, or none");
         }
         if let Some(error) = validation.finish() {
             return Err(error);
@@ -242,6 +247,7 @@ impl Service {
             &self.pool,
             dao::ListUsersParams {
                 query: query.to_owned(),
+                role: role.to_owned(),
                 after,
                 limit: limit + 1,
             },

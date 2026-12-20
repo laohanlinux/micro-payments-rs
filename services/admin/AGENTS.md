@@ -59,7 +59,9 @@ IPs.
 - `GET /api/transfers?state=&user_id=&cursor=&limit=` requires the `reviewer`
   role and proxies transfer history newest first with optional state and user
   filters.
-- `GET /api/users` and `PUT /api/users/{id}/roles` require the `admin` role.
+- `GET /api/users?query=&role=&cursor=&limit=` and `PUT /api/users/{id}/roles`
+  require the `admin` role. `role` filters by `admin`, `reviewer`, or `none`
+  (users with no roles).
 - `GET /api/audit?source=auth|transfer&query=&action=&from=&to=&cursor=&limit=`
   requires the `admin` role and proxies newest-first audit entries from the
   chosen service. `action` is an exact match; `from` and `to` are inclusive

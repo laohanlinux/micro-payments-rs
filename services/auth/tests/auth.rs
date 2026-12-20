@@ -820,6 +820,18 @@ async fn admin_role_management_lists_updates_and_audits() {
     assert_eq!(updated.id, alice.id);
     assert_eq!(updated.roles, ["admin", "reviewer"]);
 
+    let admins = service.list_users("", "admin", None, 0).await.unwrap();
+    assert_eq!(admins.users.len(), 2);
+    let reviewers = service.list_users("", "reviewer", None, 0).await.unwrap();
+    assert_eq!(reviewers.users.len(), 1);
+    assert_eq!(reviewers.users[0].email, "alice@example.com");
+    let no_roles = service.list_users("", "none", None, 0).await.unwrap();
+    assert_eq!(no_roles.users.len(), 1);
+    assert_eq!(no_roles.users[0].email, "bob@example.com");
+    let bad_role_filter = service.list_users("", "ops", None, 0).await.unwrap_err();
+    assert_eq!(bad_role_filter.status(), 422);
+    assert!(bad_role_filter.fields().unwrap().contains_key("role"));
+
     use auth::domain::audit::Filter;
 
     let audit = service
@@ -971,25 +983,28 @@ async fn admin_role_management_lists_updates_and_audits() {
     let withdrawn = service.set_roles(admin.id, alice.id, &[]).await.unwrap();
     assert!(withdrawn.roles.is_empty());
 
-    let first = service.list_users("", None, 1).await.unwrap();
+    let first = service.list_users("", "", None, 1).await.unwrap();
     assert_eq!(first.users.len(), 1);
     assert!(first.next_cursor.is_some());
     let second = service
-        .list_users("", first.next_cursor.as_deref(), 1)
+        .list_users("", "", first.next_cursor.as_deref(), 1)
         .await
         .unwrap();
     assert_eq!(second.users.len(), 1);
     assert_ne!(first.users[0].id, second.users[0].id);
 
-    let found = service.list_users("ALICE", None, 0).await.unwrap();
+    let found = service.list_users("ALICE", "", None, 0).await.unwrap();
     assert_eq!(found.users.len(), 1);
     assert_eq!(found.users[0].email, "alice@example.com");
 
-    let bad_cursor = service.list_users("", Some("nope"), 20).await.unwrap_err();
+    let bad_cursor = service
+        .list_users("", "", Some("nope"), 20)
+        .await
+        .unwrap_err();
     assert_eq!(bad_cursor.status(), 422);
     assert!(bad_cursor.fields().unwrap().contains_key("cursor"));
 
-    let bad_limit = service.list_users("", None, 101).await.unwrap_err();
+    let bad_limit = service.list_users("", "", None, 101).await.unwrap_err();
     assert_eq!(bad_limit.status(), 422);
     assert!(bad_limit.fields().unwrap().contains_key("limit"));
 
@@ -1118,9 +1133,7 @@ async fn admin_rpcs_require_current_admin_role() {
         "auth",
     );
     let list = || payments_shared::proto::generated::auth::v1::ListUsersRequest {
-        query: String::new(),
-        cursor: String::new(),
-        limit: 0,
+        ..Default::default()
     };
 
     let denied = client
@@ -1158,6 +1171,30 @@ async fn admin_rpcs_require_current_admin_role() {
         .await
         .unwrap();
     assert_eq!(updated.user.unwrap().roles, ["reviewer"]);
+    let reviewer_only = client
+        .list_users(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListUsersRequest {
+                role: "reviewer".to_owned(),
+                ..list()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(reviewer_only.users.len(), 1);
+    assert_eq!(reviewer_only.users[0].id, target.id.to_string());
+    let bad_role = client
+        .list_users(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListUsersRequest {
+                role: "ops".to_owned(),
+                ..list()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_role.code, 422);
+    assert!(bad_role.detail.contains("role"), "{}", bad_role.detail);
 
     let audit_req = payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
         ..Default::default()

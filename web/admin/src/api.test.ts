@@ -69,7 +69,7 @@ describe('admin api client', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await listUsers('');
+    const result = await listUsers();
     expect(result.users).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/session/refresh')).toHaveLength(1);
@@ -97,7 +97,7 @@ describe('admin api client', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const results = await Promise.allSettled([listReviews(''), listUsers('')]);
+    const results = await Promise.allSettled([listReviews(''), listUsers()]);
     expect(results[0].status).toBe('fulfilled');
     expect(results[1].status).toBe('fulfilled');
     expect(refreshCalls).toBe(1);
@@ -193,6 +193,16 @@ describe('admin api client', () => {
 
     await listTransfers();
     expect(fetchMock.mock.calls[1][0]).toBe('/api/transfers');
+  });
+
+  it('requests users with role filters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(reply(200, { users: [], next_cursor: '' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listUsers({ query: 'bob', role: 'reviewer', cursor: 'next', limit: 5 });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/users?query=bob&cursor=next&role=reviewer&limit=5',
+    );
   });
 });
 

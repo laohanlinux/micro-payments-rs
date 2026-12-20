@@ -210,6 +210,22 @@ export default function Reviews() {
           onClose={() => setSelection(null)}
         >
           <p className="muted">转账 {selection.item.id}</p>
+          <dl className="detail-grid">
+            <dt>金额</dt>
+            <dd>{formatAmount(selection.item.amount, selection.item.currency)}</dd>
+            <dt>用户 ID</dt>
+            <dd>{selection.item.user_id}</dd>
+            <dt>转出钱包</dt>
+            <dd>{selection.item.from_wallet_id}</dd>
+            <dt>转入钱包</dt>
+            <dd>{selection.item.to_wallet_id}</dd>
+            <dt>风险原因</dt>
+            <dd>
+              {selection.item.risk_reasons.length > 0
+                ? selection.item.risk_reasons.join('、')
+                : '—'}
+            </dd>
+          </dl>
           <label htmlFor="review-note">审核原因</label>
           <textarea
             id="review-note"
