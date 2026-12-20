@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/format.dart';
 import '../../core/localization/app_strings.dart';
+import '../../theme.dart';
 import 'demo_accounts.dart';
 
 class TransferAccountList extends StatelessWidget {
@@ -22,7 +23,6 @@ class TransferAccountList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -31,31 +31,44 @@ class TransferAccountList extends StatelessWidget {
             Expanded(
               child: Text(
                 title ?? context.tr('账号列表', 'Accounts'),
-                style:
-                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              context.tr(
-                  '${accounts.length} 个账号', '${accounts.length} accounts'),
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: FocusColors.canvas,
+                borderRadius: BorderRadius.circular(FocusRadii.pill),
+                border: Border.all(color: FocusColors.line),
+              ),
+              child: Text(
+                context.tr(
+                    '${accounts.length} 个账号', '${accounts.length} accounts'),
+                style: const TextStyle(
+                  fontFamily: kFocusFontFamily,
+                  fontFamilyFallback: kFocusFontFallback,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: FocusColors.inkMuted,
+                ),
+              ),
             ),
           ],
         ),
         if ((subtitle ?? '').isNotEmpty) ...[
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
           Text(
             subtitle ??
                 context.tr('点击账号快速填入收款钱包',
                     'Tap an account to fill the recipient wallet'),
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         for (final account in accounts)
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.only(bottom: 6),
             child: TransferAccountTile(
               account: account,
               selected: selectedWalletId == account.walletId,
@@ -81,95 +94,116 @@ class TransferAccountTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final visual = CurrencyVisual.of(account.currency);
     final initial =
         account.name.isEmpty ? '?' : account.name.substring(0, 1).toUpperCase();
-    return Material(
-      color: selected ? scheme.primary.withAlpha(14) : const Color(0xFFF8FAFC),
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        key: Key('transfer-account-${account.walletId}'),
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: selected ? scheme.primary : const Color(0xFFE2E8F0),
-            ),
-          ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: scheme.primary.withAlpha(20),
-                child: Text(
-                  initial,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.primary,
+    final radius = BorderRadius.circular(22);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: selected ? FocusColors.skyWash : FocusColors.canvas,
+        borderRadius: radius,
+        border: Border.all(
+          color:
+              selected ? FocusColors.skyDeep.withAlpha(90) : FocusColors.line,
+        ),
+        boxShadow: FocusShadows.subtle,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: Key('transfer-account-${account.walletId}'),
+          onTap: onTap,
+          borderRadius: radius,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: visual.wash,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: visual.ink.withAlpha(40)),
+                  ),
+                  child: Text(
+                    initial,
+                    style: TextStyle(
+                      fontFamily: kFocusFontFamily,
+                      fontFamilyFallback: kFocusFontFallback,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: visual.ink,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            account.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              account.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: kFocusFontFamily,
+                                fontFamilyFallback: kFocusFontFallback,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: FocusColors.ink,
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.primary.withAlpha(16),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            account.currency,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.primary,
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: visual.wash,
+                              borderRadius:
+                                  BorderRadius.circular(FocusRadii.pill),
+                            ),
+                            child: Text(
+                              account.currency,
+                              style: TextStyle(
+                                fontFamily: kFocusFontFamily,
+                                fontFamilyFallback: kFocusFontFallback,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: visual.ink,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${account.email} · ${shortId(account.walletId)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.onSurfaceVariant,
+                        ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 2),
+                      Text(
+                        '${account.email} · ${shortId(account.walletId)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              if (selected)
-                Icon(Icons.check_circle, size: 20, color: scheme.primary)
-              else
-                Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
-            ],
+                const SizedBox(width: 6),
+                Icon(
+                  selected
+                      ? Icons.check_circle_rounded
+                      : Icons.chevron_right_rounded,
+                  size: 20,
+                  color:
+                      selected ? FocusColors.accentDeep : FocusColors.inkFaint,
+                ),
+              ],
+            ),
           ),
         ),
       ),

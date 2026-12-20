@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../theme.dart';
 import '../localization/app_strings.dart';
 import '../money.dart';
 
@@ -31,6 +32,13 @@ class AmountField extends StatelessWidget {
       enabled: enabled,
       autovalidateMode: AutovalidateMode.onUserInteraction,
       keyboardType: TextInputType.numberWithOptions(decimal: exponent > 0),
+      style: const TextStyle(
+        fontFamily: kFocusFontFamily,
+        fontFamilyFallback: kFocusFontFallback,
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        color: FocusColors.ink,
+      ),
       inputFormatters: [
         LengthLimitingTextInputFormatter(20),
         FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
@@ -38,7 +46,7 @@ class AmountField extends StatelessWidget {
       decoration: InputDecoration(
         labelText: label ?? context.tr('金额', 'Amount'),
         hintText: hint,
-        prefixIcon: const Icon(Icons.payments_outlined),
+        prefixIcon: const Icon(Icons.payments_rounded),
         suffixText: currency,
       ),
       validator: validator,

@@ -11,8 +11,10 @@ import '../../core/money.dart';
 import '../../core/widgets/amount_field.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
+import '../../theme.dart';
 import '../wallet/wallet_registry.dart';
 import 'fx_history_list.dart';
 import 'models.dart';
@@ -389,9 +391,21 @@ class _FxScreenState extends State<FxScreen> {
     return DropdownButtonFormField<String>(
       key: key,
       value: value,
-      isDense: false,
+      isDense: true,
       isExpanded: true,
-      decoration: InputDecoration(labelText: label),
+      iconSize: 20,
+      decoration: InputDecoration(
+        labelText: label,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        floatingLabelStyle: const TextStyle(
+          fontFamily: kFocusFontFamily,
+          fontFamilyFallback: kFocusFontFallback,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: FocusColors.inkMuted,
+        ),
+      ),
       items: [
         for (final currency in _dropdownCurrencies)
           DropdownMenuItem<String>(value: currency, child: Text(currency)),
@@ -407,7 +421,6 @@ class _FxScreenState extends State<FxScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final inputCurrency = _side == FxSide.sell ? _from : _to;
     final quote = _quote;
     final now = DateTime.now();
@@ -417,19 +430,20 @@ class _FxScreenState extends State<FxScreen> {
       appBar: AppBar(
         title: Text(context.tr('货币兑换', 'Currency exchange')),
         actions: [
-          IconButton(
+          SoftIconButton(
             tooltip: context.tr(
                 '刷新可用钱包与兑换历史', 'Refresh wallets and exchange history'),
             onPressed: () {
               _loadAvailableCurrencies();
               _loadHistory(showLoading: true);
             },
-            icon: const Icon(Icons.refresh),
+            icon: Icons.refresh_rounded,
           ),
+          const SizedBox(width: 20),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
         children: [
           AppCard(
             padding: const EdgeInsets.all(18),
@@ -438,30 +452,34 @@ class _FxScreenState extends State<FxScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    context.tr('可用钱包', 'Available wallets'),
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  if (_currenciesLoading)
-                    Row(
-                      children: [
-                        SizedBox(
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        context.tr('可用钱包', 'Available wallets'),
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      if (_currenciesLoading)
+                        const SizedBox(
                           width: 14,
                           height: 14,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: scheme.primary),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          context.tr('正在读取本机钱包…', 'Loading local wallets…'),
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    )
-                  else if (_availableCurrencies.length < 2) ...[
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      else
+                        for (final currency in _availableCurrencies)
+                          CurrencyPill(currency: currency),
+                    ],
+                  ),
+                  if (_currenciesLoading) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      context.tr('正在读取本机钱包…', 'Loading local wallets…'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ] else if (_availableCurrencies.length < 2) ...[
+                    const SizedBox(height: 8),
                     Text(
                       _availableCurrencies.isEmpty
                           ? context.tr('尚未在本机发现钱包。兑换前请先在「钱包」页开通卖出与买入币种的钱包。',
@@ -469,7 +487,13 @@ class _FxScreenState extends State<FxScreen> {
                           : context.tr('兑换需要两个不同币种的钱包，请再开通一个币种钱包。',
                               'Exchange needs two wallets in different currencies; open one more wallet.'),
                       style: const TextStyle(
-                          fontSize: 12, color: Color(0xFF92400E), height: 1.4),
+                        fontFamily: kFocusFontFamily,
+                        fontFamilyFallback: kFocusFontFallback,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1.45,
+                        color: FocusColors.amberDeep,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     SecondaryButton(
@@ -478,25 +502,8 @@ class _FxScreenState extends State<FxScreen> {
                       icon: Icons.account_balance_wallet_outlined,
                       onPressed: widget.onOpenWallets,
                     ),
-                  ] else
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final currency in _availableCurrencies)
-                          Chip(
-                            label: Text(currency),
-                            backgroundColor: scheme.primary.withAlpha(16),
-                            side: BorderSide.none,
-                            labelStyle: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.primary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  const SizedBox(height: 16),
+                  ],
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
@@ -519,11 +526,11 @@ class _FxScreenState extends State<FxScreen> {
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: IconButton(
+                        child: SoftIconButton(
                           key: const Key('fx-swap'),
                           tooltip: context.tr('交换币种', 'Swap currencies'),
                           onPressed: _interactive ? _swapCurrencies : null,
-                          icon: const Icon(Icons.swap_horiz),
+                          icon: Icons.swap_horiz_rounded,
                         ),
                       ),
                       Expanded(
@@ -546,9 +553,10 @@ class _FxScreenState extends State<FxScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   SegmentedButton<FxSide>(
                     key: const Key('fx-side'),
+                    showSelectedIcon: false,
                     segments: [
                       ButtonSegment<FxSide>(
                           value: FxSide.sell,
@@ -569,7 +577,7 @@ class _FxScreenState extends State<FxScreen> {
                             });
                           },
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
                   AmountField(
                     key: const Key('fx-amount'),
                     controller: _amountController,
@@ -587,10 +595,10 @@ class _FxScreenState extends State<FxScreen> {
                     },
                   ),
                   if (_error.isNotEmpty && quote == null) ...[
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     ErrorBanner(message: _error),
                   ],
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 14),
                   PrimaryButton(
                     key: const Key('fx-quote-submit'),
                     label: context.tr('获取报价', 'Get quote'),
@@ -616,31 +624,34 @@ class _FxScreenState extends State<FxScreen> {
                           context.tr('报价详情', 'Quote details'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w700),
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
                       const SizedBox(width: 8),
                       if (quote.isConverted)
-                        _Tag(
-                            text: context.tr('已完成', 'Completed'),
-                            color: const Color(0xFF15803D),
-                            background: const Color(0xFFE7F6EC))
+                        StampTag(
+                          text: context.tr('已完成', 'Completed'),
+                          foreground: FocusColors.greenDeep,
+                          background: FocusColors.greenWash,
+                        )
                       else if (expired)
-                        _Tag(
-                            text: context.tr('已过期', 'Expired'),
-                            color: const Color(0xFFB91C1C),
-                            background: const Color(0xFFFDECEC))
+                        StampTag(
+                          text: context.tr('已过期', 'Expired'),
+                          foreground: FocusColors.error,
+                          background: FocusColors.errorWash,
+                        )
                       else
-                        _Tag(
+                        StampTag(
                           text: context.tr('剩余 ${formatCountdown(remaining)}',
                               '${formatCountdown(remaining)} left'),
-                          color: const Color(0xFF2358E8),
-                          background: const Color(0xFFE8F1FF),
+                          foreground: FocusColors.skyDeep,
+                          background: FocusColors.skyWash,
                         ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
+                  const DashedDivider(height: 12),
+                  const SizedBox(height: 6),
                   _QuoteRow(
                       label: context.tr('卖出', 'Sell'),
                       value: formatMoney(quote.sell, showCurrencyCode: true)),
@@ -659,18 +670,20 @@ class _FxScreenState extends State<FxScreen> {
                     const SizedBox(height: 10),
                     ErrorBanner(message: _error),
                   ],
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   if (quote.isConverted)
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE7F6EC),
-                        borderRadius: BorderRadius.circular(12),
+                        color: FocusColors.greenWash,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                            color: FocusColors.greenDeep.withAlpha(40)),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.check_circle,
-                              color: Color(0xFF15803D), size: 20),
+                          const Icon(Icons.check_circle_rounded,
+                              color: FocusColors.greenDeep, size: 20),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -678,9 +691,11 @@ class _FxScreenState extends State<FxScreen> {
                                   '兑换成功 · 交易号 ${shortId(quote.transactionId!)}',
                                   'Exchange completed · Tx ${shortId(quote.transactionId!)}'),
                               style: const TextStyle(
+                                fontFamily: kFocusFontFamily,
+                                fontFamilyFallback: kFocusFontFallback,
                                 fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF15803D),
+                                fontWeight: FontWeight.w700,
+                                color: FocusColors.greenDeep,
                               ),
                             ),
                           ),
@@ -730,31 +745,6 @@ class _FxScreenState extends State<FxScreen> {
   }
 }
 
-class _Tag extends StatelessWidget {
-  const _Tag(
-      {required this.text, required this.color, required this.background});
-
-  final String text;
-  final Color color;
-  final Color background;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        text,
-        style:
-            TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700),
-      ),
-    );
-  }
-}
-
 class _QuoteRow extends StatelessWidget {
   const _QuoteRow({required this.label, required this.value});
 
@@ -763,7 +753,6 @@ class _QuoteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -773,14 +762,27 @@ class _QuoteRow extends StatelessWidget {
             width: 64,
             child: Text(
               label,
-              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              style: const TextStyle(
+                fontFamily: kFocusFontFamily,
+                fontFamilyFallback: kFocusFontFallback,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: FocusColors.inkMuted,
+              ),
             ),
           ),
           Expanded(
             child: Text(
               value,
               textAlign: TextAlign.right,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontFamily: kFocusFontFamily,
+                fontFamilyFallback: kFocusFontFallback,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: FocusColors.ink,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ],

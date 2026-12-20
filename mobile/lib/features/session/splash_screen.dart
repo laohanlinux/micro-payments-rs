@@ -1,44 +1,60 @@
 import 'package:flutter/material.dart';
 
 import '../../core/localization/app_strings.dart';
+import '../../core/widgets/focus_ornaments.dart';
+import '../../theme.dart';
 
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 76,
-              height: 76,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF2358E8), Color(0xFF5B8CFF)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const KeepsakeHero(compact: true),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const BrandMark(size: 36),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        context.tr('微付钱包', 'Micro Pay'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.headlineLarge,
+                      ),
+                    ),
+                  ],
                 ),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: const Icon(Icons.account_balance_wallet_rounded,
-                  color: Colors.white, size: 38),
+                const SizedBox(height: 8),
+                Text(
+                  context.tr(
+                    '把每一笔钱，收进一本小旅行手账',
+                    'A small travel journal for your money',
+                  ),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 24),
+                const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: FocusColors.accentDeep,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 20),
-            Text(context.tr('微付钱包', 'Micro Pay'),
-                style:
-                    const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(
-                  strokeWidth: 2.4, color: scheme.primary),
-            ),
-          ],
+          ),
         ),
       ),
     );

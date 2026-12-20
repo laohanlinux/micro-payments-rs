@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../theme.dart';
+
 class InfoNote extends StatelessWidget {
   const InfoNote({super.key, required this.message});
 
@@ -7,17 +9,26 @@ class InfoNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(Icons.info_outline, size: 16, color: scheme.onSurfaceVariant),
-        const SizedBox(width: 6),
+        const Padding(
+          padding: EdgeInsets.only(top: 1),
+          child: Icon(Icons.info_outline_rounded,
+              size: 16, color: FocusColors.inkFaint),
+        ),
+        const SizedBox(width: 7),
         Expanded(
           child: Text(
             message,
-            style: TextStyle(
-                fontSize: 12, height: 1.45, color: scheme.onSurfaceVariant),
+            style: const TextStyle(
+              fontFamily: kFocusFontFamily,
+              fontFamilyFallback: kFocusFontFallback,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              height: 1.5,
+              color: FocusColors.inkMuted,
+            ),
           ),
         ),
       ],

@@ -9,7 +9,9 @@ import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/empty_state.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/transfer_state_chip.dart';
+import '../../theme.dart';
 import 'account_list.dart';
 import 'create_transfer_screen.dart';
 import 'demo_accounts.dart';
@@ -145,37 +147,34 @@ class _TransferListScreenState extends State<TransferListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: Text(context.tr('转账', 'Transfers')),
         actions: [
-          IconButton(
+          SoftIconButton(
             tooltip: context.tr('刷新', 'Refresh'),
             onPressed: () => _load(showLoading: false),
-            icon: const Icon(Icons.refresh),
+            icon: Icons.refresh_rounded,
           ),
+          const SizedBox(width: 20),
         ],
       ),
       body: RefreshIndicator(
         onRefresh: () => _load(showLoading: false),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
           children: [
             AppCard(
               onTap: () => _openCreate(),
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withAlpha(20),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.send_rounded, color: scheme.primary),
+                  const IconBubble(
+                    icon: Icons.send_rounded,
+                    size: 48,
+                    background: FocusColors.accentWash,
+                    foreground: FocusColors.accentDeep,
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -184,24 +183,36 @@ class _TransferListScreenState extends State<TransferListScreen> {
                       children: [
                         Text(
                           context.tr('发起转账', 'New transfer'),
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w700),
+                          style: Theme.of(context).textTheme.titleLarge,
                         ),
-                        SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Text(
                           context.tr('同币种钱包互转，自动跟踪审核与入账状态',
                               'Same-currency transfers with live status'),
-                          style: const TextStyle(
-                              fontSize: 12, color: Color(0xFF64748B)),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ),
-                  Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: FocusColors.canvas,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: FocusColors.line),
+                    ),
+                    child: const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: FocusColors.inkSoft,
+                    ),
+                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
             TransferAccountList(
               accounts: demoTransferAccounts,
               onSelected: (account) => _openCreate(account: account),
@@ -227,26 +238,41 @@ class _TransferListScreenState extends State<TransferListScreen> {
               )
             else ...[
               Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 10),
+                padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
                 child: Row(
                   children: [
                     Expanded(
                       child: Text(
                         context.tr('我发起的转账', 'My transfers'),
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w700),
+                        style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
                     if (_hasActive) ...[
                       const SizedBox(width: 8),
-                      Icon(Icons.sync, size: 14, color: scheme.primary),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          context.tr('自动刷新中', 'Auto-refreshing'),
-                          textAlign: TextAlign.right,
-                          style: TextStyle(
-                              fontSize: 11, color: scheme.onSurfaceVariant),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: FocusColors.skyWash,
+                          borderRadius: BorderRadius.circular(FocusRadii.pill),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.sync_rounded,
+                                size: 13, color: FocusColors.skyDeep),
+                            const SizedBox(width: 5),
+                            Text(
+                              context.tr('自动刷新中', 'Auto-refreshing'),
+                              style: const TextStyle(
+                                fontFamily: kFocusFontFamily,
+                                fontFamilyFallback: kFocusFontFallback,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: FocusColors.skyDeep,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -266,7 +292,7 @@ class _TransferListScreenState extends State<TransferListScreen> {
                 context.tr('仅显示在本机发起的转账；完整资金流水请进入钱包查看。',
                     'Only transfers started on this device are shown; see wallets for full entries.'),
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
           ],
@@ -284,15 +310,21 @@ class _TransferTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final transfer = item.transfer;
     if (transfer == null) {
       return AppCard(
         onTap: onTap,
         padding: const EdgeInsets.all(16),
+        borderRadius: 24,
+        shadow: FocusShadows.subtle,
         child: Row(
           children: [
-            Icon(Icons.error_outline, color: scheme.error),
+            const IconBubble(
+              icon: Icons.error_outline_rounded,
+              size: 40,
+              background: FocusColors.errorWash,
+              foreground: FocusColors.error,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -301,8 +333,7 @@ class _TransferTile extends StatelessWidget {
                   Text(
                     context.tr('转账 ${shortId(item.id)}',
                         'Transfer ${shortId(item.id)}'),
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -310,66 +341,119 @@ class _TransferTile extends StatelessWidget {
                         ? context.tr('加载失败', 'Failed to load')
                         : context.tr('加载失败：${item.error}',
                             'Failed to load: ${item.error}'),
-                    style: TextStyle(fontSize: 12, color: scheme.error),
+                    style: const TextStyle(
+                      fontFamily: kFocusFontFamily,
+                      fontFamilyFallback: kFocusFontFallback,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: FocusColors.error,
+                    ),
                   ),
                 ],
               ),
             ),
-            Text(context.tr('重试', 'Retry'),
-                style:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 8),
+            Text(
+              context.tr('重试', 'Retry'),
+              style: const TextStyle(
+                fontFamily: kFocusFontFamily,
+                fontFamilyFallback: kFocusFontFallback,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: FocusColors.accentDeep,
+              ),
+            ),
           ],
         ),
       );
     }
+    final active = !transfer.state.isFinal;
     return AppCard(
       onTap: onTap,
       padding: const EdgeInsets.all(16),
-      child: Row(
+      borderRadius: 24,
+      shadow: FocusShadows.subtle,
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      formatMoney(transfer.money),
-                      style: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.w800),
-                    ),
-                    TransferStateChip(state: transfer.state),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${shortId(transfer.fromWalletId)} → ${shortId(transfer.toWalletId)}',
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  formatDateTime(transfer.createdAt),
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                ),
-                if (transfer.failureReason.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    context.tr('原因：${transfer.failureReason}',
-                        'Reason: ${transfer.failureReason}'),
-                    style:
-                        const TextStyle(fontSize: 11, color: Color(0xFFB91C1C)),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  formatMoney(transfer.money),
+                  style: const TextStyle(
+                    fontFamily: kFocusFontFamily,
+                    fontFamilyFallback: kFocusFontFallback,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: FocusColors.ink,
+                    fontFeatures: [FontFeature.tabularFigures()],
                   ),
-                ],
-              ],
-            ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TransferStateChip(state: transfer.state),
+            ],
           ),
-          Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+          const SizedBox(height: 8),
+          RouteLine(
+            height: 24,
+            color: FocusColors.lineStrong,
+            endColor: active ? FocusColors.accent : FocusColors.greenDeep,
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  shortId(transfer.fromWalletId),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(Icons.arrow_forward_rounded,
+                    size: 13, color: FocusColors.inkFaint),
+              ),
+              Expanded(
+                child: Text(
+                  shortId(transfer.toWalletId),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  formatDateTime(transfer.createdAt),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded,
+                  size: 18, color: FocusColors.inkFaint),
+            ],
+          ),
+          if (transfer.failureReason.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              context.tr('原因：${transfer.failureReason}',
+                  'Reason: ${transfer.failureReason}'),
+              style: const TextStyle(
+                fontFamily: kFocusFontFamily,
+                fontFamilyFallback: kFocusFontFallback,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: FocusColors.error,
+              ),
+            ),
+          ],
         ],
       ),
     );

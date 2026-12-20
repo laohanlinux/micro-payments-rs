@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 
 import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
-import '../../core/localization/app_strings.dart';
 import '../../core/format.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
+import '../../theme.dart';
 import 'models.dart';
 
 class StatementSheet extends StatefulWidget {
@@ -115,7 +117,6 @@ class _StatementSheetState extends State<StatementSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: EdgeInsets.fromLTRB(
           20, 12, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
@@ -126,11 +127,11 @@ class _StatementSheetState extends State<StatementSheet> {
           children: [
             Center(
               child: Container(
-                width: 40,
+                width: 44,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: scheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
+                  color: FocusColors.lineStrong,
+                  borderRadius: BorderRadius.circular(FocusRadii.pill),
                 ),
               ),
             ),
@@ -140,14 +141,13 @@ class _StatementSheetState extends State<StatementSheet> {
                 Expanded(
                   child: Text(
                     context.tr('导出账单', 'Export statement'),
-                    style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.headlineMedium,
                   ),
                 ),
-                IconButton(
+                SoftIconButton(
                   tooltip: context.tr('关闭', 'Close'),
                   onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
+                  icon: Icons.close_rounded,
                 ),
               ],
             ),
@@ -155,7 +155,7 @@ class _StatementSheetState extends State<StatementSheet> {
               context.tr(
                   '${widget.wallet.currency} 钱包 · ${shortId(widget.wallet.id)} · 账单区间最长 12 个月',
                   '${widget.wallet.currency} wallet · ${shortId(widget.wallet.id)} · up to 12 months'),
-              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 14),
             Wrap(
@@ -184,7 +184,10 @@ class _StatementSheetState extends State<StatementSheet> {
                   label: context.tr('重试', 'Retry'), onPressed: _fetch),
             ] else ...[
               AppCard(
-                padding: const EdgeInsets.all(14),
+                color: FocusColors.paper,
+                padding: const EdgeInsets.all(16),
+                borderRadius: 22,
+                shadow: FocusShadows.subtle,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -196,25 +199,26 @@ class _StatementSheetState extends State<StatementSheet> {
                                 '共 $_rowCount 笔流水', '$_rowCount entries'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 14, fontWeight: FontWeight.w700),
+                            style: Theme.of(context).textTheme.titleSmall,
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
                           context.tr('CSV 预览', 'CSV preview'),
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
+                    const DashedDivider(height: 12),
+                    const SizedBox(height: 8),
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF6F8FC),
-                        borderRadius: BorderRadius.circular(12),
+                        color: FocusColors.canvas,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: FocusColors.line),
                       ),
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -224,9 +228,10 @@ class _StatementSheetState extends State<StatementSheet> {
                                   '所选区间暂无流水', 'No entries in this range')
                               : _preview,
                           style: const TextStyle(
+                            fontFamily: 'monospace',
                             fontSize: 11,
                             height: 1.5,
-                            fontFamily: 'monospace',
+                            color: FocusColors.inkSoft,
                           ),
                         ),
                       ),
@@ -242,23 +247,27 @@ class _StatementSheetState extends State<StatementSheet> {
               const SizedBox(height: 16),
               PrimaryButton(
                 label: context.tr('复制 CSV', 'Copy CSV'),
-                icon: Icons.copy,
+                icon: Icons.copy_rounded,
                 onPressed: _rowCount == 0 ? null : _copyCsv,
               ),
               if (_copied) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.check_circle, size: 16, color: scheme.primary),
+                    const Icon(Icons.check_circle_rounded,
+                        size: 16, color: FocusColors.greenDeep),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
                         context.tr('CSV 已复制到剪贴板', 'CSV copied to clipboard'),
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.primary),
+                        style: const TextStyle(
+                          fontFamily: kFocusFontFamily,
+                          fontFamilyFallback: kFocusFontFallback,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: FocusColors.greenDeep,
+                        ),
                       ),
                     ),
                   ],

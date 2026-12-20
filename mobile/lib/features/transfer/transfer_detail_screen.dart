@@ -10,9 +10,11 @@ import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
 import '../../core/widgets/transfer_state_chip.dart';
+import '../../theme.dart';
 import 'models.dart';
 
 class TransferDetailScreen extends StatefulWidget {
@@ -111,24 +113,24 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final transfer = _transfer;
     return Scaffold(
       appBar: AppBar(
         title: Text(context.tr('转账详情', 'Transfer details')),
         actions: [
-          IconButton(
+          SoftIconButton(
             tooltip: context.tr('刷新', 'Refresh'),
             onPressed: _fetch,
-            icon: const Icon(Icons.refresh),
+            icon: Icons.refresh_rounded,
           ),
+          const SizedBox(width: 20),
         ],
       ),
       body: RefreshIndicator(
         onRefresh: _fetch,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
           children: [
             if (_loading)
               const Padding(
@@ -147,49 +149,110 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                   children: [
                     Row(
                       children: [
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: TransferStateChip(state: transfer.state),
-                          ),
+                        TransferStateChip(state: transfer.state),
+                        const Spacer(),
+                        IconBubble(
+                          icon: transfer.state.isFinal
+                              ? Icons.check_circle_rounded
+                              : Icons.autorenew_rounded,
+                          size: 36,
+                          background: transfer.state.isFinal
+                              ? FocusColors.greenWash
+                              : FocusColors.skyWash,
+                          foreground: transfer.state.isFinal
+                              ? FocusColors.greenDeep
+                              : FocusColors.skyDeep,
                         ),
-                        const SizedBox(width: 8),
-                        if (transfer.state.isFinal)
-                          Icon(Icons.check_circle_outline,
-                              color: scheme.primary)
-                        else
-                          Icon(Icons.autorenew,
-                              size: 20, color: scheme.primary),
                       ],
                     ),
                     const SizedBox(height: 18),
                     Text(
                       formatMoney(transfer.money),
                       style: const TextStyle(
-                        fontSize: 34,
+                        fontFamily: kFocusFontFamily,
+                        fontFamilyFallback: kFocusFontFallback,
+                        fontSize: 36,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
+                        height: 1.1,
+                        letterSpacing: -0.7,
+                        color: FocusColors.ink,
+                        fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
                       transfer.state.description,
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.45,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     if (!transfer.state.isFinal) ...[
                       const SizedBox(height: 12),
-                      Text(
-                        context.tr('状态每 4 秒自动刷新，也可下拉刷新',
-                            'Refreshes every 4 seconds; pull to refresh too'),
-                        style: TextStyle(
-                            fontSize: 11, color: scheme.onSurfaceVariant),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: FocusColors.skyWash,
+                          borderRadius: BorderRadius.circular(FocusRadii.pill),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.sync_rounded,
+                                size: 14, color: FocusColors.skyDeep),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                context.tr('状态每 4 秒自动刷新，也可下拉刷新',
+                                    'Refreshes every 4 seconds; pull to refresh too'),
+                                style: const TextStyle(
+                                  fontFamily: kFocusFontFamily,
+                                  fontFamilyFallback: kFocusFontFallback,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: FocusColors.skyDeep,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
+                    const SizedBox(height: 16),
+                    const DashedDivider(height: 12),
+                    const SizedBox(height: 8),
+                    RouteLine(
+                      height: 26,
+                      color: FocusColors.lineStrong,
+                      endColor: transfer.state.isFinal
+                          ? FocusColors.greenDeep
+                          : FocusColors.accent,
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            shortId(transfer.fromWalletId),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 8),
+                          child: Icon(Icons.arrow_forward_rounded,
+                              size: 13, color: FocusColors.inkFaint),
+                        ),
+                        Expanded(
+                          child: Text(
+                            shortId(transfer.toWalletId),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -202,33 +265,39 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFDECEC),
-                    borderRadius: BorderRadius.circular(16),
+                    color: FocusColors.errorWash,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: FocusColors.error.withAlpha(45)),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.error_outline,
-                          color: Color(0xFFB91C1C), size: 20),
-                      const SizedBox(width: 8),
+                      const Icon(Icons.error_outline_rounded,
+                          color: FocusColors.error, size: 20),
+                      const SizedBox(width: 9),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               context.tr('失败原因', 'Failure reason'),
-                              style: TextStyle(
+                              style: const TextStyle(
+                                fontFamily: kFocusFontFamily,
+                                fontFamilyFallback: kFocusFontFallback,
                                 fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFFB91C1C),
+                                fontWeight: FontWeight.w800,
+                                color: FocusColors.error,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               transfer.failureReason,
                               style: const TextStyle(
+                                fontFamily: kFocusFontFamily,
+                                fontFamilyFallback: kFocusFontFallback,
                                 fontSize: 12,
-                                color: Color(0xFFB91C1C),
+                                fontWeight: FontWeight.w600,
+                                color: FocusColors.error,
                                 height: 1.4,
                               ),
                             ),
@@ -251,7 +320,7 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                       onCopy: () =>
                           _copy(transfer.id, context.tr('转账编号', 'Transfer ID')),
                     ),
-                    const Divider(height: 1, color: Color(0xFFEDF0F6)),
+                    const Divider(height: 1),
                     _DetailRow(
                       label: context.tr('付款钱包', 'Payer wallet'),
                       value: shortId(transfer.fromWalletId),
@@ -263,7 +332,7 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                             context.tr('付款钱包 ID', 'Payer wallet ID')),
                       ),
                     ),
-                    const Divider(height: 1, color: Color(0xFFEDF0F6)),
+                    const Divider(height: 1),
                     _DetailRow(
                       label: context.tr('收款钱包', 'Recipient wallet'),
                       value: shortId(transfer.toWalletId),
@@ -275,11 +344,11 @@ class _TransferDetailScreenState extends State<TransferDetailScreen> {
                             context.tr('收款钱包 ID', 'Recipient wallet ID')),
                       ),
                     ),
-                    const Divider(height: 1, color: Color(0xFFEDF0F6)),
+                    const Divider(height: 1),
                     _DetailRow(
                         label: context.tr('创建时间', 'Created'),
                         value: formatDateTime(transfer.createdAt)),
-                    const Divider(height: 1, color: Color(0xFFEDF0F6)),
+                    const Divider(height: 1),
                     _DetailRow(
                         label: context.tr('更新时间', 'Updated'),
                         value: formatDateTime(transfer.updatedAt)),
@@ -311,16 +380,21 @@ class _DetailRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
         children: [
           SizedBox(
-            width: 76,
+            width: 78,
             child: Text(
               label,
-              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              style: const TextStyle(
+                fontFamily: kFocusFontFamily,
+                fontFamilyFallback: kFocusFontFallback,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: FocusColors.inkMuted,
+              ),
             ),
           ),
           Expanded(
@@ -328,7 +402,13 @@ class _DetailRow extends StatelessWidget {
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontFamily: kFocusFontFamily,
+                fontFamilyFallback: kFocusFontFallback,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: FocusColors.ink,
+              ),
             ),
           ),
           if (trailing != null)

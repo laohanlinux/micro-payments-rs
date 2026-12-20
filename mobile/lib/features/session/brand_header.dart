@@ -1,48 +1,46 @@
 import 'package:flutter/material.dart';
 
 import '../../core/localization/app_strings.dart';
+import '../../core/widgets/focus_ornaments.dart';
 
 class BrandHeader extends StatelessWidget {
-  const BrandHeader({super.key, required this.subtitle});
+  const BrandHeader({
+    super.key,
+    required this.subtitle,
+    this.compact = false,
+  });
 
   final String subtitle;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final shortViewport = MediaQuery.sizeOf(context).height < 720;
+    final useCompact = compact || shortViewport;
     return Column(
       children: [
-        Container(
-          width: 76,
-          height: 76,
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF2358E8), Color(0xFF5B8CFF)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: const [
-              BoxShadow(
-                  color: Color(0x332358E8),
-                  blurRadius: 24,
-                  offset: Offset(0, 10)),
-            ],
-          ),
-          child: const Icon(Icons.account_balance_wallet_rounded,
-              color: Colors.white, size: 38),
-        ),
-        const SizedBox(height: 18),
-        Text(
-          context.tr('微付钱包', 'Micro Pay'),
-          style: const TextStyle(
-              fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5),
-        ),
+        KeepsakeHero(compact: useCompact),
         const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const BrandMark(size: 34),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                context.tr('微付钱包', 'Micro Pay'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.headlineLarge,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Text(
           subtitle,
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+          style: Theme.of(context).textTheme.bodyMedium,
         ),
       ],
     );

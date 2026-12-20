@@ -5,8 +5,10 @@ import '../../core/api/api_exception.dart';
 import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
+import '../../theme.dart';
 
 class CreateWalletSheet extends StatefulWidget {
   const CreateWalletSheet({super.key});
@@ -50,7 +52,6 @@ class _CreateWalletSheetState extends State<CreateWalletSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: EdgeInsets.fromLTRB(
           20, 12, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
@@ -59,38 +60,28 @@ class _CreateWalletSheetState extends State<CreateWalletSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: scheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
+            const Center(child: _SheetHandle()),
             const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
                   child: Text(
                     context.tr('开通钱包', 'Open wallet'),
-                    style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.headlineMedium,
                   ),
                 ),
-                IconButton(
+                SoftIconButton(
                   tooltip: context.tr('关闭', 'Close'),
                   onPressed:
                       _submitting ? null : () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
+                  icon: Icons.close_rounded,
                 ),
               ],
             ),
             Text(
               context.tr('选择币种，每个币种最多开通一个钱包。',
                   'Choose a currency. One wallet per currency.'),
-              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 16),
             Wrap(
@@ -188,7 +179,6 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: EdgeInsets.fromLTRB(
           20, 12, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
@@ -199,38 +189,28 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: scheme.outlineVariant,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
+              const Center(child: _SheetHandle()),
               const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
                     child: Text(
                       context.tr('关联已有钱包', 'Link existing wallet'),
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.headlineMedium,
                     ),
                   ),
-                  IconButton(
+                  SoftIconButton(
                     tooltip: context.tr('关闭', 'Close'),
                     onPressed:
                         _submitting ? null : () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close),
+                    icon: Icons.close_rounded,
                   ),
                 ],
               ),
               Text(
                 context.tr('输入在另一台设备创建的钱包 ID，服务端会校验归属。',
                     'Enter a wallet ID created on another device; ownership is verified by the server.'),
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),
               TextFormField(
@@ -242,7 +222,7 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
                 decoration: InputDecoration(
                   labelText: context.tr('钱包 ID', 'Wallet ID'),
                   hintText: '0192f0e0-7b3a-7c4d-9e11-2a3b4c5d6e7f',
-                  prefixIcon: const Icon(Icons.link),
+                  prefixIcon: const Icon(Icons.link_rounded),
                 ),
                 validator: (value) => (value == null || value.trim().isEmpty)
                     ? context.tr('请输入钱包 ID', 'Enter a wallet ID')
@@ -267,6 +247,22 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SheetHandle extends StatelessWidget {
+  const _SheetHandle();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 44,
+      height: 4,
+      decoration: BoxDecoration(
+        color: FocusColors.lineStrong,
+        borderRadius: BorderRadius.circular(FocusRadii.pill),
       ),
     );
   }
