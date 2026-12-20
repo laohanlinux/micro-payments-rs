@@ -379,6 +379,7 @@ class _FxScreenState extends State<FxScreen> {
     return DropdownButtonFormField<String>(
       key: key,
       value: value,
+      isDense: false,
       isExpanded: true,
       decoration: InputDecoration(labelText: label),
       items: [
