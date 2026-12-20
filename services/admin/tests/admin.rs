@@ -177,6 +177,13 @@ struct FakeUser {
     roles: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AuditFilterCall {
+    action: String,
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
 struct FakeAuth {
     signer: TestSigner,
     users: Mutex<Vec<FakeUser>>,
@@ -188,6 +195,7 @@ struct FakeAuth {
     list_seen: Mutex<Vec<(String, String, String, i32)>>,
     set_seen: Mutex<Vec<(String, String, Vec<String>)>>,
     audit_seen: Mutex<Vec<(String, String, String, i32)>>,
+    audit_filters_seen: Mutex<Vec<AuditFilterCall>>,
 }
 
 impl FakeAuth {
@@ -203,6 +211,7 @@ impl FakeAuth {
             list_seen: Mutex::new(Vec::new()),
             set_seen: Mutex::new(Vec::new()),
             audit_seen: Mutex::new(Vec::new()),
+            audit_filters_seen: Mutex::new(Vec::new()),
         }
     }
 
@@ -477,6 +486,14 @@ impl AuthServiceService for FakeAuth {
             request.cursor.clone(),
             request.limit,
         ));
+        self.audit_filters_seen
+            .lock()
+            .unwrap()
+            .push(AuditFilterCall {
+                action: request.action.clone(),
+                from: request.from.map(|value| value.seconds),
+                to: request.to.map(|value| value.seconds),
+            });
         if request.query == "forbidden" {
             return Err(auth_error(
                 AppError::forbidden().detail("only an admin may do this"),
@@ -510,6 +527,7 @@ struct FakeTransfer {
     action_seen: Mutex<Vec<(String, String, String, String)>>,
     detail_seen: Mutex<Vec<(String, String)>>,
     audit_seen: Mutex<Vec<(String, String, String, i32)>>,
+    audit_filters_seen: Mutex<Vec<AuditFilterCall>>,
     history_seen: Mutex<Vec<TransferHistoryCall>>,
 }
 
@@ -778,6 +796,14 @@ impl TransferServiceService for FakeTransfer {
             request.cursor.clone(),
             request.limit,
         ));
+        self.audit_filters_seen
+            .lock()
+            .unwrap()
+            .push(AuditFilterCall {
+                action: request.action.clone(),
+                from: request.from.map(|value| value.seconds),
+                to: request.to.map(|value| value.seconds),
+            });
         if request.query == "forbidden" {
             return Err(transfer_error(
                 AppError::forbidden().detail("only an admin may do this"),
@@ -1950,4 +1976,72 @@ async fn transfer_history_requires_reviewer_and_forwards_filters() {
     .await;
     assert_eq!(bad_user.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(json_body(bad_user).await["error"]["fields"]["user_id"].is_string());
+}
+
+#[tokio::test]
+async fn audit_log_forwards_action_and_time_filters() {
+    let h = harness(10, false).await;
+    let admin = login(&h.router, "admin@example.com").await;
+
+    let response = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/audit?source=transfer&action=transfer.approve&from=2023-11-14T22:13:20Z&to=2023-11-14T22:16:40Z",
+            &admin,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    {
+        let seen = h.fake_transfer.audit_filters_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            AuditFilterCall {
+                action: "transfer.approve".to_owned(),
+                from: Some(1_700_000_000),
+                to: Some(1_700_000_200),
+            }
+        );
+    }
+
+    let auth_response = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/audit?source=auth&action=user.roles.set&from=2023-11-14T22:13:20Z&to=2023-11-14T22:16:40Z",
+            &admin,
+        ),
+    )
+    .await;
+    assert_eq!(auth_response.status(), StatusCode::OK);
+    {
+        let seen = h.fake.audit_filters_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            AuditFilterCall {
+                action: "user.roles.set".to_owned(),
+                from: Some(1_700_000_000),
+                to: Some(1_700_000_200),
+            }
+        );
+    }
+
+    let bad_from = send(
+        &h.router,
+        authed(Method::GET, "/api/audit?from=not-a-time", &admin),
+    )
+    .await;
+    assert_eq!(bad_from.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(bad_from).await;
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(body["error"]["fields"]["from"].is_string());
+
+    let bad_to = send(
+        &h.router,
+        authed(Method::GET, "/api/audit?to=2023-11-14", &admin),
+    )
+    .await;
+    assert_eq!(bad_to.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json_body(bad_to).await["error"]["fields"]["to"].is_string());
 }

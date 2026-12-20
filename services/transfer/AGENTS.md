@@ -37,8 +37,9 @@ cursor. `ListTransfers` returns history newest first, optionally filtered by
 state and user ID, with the same risk context and cursor format.
 `GetReviewTransferDetail` returns a transfer with its latest review context,
 risk decisions oldest first, and saga steps. `ListAuditLog` returns audit
-entries newest first with an opaque keyset cursor and a case-insensitive match
-on actor, action, or target; `transfer_app` has read-only select access with
+entries newest first with an opaque keyset cursor, a case-insensitive match on
+actor, action, or target, an exact `action` filter, and optional inclusive
+`from`/`to` timestamps; `transfer_app` has read-only select access with
 rows remaining append-only.
 
 ## Structure

@@ -128,7 +128,7 @@ flowchart LR
 - 转账审核：`reviewer` 通过 `GET /api/reviews` 获取 `in_review` 队列（最早等待优先、带最近风险原因），`GET /api/reviews/{id}` 查看转账详情、风险决策历史与 saga 步骤，用 `ApproveTransfer` / `RejectTransfer` 提交必填原因；审核事务继续写 `risk_decisions` 和 `audit_log`。
 - 转账历史：`reviewer` 通过 `GET /api/transfers?state=&user_id=&cursor=&limit=` 按状态和用户 ID 筛选全部转账，按创建时间倒序分页，并复用详情接口查看风险决策与执行步骤。
 - 用户角色：`admin` 通过 `GET /api/users` 搜索/分页用户，`PUT /api/users/{id}/roles` 替换角色。`auth` 校验角色集合、禁止自改、在事务内 `FOR UPDATE` 更新并写入 `audit_log`（前后角色、操作者、请求上下文）。
-- 审计日志：`admin` 通过 `GET /api/audit?source=auth|transfer` 分页读取两个服务的 `audit_log`（最新在前，可按操作者/动作/目标子串搜索）。两个服务仅授予各自应用角色只读 `SELECT` 权限，审计行仍只追加。
+- 审计日志：`admin` 通过 `GET /api/audit?source=auth|transfer` 分页读取两个服务的 `audit_log`（最新在前，可按操作者/动作/目标子串搜索，并按动作精确筛选及 `from`/`to` 时间范围过滤）。两个服务仅授予各自应用角色只读 `SELECT` 权限，审计行仍只追加。
 - 首个管理员通过 `auth --set-roles <email> admin` 引导；该命令只要求 `AUTH_DATABASE_URL`，不启动服务。
 
 ### 事件与 Outbox

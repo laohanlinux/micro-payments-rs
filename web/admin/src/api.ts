@@ -261,15 +261,22 @@ export function setUserRoles(id: string, roles: string[]): Promise<{ user: Admin
   });
 }
 
-export function listAudit(
-  source: AuditSource,
-  query = '',
-  cursor = '',
-  limit?: number,
-): Promise<AuditList> {
+export interface AuditQuery {
+  query?: string;
+  cursor?: string;
+  limit?: number;
+  action?: string;
+  from?: string;
+  to?: string;
+}
+
+export function listAudit(source: AuditSource, options: AuditQuery = {}): Promise<AuditList> {
   const params = new URLSearchParams({ source });
-  if (query) params.set('query', query);
-  if (cursor) params.set('cursor', cursor);
-  if (limit !== undefined) params.set('limit', String(limit));
+  if (options.query) params.set('query', options.query);
+  if (options.action) params.set('action', options.action);
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
   return request(`/api/audit?${params.toString()}`);
 }

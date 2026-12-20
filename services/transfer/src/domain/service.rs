@@ -323,14 +323,25 @@ impl Service {
     /// Lists recorded sensitive actions, newest first, with an opaque keyset cursor.
     pub async fn list_audit(
         &self,
-        query: &str,
+        filter: audit::Filter,
         cursor: Option<&str>,
         limit: i64,
     ) -> Result<audit::Page, AppError> {
-        let query = query.trim();
+        let query = filter.query.trim().to_owned();
+        let action = filter.action.trim().to_owned();
+        let from = filter.from;
+        let to = filter.to;
         let mut validation = Validation::new();
         if query.chars().count() > 254 {
             validation.add("query", "must be at most 254 characters");
+        }
+        if action.chars().count() > 128 {
+            validation.add("action", "must be at most 128 characters");
+        }
+        if let (Some(from), Some(to)) = (from, to)
+            && from > to
+        {
+            validation.add("to", "must be at or after from");
         }
         if let Some(error) = validation.finish() {
             return Err(error);
@@ -340,7 +351,13 @@ impl Service {
             Some(value) => Some(audit::decode(value)?),
             None => None,
         };
-        let mut rows = self.store.list_audit(query, after, limit + 1).await?;
+        let filter = audit::Filter {
+            query,
+            action,
+            from,
+            to,
+        };
+        let mut rows = self.store.list_audit(&filter, after, limit + 1).await?;
         let has_more = rows.len() as i64 > limit;
         if has_more {
             rows.truncate(limit as usize);

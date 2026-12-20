@@ -635,11 +635,11 @@ sequenceDiagram
     T-->>A: ReviewTransferDetail
     A-->>B: 200 {transfer, risk_decisions, steps}
 
-    B->>A: GET /api/audit?source=auth|transfer&query=&cursor=&limit=
+    B->>A: GET /api/audit?source=auth|transfer&query=&action=&from=&to=&cursor=&limit=
     A->>A: 校验会话与 admin 角色
     alt source=auth
         A->>AU: ListAuditLog(admin mTLS + bearer token)
-        AU->>DB: 查调用者当前 admin 角色，按 (at, id) 倒序分页
+        AU->>DB: 查调用者当前 admin 角色，按 query/action/时间范围过滤，(at, id) 倒序分页
     else source=transfer
         A->>T: ListAuditLog(admin mTLS + bearer token)
         T->>T: 校验 JWT admin 角色

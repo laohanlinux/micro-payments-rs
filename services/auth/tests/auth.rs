@@ -820,7 +820,12 @@ async fn admin_role_management_lists_updates_and_audits() {
     assert_eq!(updated.id, alice.id);
     assert_eq!(updated.roles, ["admin", "reviewer"]);
 
-    let audit = service.list_audit("", None, 0).await.unwrap();
+    use auth::domain::audit::Filter;
+
+    let audit = service
+        .list_audit(Filter::default(), None, 0)
+        .await
+        .unwrap();
     assert!(audit.entries.len() >= 2);
     assert_eq!(audit.entries[0].action, "user.roles.set");
     assert_eq!(audit.entries[0].actor, admin.id.to_string());
@@ -828,22 +833,105 @@ async fn admin_role_management_lists_updates_and_audits() {
         audit.entries[0].details["after"],
         serde_json::json!(["admin", "reviewer"])
     );
-    let filtered = service.list_audit("CLI", None, 0).await.unwrap();
+    let filtered = service
+        .list_audit(
+            Filter {
+                query: "CLI".to_owned(),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
     assert_eq!(filtered.entries.len(), 1);
     assert_eq!(filtered.entries[0].actor, "cli");
-    let first_audit = service.list_audit("", None, 1).await.unwrap();
+    let by_action = service
+        .list_audit(
+            Filter {
+                action: "user.roles.set".to_owned(),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(by_action.entries.len() >= 2);
+    let other_action = service
+        .list_audit(
+            Filter {
+                action: "transfer.approve".to_owned(),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(other_action.entries.is_empty());
+    let at = audit.entries[0].at;
+    let in_range = service
+        .list_audit(
+            Filter {
+                from: Some(at - TimeDelta::hours(1)),
+                to: Some(at + TimeDelta::hours(1)),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(!in_range.entries.is_empty());
+    let future = service
+        .list_audit(
+            Filter {
+                from: Some(at + TimeDelta::hours(1)),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert!(future.entries.is_empty());
+    let bad_range = service
+        .list_audit(
+            Filter {
+                from: Some(at + TimeDelta::hours(1)),
+                to: Some(at),
+                ..Default::default()
+            },
+            None,
+            0,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_range.status(), 422);
+    assert!(bad_range.fields().unwrap().contains_key("to"));
+    let first_audit = service
+        .list_audit(Filter::default(), None, 1)
+        .await
+        .unwrap();
     assert_eq!(first_audit.entries.len(), 1);
     assert!(first_audit.next_cursor.is_some());
     let second_audit = service
-        .list_audit("", first_audit.next_cursor.as_deref(), 1)
+        .list_audit(Filter::default(), first_audit.next_cursor.as_deref(), 1)
         .await
         .unwrap();
     assert_eq!(second_audit.entries.len(), 1);
     assert_ne!(first_audit.entries[0].id, second_audit.entries[0].id);
-    let bad_audit_cursor = service.list_audit("", Some("nope"), 20).await.unwrap_err();
+    let bad_audit_cursor = service
+        .list_audit(Filter::default(), Some("nope"), 20)
+        .await
+        .unwrap_err();
     assert_eq!(bad_audit_cursor.status(), 422);
     assert!(bad_audit_cursor.fields().unwrap().contains_key("cursor"));
-    let bad_audit_limit = service.list_audit("", None, 101).await.unwrap_err();
+    let bad_audit_limit = service
+        .list_audit(Filter::default(), None, 101)
+        .await
+        .unwrap_err();
     assert_eq!(bad_audit_limit.status(), 422);
     assert!(bad_audit_limit.fields().unwrap().contains_key("limit"));
 
@@ -1072,9 +1160,7 @@ async fn admin_rpcs_require_current_admin_role() {
     assert_eq!(updated.user.unwrap().roles, ["reviewer"]);
 
     let audit_req = payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
-        query: String::new(),
-        cursor: String::new(),
-        limit: 0,
+        ..Default::default()
     };
     let audit_denied = client
         .list_audit_log(&bearer_ctx(&target_tokens.access), &audit_req)
@@ -1090,6 +1176,28 @@ async fn admin_rpcs_require_current_admin_role() {
     assert_eq!(audit.entries[0].actor, admin.id.to_string());
     let audit_details: serde_json::Value = serde_json::from_str(&audit.entries[0].details).unwrap();
     assert_eq!(audit_details["after"], serde_json::json!(["reviewer"]));
+    let filtered_audit = client
+        .list_audit_log(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
+                action: "user.roles.set".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!filtered_audit.entries.is_empty());
+    let empty_audit = client
+        .list_audit_log(
+            &bearer_ctx(&admin_tokens.access),
+            &payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
+                action: "transfer.approve".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(empty_audit.entries.is_empty());
 
     service
         .set_roles_by_email("admin@example.com", &[])

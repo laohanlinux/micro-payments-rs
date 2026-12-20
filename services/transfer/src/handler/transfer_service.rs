@@ -135,6 +135,14 @@ fn audit_entry_pb(entry: audit::Entry) -> Result<pb::AuditLogEntry, rust_micro::
     })
 }
 
+fn datetime_from_pb(
+    value: Option<prost_types::Timestamp>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let value = value?;
+    let nanos = u32::try_from(value.nanos).ok()?;
+    chrono::DateTime::from_timestamp(value.seconds, nanos)
+}
+
 impl TransferServiceHandler {
     async fn review(
         &self,
@@ -361,10 +369,40 @@ impl TransferServiceService for TransferServiceHandler {
         scoped(&ctx, "/transfer.v1.TransferService/ListAuditLog", async {
             let user = caller(&ctx, &self.verifier)?;
             require_admin(&user)?;
+            let mut validation = Validation::new();
+            let from = match request.from {
+                Some(value) => match datetime_from_pb(Some(value)) {
+                    Some(time) => Some(time),
+                    None => {
+                        validation.add("from", "must be a valid timestamp");
+                        None
+                    }
+                },
+                None => None,
+            };
+            let to = match request.to {
+                Some(value) => match datetime_from_pb(Some(value)) {
+                    Some(time) => Some(time),
+                    None => {
+                        validation.add("to", "must be a valid timestamp");
+                        None
+                    }
+                },
+                None => None,
+            };
+            if let Some(error) = validation.finish() {
+                return Err(micro(error));
+            }
             let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+            let filter = audit::Filter {
+                query: request.query,
+                action: request.action,
+                from,
+                to,
+            };
             let page = self
                 .service
-                .list_audit(&request.query, cursor, i64::from(request.limit))
+                .list_audit(filter, cursor, i64::from(request.limit))
                 .await
                 .map_err(micro)?;
             let entries = page

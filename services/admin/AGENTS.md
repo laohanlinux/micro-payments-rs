@@ -60,8 +60,10 @@ IPs.
   role and proxies transfer history newest first with optional state and user
   filters.
 - `GET /api/users` and `PUT /api/users/{id}/roles` require the `admin` role.
-- `GET /api/audit?source=auth|transfer&query=&cursor=&limit=` requires the
-  `admin` role and proxies newest-first audit entries from the chosen service.
+- `GET /api/audit?source=auth|transfer&query=&action=&from=&to=&cursor=&limit=`
+  requires the `admin` role and proxies newest-first audit entries from the
+  chosen service. `action` is an exact match; `from` and `to` are inclusive
+  RFC3339 timestamps.
 - Cookies: `admin_access` (`Path=/`, HttpOnly), `admin_refresh`
   (`Path=/api/session`, HttpOnly), `admin_csrf` (`Path=/`). All are
   `SameSite=Strict` and `Secure` when configured.

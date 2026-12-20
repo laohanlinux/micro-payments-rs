@@ -348,3 +348,7 @@ code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.85rem;
 }
+
+.search-field input[type="date"] {
+  width: 150px;
+}

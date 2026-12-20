@@ -1344,8 +1344,7 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
 
     let audit_request = pb::ListAuditLogRequest {
         query: "APPROVE".to_owned(),
-        cursor: String::new(),
-        limit: 0,
+        ..Default::default()
     };
     let audit_denied = transfers
         .list_audit_log(&authorized(&reviewer_token), &audit_request)
@@ -1366,6 +1365,67 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
     let audit_details: serde_json::Value =
         serde_json::from_str(&audit_page.entries[0].details).unwrap();
     assert_eq!(audit_details["note"], "called Alice");
+    let admin_ctx = authorized(&token(Uuid::new_v4(), &["admin"]));
+    let by_action = transfers
+        .list_audit_log(
+            &admin_ctx,
+            &pb::ListAuditLogRequest {
+                action: "transfer.approve".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_action.entries.len(), 1);
+    let other_action = transfers
+        .list_audit_log(
+            &admin_ctx,
+            &pb::ListAuditLogRequest {
+                action: "transfer.reject".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(other_action.entries.is_empty());
+    let now = Utc::now().timestamp();
+    let in_range = transfers
+        .list_audit_log(
+            &admin_ctx,
+            &pb::ListAuditLogRequest {
+                from: Some(prost_types::Timestamp {
+                    seconds: now - 60,
+                    nanos: 0,
+                }),
+                to: Some(prost_types::Timestamp {
+                    seconds: now + 60,
+                    nanos: 0,
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(in_range.entries.len(), 1);
+    let bad_range = transfers
+        .list_audit_log(
+            &admin_ctx,
+            &pb::ListAuditLogRequest {
+                from: Some(prost_types::Timestamp {
+                    seconds: now + 60,
+                    nanos: 0,
+                }),
+                to: Some(prost_types::Timestamp {
+                    seconds: now - 60,
+                    nanos: 0,
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_range.code, 422);
+    assert!(bad_range.detail.contains("to"), "{}", bad_range.detail);
 
     rpc.stop().await.unwrap();
     database.cleanup().await;

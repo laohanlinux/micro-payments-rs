@@ -164,10 +164,20 @@ describe('admin api client', () => {
     await getReviewDetail('t/1');
     expect(fetchMock.mock.calls[0][0]).toBe('/api/reviews/t%2F1');
 
-    await listAudit('transfer', 'called Alice', 'next', 25);
+    await listAudit('transfer', {
+      query: 'called Alice',
+      cursor: 'next',
+      limit: 25,
+      action: 'transfer.approve',
+      from: '2023-11-14T00:00:00Z',
+      to: '2023-11-15T00:00:00Z',
+    });
     expect(fetchMock.mock.calls[1][0]).toBe(
-      '/api/audit?source=transfer&query=called+Alice&cursor=next&limit=25',
+      '/api/audit?source=transfer&query=called+Alice&action=transfer.approve&from=2023-11-14T00%3A00%3A00Z&to=2023-11-15T00%3A00%3A00Z&cursor=next&limit=25',
     );
+
+    await listAudit('auth');
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/audit?source=auth');
   });
 
   it('requests filtered transfer history', async () => {

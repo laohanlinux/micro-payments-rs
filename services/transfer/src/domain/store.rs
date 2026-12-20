@@ -146,13 +146,21 @@ impl Store {
     /// Lists audit log entries, newest first.
     pub async fn list_audit(
         &self,
-        query: &str,
+        filter: &crate::domain::audit::Filter,
         after: Option<(DateTime<Utc>, i64)>,
         limit: i64,
     ) -> Result<Vec<dbt::AuditLogRow>, AppError> {
-        dbt::audit::list_audit(&self.pool, query, after, limit)
-            .await
-            .map_err(|error| AppError::internal(error).context("list audit log"))
+        dbt::audit::list_audit(
+            &self.pool,
+            &filter.query,
+            &filter.action,
+            filter.from,
+            filter.to,
+            after,
+            limit,
+        )
+        .await
+        .map_err(|error| AppError::internal(error).context("list audit log"))
     }
 
     /// Returns the transfer a user created with `key`, and whether it exists.
