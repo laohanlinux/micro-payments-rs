@@ -19,8 +19,8 @@
 | --- | --- |
 | `crates/payments-shared` | 共享平台与契约：proto 生成、事件契约与 JSON codec、money 类型、迁移运行器、HTTP/mTLS/telemetry/metrics/outbox 等基础设施、共享集成测试 |
 | `services/gateway` | 公网 HTTP 入口：鉴权、限流、CORS、超时、请求体限制以及到各服务 gRPC 客户端的翻译 |
-| `services/admin` | 内部后台 API 与前端静态托管：Cookie 会话、Origin/CSRF、登录限流、按角色转发到 auth/transfer 的审核、角色与审计查询；无数据库 |
-| `web/admin` | React + TypeScript + Vite 后台前端：登录、转账审核（含详情与历史）、用户角色管理、审计日志 |
+| `services/admin` | 内部后台 API 与前端静态托管：Cookie 会话、Origin/CSRF、登录限流、按角色转发到 auth/transfer 的审核、转账历史、角色与审计查询；无数据库 |
+| `web/admin` | React + TypeScript + Vite 后台前端：登录、转账审核（含详情与历史）、转账记录、用户角色管理、审计日志 |
 | `services/auth` | 用户注册/登录、Argon2id 密码哈希、访问令牌与 refresh token 轮换、`AuthService.GetUser`、后台用户/角色管理与审计 |
 | `services/wallet` | 钱包、双层账本、充值、转账、hold/capture/release、流水与对账单、FX 报价与兑换、账本核对任务 |
 | `services/transfer` | 转账 saga、风控与限额、人工审核队列与审核动作、钱包 hold 调用、事件发布 |
@@ -76,7 +76,7 @@ flowchart LR
 | `auth/v1/auth.proto` | `AuthService` | `Register`、`Login`、`Refresh`、`Logout`、`Me`、`GetUser`、`ListUsers`、`SetUserRoles`、`ListAuditLog` |
 | `wallet/v1/wallet.proto` | `WalletService` | `CreateWallet`、`GetWallet`、`GetBalance`、`Deposit`、`Transfer`、`ListEntries`、`GetStatement`、`Quote`、`Convert` |
 | `wallet/v1/wallet.proto` | `HoldService` | `Hold`、`Capture`、`Release`、`DescribeWallet` |
-| `transfer/v1/transfer.proto` | `TransferService` | `CreateTransfer`、`GetTransfer`、`ApproveTransfer`、`RejectTransfer`、`ListReviewTransfers`、`GetReviewTransferDetail`、`ListAuditLog` |
+| `transfer/v1/transfer.proto` | `TransferService` | `CreateTransfer`、`GetTransfer`、`ApproveTransfer`、`RejectTransfer`、`ListReviewTransfers`、`ListTransfers`、`GetReviewTransferDetail`、`ListAuditLog` |
 | `webhook/v1/webhook.proto` | `WebhookService` | `CreateEndpoint`、`ListEndpoints`、`DeleteEndpoint`、`ListDeliveries`、`ReplayDelivery` |
 | `events/v1/events.proto` | 事件消息 | `EventMetadata`、`Transfer`、`Wallet`、`Deposit`、`WalletTransfer`、`Conversion` |
 
@@ -89,14 +89,14 @@ flowchart LR
 | `auth` | `gateway` | 公网 auth RPC（不含 `GetUser`、`ListUsers`、`SetUserRoles`） |
 | `auth` | `admin` | `Login`、`Refresh`、`Logout`、`Me`、`ListUsers`、`SetUserRoles`、`ListAuditLog` |
 | `auth` | `notification` | 仅 `AuthService.GetUser` |
-| `transfer` | `admin` | `ListReviewTransfers`、`GetReviewTransferDetail`、`ListAuditLog`、`ApproveTransfer`、`RejectTransfer` |
+| `transfer` | `admin` | `ListReviewTransfers`、`ListTransfers`、`GetReviewTransferDetail`、`ListAuditLog`、`ApproveTransfer`、`RejectTransfer` |
 | `wallet` | `gateway` | `WalletService.*` |
 | `wallet` | `transfer` | `HoldService.*` |
 | `transfer` | `gateway` | `TransferService.*`（不含 review 方法所需权限） |
 | `transfer` | `ops` | 仅 `ApproveTransfer` / `RejectTransfer` |
 | `webhook` | `gateway` | `WebhookService.*` |
 
-部分内部操作还会校验 bearer token 与角色：转账审核与详情要求 `reviewer` 角色，`ListAuditLog` 要求 `admin` 角色；`auth` 的用户角色管理与审计查询 RPC 每次查库确认调用者当前仍是 `admin`，且禁止管理员修改自己的角色。`admin` 服务在本地校验 JWT 后转发用户 access token，并额外强制浏览器会话的 `Origin` / `X-CSRF-Token` 约束。公网请求由 `gateway` 使用 auth 的公钥在本地校验 JWT，验证失败返回 `WWW-Authenticate` 与 Unauthorized JSON。
+部分内部操作还会校验 bearer token 与角色：转账审核、详情与历史查询要求 `reviewer` 角色，`ListAuditLog` 要求 `admin` 角色；`auth` 的用户角色管理与审计查询 RPC 每次查库确认调用者当前仍是 `admin`，且禁止管理员修改自己的角色。`admin` 服务在本地校验 JWT 后转发用户 access token，并额外强制浏览器会话的 `Origin` / `X-CSRF-Token` 约束。公网请求由 `gateway` 使用 auth 的公钥在本地校验 JWT，验证失败返回 `WWW-Authenticate` 与 Unauthorized JSON。
 
 ### Gateway 翻译边界
 
@@ -126,6 +126,7 @@ flowchart LR
 - `admin` 用浏览器 Cookie 保存 access/refresh token（HttpOnly、SameSite=Strict），CSRF 用 `admin_csrf` + `X-CSRF-Token` 双重提交；所有修改请求校验精确 `ADMIN_PUBLIC_ORIGIN`。
 - 登录调用 `AuthService.Login` 后校验角色；没有 `admin`/`reviewer` 的账号会立即调用 `Logout` 撤销新签发的 refresh token 家族。access token 过期时前端在单页 single-flight + `navigator.locks` 跨标签页串行化下调用 `/api/session/refresh`；不支持 Web Locks 的浏览器退化为页面内 single-flight，多标签页同时刷新可能因复用保护需要重新登录。本地证书用 `cargo run -p micro-payments-tools --bin devca -- admin` 生成。
 - 转账审核：`reviewer` 通过 `GET /api/reviews` 获取 `in_review` 队列（最早等待优先、带最近风险原因），`GET /api/reviews/{id}` 查看转账详情、风险决策历史与 saga 步骤，用 `ApproveTransfer` / `RejectTransfer` 提交必填原因；审核事务继续写 `risk_decisions` 和 `audit_log`。
+- 转账历史：`reviewer` 通过 `GET /api/transfers?state=&user_id=&cursor=&limit=` 按状态和用户 ID 筛选全部转账，按创建时间倒序分页，并复用详情接口查看风险决策与执行步骤。
 - 用户角色：`admin` 通过 `GET /api/users` 搜索/分页用户，`PUT /api/users/{id}/roles` 替换角色。`auth` 校验角色集合、禁止自改、在事务内 `FOR UPDATE` 更新并写入 `audit_log`（前后角色、操作者、请求上下文）。
 - 审计日志：`admin` 通过 `GET /api/audit?source=auth|transfer` 分页读取两个服务的 `audit_log`（最新在前，可按操作者/动作/目标子串搜索）。两个服务仅授予各自应用角色只读 `SELECT` 权限，审计行仍只追加。
 - 首个管理员通过 `auth --set-roles <email> admin` 引导；该命令只要求 `AUTH_DATABASE_URL`，不启动服务。
@@ -174,7 +175,7 @@ services/<name>/
 ```
 
 - `gateway` 没有业务 `domain/dao`：按上游服务拆分为 `auth.rs`、`wallet.rs`、`transfer.rs`、`webhook.rs` 翻译模块，`router.rs` 负责路由与中间件。
-- `admin` 同样没有业务 `domain/dao` 或数据库：`session.rs` 负责 Cookie/CSRF/会话，`reviews.rs`、`users.rs` 与 `audit.rs` 只做 HTTP 到 gRPC 的翻译，`static_files.rs` 同源托管 `web/admin/dist` 并拒绝路径穿越。
+- `admin` 同样没有业务 `domain/dao` 或数据库：`session.rs` 负责 Cookie/CSRF/会话，`reviews.rs`、`transfers.rs`、`users.rs` 与 `audit.rs` 只做 HTTP 到 gRPC 的翻译，`static_files.rs` 同源托管 `web/admin/dist` 并拒绝路径穿越。
 - `notification` 没有对外 RPC service，因此没有 `handler/` 层；`domain` 包含消息生成、用户缓存/认证 RPC、SMTP、notifier 与 JetStream 消费。
 - `payments-shared` 只保留跨服务共享内容：平台基础设施、proto 契约、事件契约/codec、money 类型、迁移运行器与共享测试；不包含任何服务的业务规则。
 

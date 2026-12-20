@@ -502,12 +502,15 @@ impl AuthServiceService for FakeAuth {
     }
 }
 
+type TransferHistoryCall = (String, String, String, String, i32);
+
 #[derive(Default)]
 struct FakeTransfer {
     list_seen: Mutex<Vec<(String, String, i32)>>,
     action_seen: Mutex<Vec<(String, String, String, String)>>,
     detail_seen: Mutex<Vec<(String, String)>>,
     audit_seen: Mutex<Vec<(String, String, String, i32)>>,
+    history_seen: Mutex<Vec<TransferHistoryCall>>,
 }
 
 fn transfer_error(error: AppError) -> rust_micro::Error {
@@ -635,6 +638,61 @@ impl TransferServiceService for FakeTransfer {
                 }),
             }],
             next_cursor: "next-review".to_owned(),
+        })
+    }
+
+    async fn list_transfers(
+        &self,
+        ctx: rust_micro::Context,
+        request: transfer_pb::ListTransfersRequest,
+    ) -> rust_micro::Result<transfer_pb::ListTransfersResponse> {
+        let token = ctx
+            .value("authorization")
+            .or_else(|| ctx.value("Authorization"))
+            .unwrap_or("")
+            .to_owned();
+        self.history_seen.lock().unwrap().push((
+            token,
+            request.state.clone(),
+            request.user_id.clone(),
+            request.cursor.clone(),
+            request.limit,
+        ));
+        let mut validation = payments_shared::platform::errors::Validation::new();
+        if request.state == "bad" {
+            validation.add("state", "must be a known transfer state");
+        }
+        if request.user_id == "bad" {
+            validation.add("user_id", "must be a user ID");
+        }
+        if let Some(error) = validation.finish() {
+            return Err(transfer_error(error));
+        }
+        let state = if request.state.is_empty() {
+            "completed".to_owned()
+        } else {
+            request.state.clone()
+        };
+        let user_id = if request.user_id.is_empty() {
+            "66666666-6666-4666-8666-666666666666".to_owned()
+        } else {
+            request.user_id.clone()
+        };
+        Ok(transfer_pb::ListTransfersResponse {
+            transfers: vec![transfer_pb::ReviewTransfer {
+                transfer: Some(transfer_message(
+                    "77777777-7777-4777-8777-777777777777",
+                    &state,
+                    "",
+                )),
+                user_id,
+                risk_reasons: vec!["manual review".to_owned()],
+                review_requested_at: Some(prost_types::Timestamp {
+                    seconds: 1_700_000_400,
+                    nanos: 0,
+                }),
+            }],
+            next_cursor: "next-history".to_owned(),
         })
     }
 
@@ -1826,4 +1884,70 @@ async fn audit_log_requires_admin_and_forwards_source() {
         no_store.headers().get(header::CACHE_CONTROL).unwrap(),
         "no-store"
     );
+}
+
+#[tokio::test]
+async fn transfer_history_requires_reviewer_and_forwards_filters() {
+    let h = harness(10, false).await;
+    let admin = login(&h.router, "admin@example.com").await;
+    let reviewer = login(&h.router, "reviewer@example.com").await;
+
+    let denied = send(
+        &h.router,
+        authed(Method::GET, "/api/transfers?state=completed", &admin),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(h.fake_transfer.history_seen.lock().unwrap().is_empty());
+
+    let response = send(
+        &h.router,
+        authed(
+            Method::GET,
+            "/api/transfers?state=completed&user_id=66666666-6666-4666-8666-666666666666&cursor=abc&limit=5",
+            &reviewer,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["next_cursor"], "next-history");
+    assert_eq!(body["transfers"].as_array().unwrap().len(), 1);
+    let item = &body["transfers"][0];
+    assert_eq!(item["id"], "77777777-7777-4777-8777-777777777777");
+    assert_eq!(item["user_id"], "66666666-6666-4666-8666-666666666666");
+    assert_eq!(item["state"], "completed");
+    assert_eq!(item["risk_reasons"], json!(["manual review"]));
+    assert_eq!(item["review_requested_at"], "2023-11-14T22:20:00Z");
+    {
+        let seen = h.fake_transfer.history_seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            (
+                format!("Bearer {}", reviewer.get("admin_access").unwrap()),
+                "completed".to_owned(),
+                "66666666-6666-4666-8666-666666666666".to_owned(),
+                "abc".to_owned(),
+                5,
+            )
+        );
+    }
+
+    let bad_state = send(
+        &h.router,
+        authed(Method::GET, "/api/transfers?state=bad", &reviewer),
+    )
+    .await;
+    assert_eq!(bad_state.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_body(bad_state).await;
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(body["error"]["fields"]["state"].is_string());
+
+    let bad_user = send(
+        &h.router,
+        authed(Method::GET, "/api/transfers?user_id=bad", &reviewer),
+    )
+    .await;
+    assert_eq!(bad_user.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json_body(bad_user).await["error"]["fields"]["user_id"].is_string());
 }

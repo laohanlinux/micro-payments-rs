@@ -5,6 +5,7 @@ import type {
   ReviewList,
   ReviewTransferDetail,
   Transfer,
+  TransferList,
   User,
   UserList,
 } from './types';
@@ -211,6 +212,23 @@ export function listReviews(cursor = '', limit?: number): Promise<ReviewList> {
 
 export function getReviewDetail(id: string): Promise<ReviewTransferDetail> {
   return request(`/api/reviews/${encodeURIComponent(id)}`);
+}
+
+export interface TransferQuery {
+  state?: string;
+  userId?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export function listTransfers(options: TransferQuery = {}): Promise<TransferList> {
+  const params = new URLSearchParams();
+  if (options.state) params.set('state', options.state);
+  if (options.userId) params.set('user_id', options.userId);
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  const query = params.toString();
+  return request(`/api/transfers${query ? `?${query}` : ''}`);
 }
 
 export function approveTransfer(id: string, note: string): Promise<{ transfer: Transfer }> {

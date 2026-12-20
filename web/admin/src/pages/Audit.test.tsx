@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import type { AuditEntry } from '../types';
 
 const listAudit = vi.fn();
@@ -26,6 +27,14 @@ function entry(overrides: Partial<AuditEntry> = {}): AuditEntry {
   };
 }
 
+function renderAudit(initial = '/audit') {
+  return render(
+    <MemoryRouter initialEntries={[initial]}>
+      <Audit />
+    </MemoryRouter>,
+  );
+}
+
 describe('audit log page', () => {
   beforeEach(() => {
     listAudit.mockReset();
@@ -33,7 +42,7 @@ describe('audit log page', () => {
 
   it('lists role change records with readable labels and details', async () => {
     listAudit.mockResolvedValue({ entries: [entry()], next_cursor: '' });
-    render(<Audit />);
+    renderAudit();
 
     expect(await screen.findByText('修改用户角色')).toBeInTheDocument();
     expect(screen.getByText('admin-1')).toBeInTheDocument();
@@ -61,7 +70,7 @@ describe('audit log page', () => {
       next_cursor: '',
     }));
     const ui = userEvent.setup();
-    render(<Audit />);
+    renderAudit();
 
     expect(await screen.findByText('修改用户角色')).toBeInTheDocument();
     await ui.click(screen.getByRole('button', { name: '转账审核' }));
@@ -75,7 +84,7 @@ describe('audit log page', () => {
   it('searches with a debounce', async () => {
     listAudit.mockResolvedValue({ entries: [entry()], next_cursor: '' });
     const ui = userEvent.setup();
-    render(<Audit />);
+    renderAudit();
     await screen.findByText('修改用户角色');
 
     await ui.type(screen.getByLabelText('搜索'), 'admin');
@@ -99,7 +108,7 @@ describe('audit log page', () => {
         next_cursor: '',
       });
     const ui = userEvent.setup();
-    render(<Audit />);
+    renderAudit();
 
     expect(await screen.findByText('修改用户角色')).toBeInTheDocument();
     await ui.click(screen.getByRole('button', { name: '下一页' }));
@@ -113,11 +122,11 @@ describe('audit log page', () => {
 
   it('shows an empty state and request errors', async () => {
     listAudit.mockResolvedValueOnce({ entries: [], next_cursor: '' });
-    render(<Audit />);
+    renderAudit();
     expect(await screen.findByText('暂无审计记录')).toBeInTheDocument();
 
     listAudit.mockRejectedValueOnce(new Error('没有权限'));
-    render(<Audit />);
+    renderAudit();
     expect(await screen.findByRole('alert')).toHaveTextContent('没有权限');
   });
 
@@ -132,7 +141,7 @@ describe('audit log page', () => {
         : pending,
     );
     const ui = userEvent.setup();
-    render(<Audit />);
+    renderAudit();
 
     expect(await screen.findByText('修改用户角色')).toBeInTheDocument();
     await ui.type(screen.getByLabelText('搜索'), 'admin');
@@ -164,5 +173,17 @@ describe('audit log page', () => {
     expect(await screen.findByText('拒绝转账')).toBeInTheDocument();
     expect(screen.getByText('manual rejection')).toBeInTheDocument();
     expect(screen.getByText('reviewer-2')).toBeInTheDocument();
+  });
+
+  it('initializes source and search from the URL', async () => {
+    listAudit.mockResolvedValue({
+      entries: [entry({ action: 'transfer.approve', target: 'transfer-1' })],
+      next_cursor: '',
+    });
+    renderAudit('/audit?source=transfer&query=transfer-1');
+
+    expect(await screen.findByText('批准转账')).toBeInTheDocument();
+    expect(screen.getByLabelText('搜索')).toHaveValue('transfer-1');
+    expect(listAudit).toHaveBeenCalledWith('transfer', 'transfer-1', '');
   });
 });

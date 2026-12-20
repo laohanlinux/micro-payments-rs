@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { listUsers, setUserRoles } from '../api';
 import { useSession } from '../App';
 import Modal from '../components/Modal';
@@ -20,6 +21,7 @@ function formatTime(value: string): string {
 
 export default function Users() {
   const { user: currentUser } = useSession();
+  const navigate = useNavigate();
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -155,6 +157,7 @@ export default function Users() {
           <thead>
             <tr>
               <th>邮箱</th>
+              <th>用户 ID</th>
               <th>角色</th>
               <th>创建时间</th>
               <th>操作</th>
@@ -167,21 +170,35 @@ export default function Users() {
                 <tr key={user.id}>
                   <td>{user.email}</td>
                   <td>
+                    <code>{user.id}</code>
+                  </td>
+                  <td>
                     {user.roles.length > 0
                       ? user.roles.map(roleLabel).join(' / ')
                       : '—'}
                   </td>
                   <td>{formatTime(user.created_at)}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => edit(user)}
-                      disabled={isSelf}
-                      title={isSelf ? '不能修改自己的角色' : undefined}
-                    >
-                      编辑角色
-                    </button>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => edit(user)}
+                        disabled={isSelf}
+                        title={isSelf ? '不能修改自己的角色' : undefined}
+                      >
+                        编辑角色
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() =>
+                          navigate(`/audit?source=auth&query=${encodeURIComponent(user.id)}`)
+                        }
+                      >
+                        审计记录
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -217,6 +234,9 @@ export default function Users() {
               </label>
             ))}
           </div>
+          {selectedRoles.length === 0 && (
+            <p className="warning">保存后将撤销该用户的全部后台角色</p>
+          )}
           {modalError && (
             <p role="alert" className="error">
               {modalError}

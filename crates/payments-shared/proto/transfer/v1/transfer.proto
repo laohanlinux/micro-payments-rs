@@ -21,6 +21,8 @@ service TransferService {
   rpc RejectTransfer(RejectTransferRequest) returns (RejectTransferResponse);
   // ListReviewTransfers returns transfers waiting for review, oldest first.
   rpc ListReviewTransfers(ListReviewTransfersRequest) returns (ListReviewTransfersResponse);
+  // ListTransfers returns transfers newest first, for the admin API.
+  rpc ListTransfers(ListTransfersRequest) returns (ListTransfersResponse);
   // GetReviewTransferDetail returns a transfer with risk decisions and saga steps.
   rpc GetReviewTransferDetail(GetReviewTransferDetailRequest) returns (GetReviewTransferDetailResponse);
   // ListAuditLog returns recorded sensitive actions, newest first.
@@ -100,6 +102,23 @@ message ListReviewTransfersRequest {
 }
 
 message ListReviewTransfersResponse {
+  repeated ReviewTransfer transfers = 1;
+  // Empty when there are no more transfers.
+  string next_cursor = 2;
+}
+
+message ListTransfersRequest {
+  // Opaque keyset cursor from the previous page.
+  string cursor = 1;
+  // Default 20, maximum 100.
+  int32 limit = 2;
+  // Optional state filter; empty lists every state.
+  string state = 3;
+  // Optional user ID filter.
+  string user_id = 4;
+}
+
+message ListTransfersResponse {
   repeated ReviewTransfer transfers = 1;
   // Empty when there are no more transfers.
   string next_cursor = 2;

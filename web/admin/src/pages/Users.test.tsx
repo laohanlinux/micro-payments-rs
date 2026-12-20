@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { AdminUser } from '../types';
 
 const listUsers = vi.fn();
@@ -29,6 +30,22 @@ function user(id: string, email: string, roles: string[]): AdminUser {
   };
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <p data-testid="location">{`${location.pathname}${location.search}`}</p>;
+}
+
+function renderUsers() {
+  return render(
+    <MemoryRouter initialEntries={['/users']}>
+      <Routes>
+        <Route path="/users" element={<Users />} />
+        <Route path="*" element={<LocationProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 describe('users and roles page', () => {
   beforeEach(() => {
     listUsers.mockReset();
@@ -51,8 +68,9 @@ describe('users and roles page', () => {
     listUsers.mockResolvedValueOnce({ users: [found], next_cursor: '' });
 
     const ui = userEvent.setup();
-    render(<Users />);
+    renderUsers();
     expect(await screen.findByText('bob@example.com')).toBeInTheDocument();
+    expect(screen.getByText('u2')).toBeInTheDocument();
     expect(screen.getByText('审核员')).toBeInTheDocument();
 
     await ui.type(screen.getByLabelText('搜索邮箱'), 'bob');
@@ -65,7 +83,7 @@ describe('users and roles page', () => {
   });
 
   it('does not allow editing your own roles', async () => {
-    render(<Users />);
+    renderUsers();
     const ownRow = (await screen.findByText('admin@example.com')).closest('tr')!;
     const otherRow = screen.getByText('bob@example.com').closest('tr')!;
     expect(within(ownRow).getByRole('button', { name: '编辑角色' })).toBeDisabled();
@@ -77,7 +95,7 @@ describe('users and roles page', () => {
       user: user('u2', 'bob@example.com', ['admin', 'reviewer']),
     });
     const ui = userEvent.setup();
-    render(<Users />);
+    renderUsers();
     const row = (await screen.findByText('bob@example.com')).closest('tr')!;
     await ui.click(within(row).getByRole('button', { name: '编辑角色' }));
 
@@ -100,12 +118,31 @@ describe('users and roles page', () => {
     });
     setUserRoles.mockRejectedValue(failure);
     const ui = userEvent.setup();
-    render(<Users />);
+    renderUsers();
     const row = (await screen.findByText('bob@example.com')).closest('tr')!;
     await ui.click(within(row).getByRole('button', { name: '编辑角色' }));
     await ui.click(screen.getByRole('button', { name: '保存' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('unknown role bad');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('links a user to their audit records', async () => {
+    const ui = userEvent.setup();
+    renderUsers();
+    const row = (await screen.findByText('bob@example.com')).closest('tr')!;
+    await ui.click(within(row).getByRole('button', { name: '审计记录' }));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/audit?source=auth&query=u2');
+  });
+
+  it('warns before removing every role', async () => {
+    const ui = userEvent.setup();
+    renderUsers();
+    const row = (await screen.findByText('bob@example.com')).closest('tr')!;
+    await ui.click(within(row).getByRole('button', { name: '编辑角色' }));
+    await ui.click(screen.getByLabelText('审核员'));
+
+    expect(screen.getByText('保存后将撤销该用户的全部后台角色')).toBeInTheDocument();
   });
 });

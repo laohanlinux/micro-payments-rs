@@ -5,6 +5,7 @@ import AppShell from './components/AppShell';
 import Audit from './pages/Audit';
 import Login from './pages/Login';
 import Reviews from './pages/Reviews';
+import Transfers from './pages/Transfers';
 import Users from './pages/Users';
 import type { User } from './types';
 
@@ -106,6 +107,14 @@ export function AppRoutes() {
               element={
                 <RequireRole role="reviewer">
                   <Reviews />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/transfers"
+              element={
+                <RequireRole role="reviewer">
+                  <Transfers />
                 </RequireRole>
               }
             />

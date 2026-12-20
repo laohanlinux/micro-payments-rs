@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { listAudit } from '../api';
 import type { AuditEntry, AuditSource } from '../types';
 
@@ -32,10 +33,17 @@ function formatDetails(details: unknown): string {
   }
 }
 
+function sourceFromParam(value: string | null): AuditSource {
+  return value === 'transfer' ? 'transfer' : 'auth';
+}
+
 export default function Audit() {
-  const [source, setSource] = useState<AuditSource>('auth');
-  const [queryInput, setQueryInput] = useState('');
-  const [query, setQuery] = useState('');
+  const [searchParams] = useSearchParams();
+  const [source, setSource] = useState<AuditSource>(() =>
+    sourceFromParam(searchParams.get('source')),
+  );
+  const [queryInput, setQueryInput] = useState(() => searchParams.get('query') ?? '');
+  const [query, setQuery] = useState(() => (searchParams.get('query') ?? '').trim());
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +51,24 @@ export default function Audit() {
   const [pageIndex, setPageIndex] = useState(0);
   const [nextCursor, setNextCursor] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const queryString = searchParams.toString();
+  const lastQueryString = useRef(queryString);
+
+  useEffect(() => {
+    if (lastQueryString.current === queryString) return;
+    lastQueryString.current = queryString;
+    const nextSource = sourceFromParam(searchParams.get('source'));
+    const nextQuery = searchParams.get('query') ?? '';
+    setSource(nextSource);
+    setQueryInput(nextQuery);
+    setQuery(nextQuery.trim());
+    setCursors(['']);
+    setPageIndex(0);
+    setEntries([]);
+    setNextCursor('');
+    setError(null);
+    setLoading(true);
+  }, [queryString, searchParams]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

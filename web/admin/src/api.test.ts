@@ -5,6 +5,7 @@ import {
   getReviewDetail,
   listAudit,
   listReviews,
+  listTransfers,
   listUsers,
   refreshSession,
   setSessionListener,
@@ -167,6 +168,21 @@ describe('admin api client', () => {
     expect(fetchMock.mock.calls[1][0]).toBe(
       '/api/audit?source=transfer&query=called+Alice&cursor=next&limit=25',
     );
+  });
+
+  it('requests filtered transfer history', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(reply(200, { transfers: [], next_cursor: '' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await listTransfers({ state: 'failed', userId: 'u1', cursor: 'abc', limit: 10 });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/transfers?state=failed&user_id=u1&cursor=abc&limit=10',
+    );
+
+    await listTransfers();
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/transfers');
   });
 });
 

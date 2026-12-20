@@ -19,6 +19,7 @@ use crate::{
             Verdict, rejection_reason, transfer_not_found,
         },
         pagination,
+        state::State,
         store::Store,
         wallet::WalletInfo,
     },
@@ -183,6 +184,63 @@ impl Service {
             .then(|| {
                 rows.last()
                     .map(|transfer| pagination::encode(transfer.updated_at, transfer.id))
+            })
+            .flatten();
+        let ids: Vec<Uuid> = rows.iter().map(|transfer| transfer.id).collect();
+        let decisions = self.store.latest_review_decisions(&ids).await?;
+        let mut reasons: HashMap<Uuid, (Vec<String>, DateTime<Utc>)> = decisions
+            .into_iter()
+            .map(|decision| {
+                (
+                    decision.transfer_id,
+                    (decision.reasons, decision.created_at),
+                )
+            })
+            .collect();
+        let transfers = rows
+            .into_iter()
+            .map(|transfer| {
+                let (risk_reasons, review_requested_at) = reasons
+                    .remove(&transfer.id)
+                    .unwrap_or_else(|| (Vec::new(), transfer.updated_at));
+                ReviewTransfer {
+                    transfer,
+                    risk_reasons,
+                    review_requested_at,
+                }
+            })
+            .collect();
+        Ok(ReviewQueue {
+            transfers,
+            next_cursor,
+        })
+    }
+
+    /// Lists transfers newest first, optionally filtered by state and user.
+    pub async fn list_transfers(
+        &self,
+        state: Option<State>,
+        user_id: Option<Uuid>,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<ReviewQueue, AppError> {
+        let limit = pagination::page_limit(limit)?;
+        let after = match cursor.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(pagination::decode(value)?),
+            None => None,
+        };
+        let mut rows = self
+            .store
+            .list_transfers(state.map(State::as_str), user_id, after, limit + 1)
+            .await?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next_cursor = has_more
+            .then(|| {
+                rows.last()
+                    .map(|transfer| pagination::encode(transfer.created_at, transfer.id))
             })
             .flatten();
         let ids: Vec<Uuid> = rows.iter().map(|transfer| transfer.id).collect();

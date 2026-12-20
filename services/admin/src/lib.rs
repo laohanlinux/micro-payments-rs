@@ -11,6 +11,7 @@ pub mod reviews;
 pub mod server;
 pub mod session;
 pub mod static_files;
+pub mod transfers;
 pub mod users;
 
 pub use config::Config;

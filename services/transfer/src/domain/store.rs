@@ -99,6 +99,20 @@ impl Store {
         rows.into_iter().map(Transfer::from_row).collect()
     }
 
+    /// Lists transfers newest first, optionally by state and user.
+    pub async fn list_transfers(
+        &self,
+        state: Option<&str>,
+        user_id: Option<Uuid>,
+        after: Option<(DateTime<Utc>, Uuid)>,
+        limit: i64,
+    ) -> Result<Vec<Transfer>, AppError> {
+        let rows = dbt::list_transfers(&self.pool, state.unwrap_or(""), user_id, after, limit)
+            .await
+            .map_err(|error| AppError::internal(error).context("list transfers"))?;
+        rows.into_iter().map(Transfer::from_row).collect()
+    }
+
     /// Returns the latest review reasons and decision time for each transfer.
     pub async fn latest_review_decisions(
         &self,

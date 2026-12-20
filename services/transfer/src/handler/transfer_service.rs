@@ -16,7 +16,7 @@ use payments_shared::{
 
 use super::common::{caller, micro, pb, replayed, scoped, timestamp};
 use crate::domain::{
-    audit,
+    State, audit,
     model::{DecisionRecord, StepRecord, Transfer, TransferDetail, Verdict, transfer_not_found},
     service::{CreateTransfer, Service},
 };
@@ -282,6 +282,52 @@ impl TransferServiceService for TransferServiceHandler {
                 })
             },
         )
+        .await
+    }
+
+    async fn list_transfers(
+        &self,
+        ctx: Context,
+        request: pb::ListTransfersRequest,
+    ) -> rust_micro::Result<pb::ListTransfersResponse> {
+        scoped(&ctx, "/transfer.v1.TransferService/ListTransfers", async {
+            let user = caller(&ctx, &self.verifier)?;
+            require_reviewer(&user)?;
+            let state_value = request.state.trim();
+            let user_value = request.user_id.trim();
+            let mut validation = Validation::new();
+            let state = if state_value.is_empty() {
+                None
+            } else {
+                let parsed = State::parse(state_value);
+                if parsed.is_none() {
+                    validation.add("state", "must be a known transfer state");
+                }
+                parsed
+            };
+            let user_id = if user_value.is_empty() {
+                None
+            } else {
+                let parsed = Uuid::parse_str(user_value).ok();
+                if parsed.is_none() {
+                    validation.add("user_id", "must be a user ID");
+                }
+                parsed
+            };
+            if let Some(error) = validation.finish() {
+                return Err(micro(error));
+            }
+            let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+            let page = self
+                .service
+                .list_transfers(state, user_id, cursor, i64::from(request.limit))
+                .await
+                .map_err(micro)?;
+            Ok(pb::ListTransfersResponse {
+                transfers: page.transfers.into_iter().map(review_transfer_pb).collect(),
+                next_cursor: page.next_cursor.unwrap_or_default(),
+            })
+        })
         .await
     }
 

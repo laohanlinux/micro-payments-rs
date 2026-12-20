@@ -647,3 +647,22 @@ sequenceDiagram
     DB-->>A: AuditLogEntry[]
     A-->>B: 200 {entries, next_cursor}
 ```
+
+### 8.5 转账历史查询
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as 浏览器（reviewer）
+    participant A as admin API
+    participant T as transfer gRPC
+    participant DB as transfer DB
+
+    B->>A: GET /api/transfers?state=&user_id=&cursor=&limit=
+    A->>A: 校验会话与 reviewer 角色
+    A->>T: ListTransfers(admin mTLS + bearer token)
+    T->>DB: 按 state / user_id 过滤，ORDER BY created_at DESC, id DESC 分页
+    DB-->>T: transfers, 最近 review 风险原因
+    T-->>A: ReviewTransfer[]
+    A-->>B: 200 {transfers, next_cursor}
+```

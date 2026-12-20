@@ -1760,6 +1760,7 @@ fn transfer_mtls_rules_allow_admin_review_and_keep_gateway_public() {
             .unwrap_or_else(|| panic!("no rule for {endpoint}"))
     };
     assert_eq!(peers("TransferService.ListReviewTransfers"), ["admin"]);
+    assert_eq!(peers("TransferService.ListTransfers"), ["admin"]);
     assert_eq!(peers("TransferService.GetReviewTransferDetail"), ["admin"]);
     assert_eq!(peers("TransferService.ListAuditLog"), ["admin"]);
     assert_eq!(peers("TransferService.ApproveTransfer"), ["admin", "ops"]);
@@ -1831,6 +1832,200 @@ async fn grpc_list_review_requires_reviewer_and_maps_queue() {
     assert_eq!(item.risk_reasons, ["high amount"]);
     assert!(item.review_requested_at.is_some());
     assert_eq!(item.transfer.as_ref().unwrap().id, reviewed.id.to_string());
+
+    rpc.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn grpc_list_transfers_filters_history_and_pages() {
+    let Some(database) = TestSchema::new("grpc-transfers").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let store = Store::new(database.pool.clone());
+    let user_a = Uuid::new_v4();
+    let user_b = Uuid::new_v4();
+    let mut created = Vec::new();
+    for (key, user) in [("older", user_a), ("middle", user_b), ("newer", user_a)] {
+        let (transfer, _) = store
+            .create(CreateTransferParams {
+                user_id: user,
+                idempotency_key: key.to_owned(),
+                from_wallet_id: Uuid::new_v4(),
+                to_wallet_id: Uuid::new_v4(),
+                amount: 1500,
+                currency: "USD".to_owned(),
+                trace_context: json!({}),
+            })
+            .await
+            .unwrap();
+        created.push(transfer);
+    }
+    let cases = [
+        ("completed", "", 7200.0_f64),
+        ("failed", "risk_declined", 3600.0),
+        ("in_review", "", 0.0),
+    ];
+    for (index, (state, reason, offset)) in cases.into_iter().enumerate() {
+        sqlx::query(
+            "UPDATE transfers
+             SET state = $1, failure_reason = $2,
+                 created_at = now() - make_interval(secs => $3)
+             WHERE id = $4",
+        )
+        .bind(state)
+        .bind(reason)
+        .bind(offset)
+        .bind(created[index].id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    }
+    transfer::dao::insert_decision(
+        &database.pool,
+        InsertDecisionParams {
+            transfer_id: created[2].id,
+            decision: "review".to_owned(),
+            reasons: vec!["high amount".to_owned()],
+            decided_by: "risk".to_owned(),
+            note: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let (wake, _) = wake_flag();
+    let service = transfer::domain::Service::new(Store::new(database.pool.clone()), wake);
+    let (rpc, client) = start(service).await;
+    let reviewer_token = token(Uuid::new_v4(), &["reviewer"]);
+    let admin_token = token(Uuid::new_v4(), &["admin"]);
+    let request = pb::ListTransfersRequest {
+        cursor: String::new(),
+        limit: 0,
+        state: String::new(),
+        user_id: String::new(),
+    };
+
+    let denied = client
+        .list_transfers(&authorized(&admin_token), &request)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code, 403);
+
+    let all = client
+        .list_transfers(&authorized(&reviewer_token), &request)
+        .await
+        .unwrap();
+    let ids: Vec<_> = all
+        .transfers
+        .iter()
+        .map(|item| item.transfer.as_ref().unwrap().id.clone())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            created[2].id.to_string(),
+            created[1].id.to_string(),
+            created[0].id.to_string(),
+        ]
+    );
+    assert_eq!(all.transfers[0].risk_reasons, ["high amount"]);
+    assert_eq!(all.transfers[0].user_id, user_a.to_string());
+    assert!(all.transfers[1].risk_reasons.is_empty());
+
+    let completed = client
+        .list_transfers(
+            &authorized(&reviewer_token),
+            &pb::ListTransfersRequest {
+                state: "completed".to_owned(),
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(completed.transfers.len(), 1);
+    assert_eq!(
+        completed.transfers[0].transfer.as_ref().unwrap().id,
+        created[0].id.to_string()
+    );
+
+    let by_user = client
+        .list_transfers(
+            &authorized(&reviewer_token),
+            &pb::ListTransfersRequest {
+                user_id: user_a.to_string(),
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_user.transfers.len(), 2);
+    assert_eq!(
+        by_user.transfers[0].transfer.as_ref().unwrap().id,
+        created[2].id.to_string()
+    );
+    assert_eq!(
+        by_user.transfers[1].transfer.as_ref().unwrap().id,
+        created[0].id.to_string()
+    );
+
+    let first = client
+        .list_transfers(
+            &authorized(&reviewer_token),
+            &pb::ListTransfersRequest {
+                limit: 1,
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.transfers.len(), 1);
+    assert_eq!(
+        first.transfers[0].transfer.as_ref().unwrap().id,
+        created[2].id.to_string()
+    );
+    assert!(!first.next_cursor.is_empty());
+    let second = client
+        .list_transfers(
+            &authorized(&reviewer_token),
+            &pb::ListTransfersRequest {
+                cursor: first.next_cursor,
+                limit: 1,
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        second.transfers[0].transfer.as_ref().unwrap().id,
+        created[1].id.to_string()
+    );
+
+    let bad_state = client
+        .list_transfers(
+            &authorized(&reviewer_token),
+            &pb::ListTransfersRequest {
+                state: "unknown".to_owned(),
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_state.code, 422);
+    assert!(bad_state.detail.contains("state"), "{}", bad_state.detail);
+    let bad_user = client
+        .list_transfers(
+            &authorized(&reviewer_token),
+            &pb::ListTransfersRequest {
+                user_id: "nope".to_owned(),
+                ..request
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_user.code, 422);
+    assert!(bad_user.detail.contains("user_id"), "{}", bad_user.detail);
 
     rpc.stop().await.unwrap();
     database.cleanup().await;

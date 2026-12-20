@@ -56,6 +56,9 @@ IPs.
   `POST /api/reviews/{id}/approve`, and `POST /api/reviews/{id}/reject` require
   the `reviewer` role. Detail returns the transfer, risk decisions oldest
   first, and saga steps.
+- `GET /api/transfers?state=&user_id=&cursor=&limit=` requires the `reviewer`
+  role and proxies transfer history newest first with optional state and user
+  filters.
 - `GET /api/users` and `PUT /api/users/{id}/roles` require the `admin` role.
 - `GET /api/audit?source=auth|transfer&query=&cursor=&limit=` requires the
   `admin` role and proxies newest-first audit entries from the chosen service.
@@ -75,7 +78,8 @@ IPs.
 - `src/app.rs`: router, state, middleware, static fallback.
 - `src/session.rs`, `src/cookies.rs`: login/refresh/logout, cookie attributes,
   Origin/CSRF guards, current-user reads.
-- `src/reviews.rs`, `src/users.rs`, `src/audit.rs`: HTTP-to-gRPC translations.
+- `src/reviews.rs`, `src/transfers.rs`, `src/users.rs`, `src/audit.rs`:
+  HTTP-to-gRPC translations.
 - `src/static_files.rs`: built frontend serving with SPA fallback and traversal
   rejection.
 - `src/middleware.rs`, `src/errors.rs`: login limiter, secure headers, body
