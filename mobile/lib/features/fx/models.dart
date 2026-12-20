@@ -1,4 +1,5 @@
 import '../../core/json_helpers.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 
 class FxQuote {
@@ -39,15 +40,18 @@ class FxQuote {
 }
 
 enum FxConversionStatus {
-  pending('pending', '处理中'),
-  completed('completed', '已完成'),
-  failed('failed', '失败'),
-  unknown('unknown', '未知状态');
+  pending('pending', '处理中', 'Pending'),
+  completed('completed', '已完成', 'Completed'),
+  failed('failed', '失败', 'Failed'),
+  unknown('unknown', '未知状态', 'Unknown');
 
-  const FxConversionStatus(this.wireValue, this.label);
+  const FxConversionStatus(this.wireValue, this._zhLabel, this._enLabel);
 
   final String wireValue;
-  final String label;
+  final String _zhLabel;
+  final String _enLabel;
+
+  String get label => AppStrings.current.t(_zhLabel, _enLabel);
 
   static FxConversionStatus parse(Object? value) {
     if (value is! String) return FxConversionStatus.unknown;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app_services.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
@@ -35,16 +36,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   String? _validateEmail(String? value) {
     final text = (value ?? '').trim();
-    if (text.isEmpty) return '请输入邮箱';
-    if (text.length > 254) return '邮箱过长';
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) return '邮箱格式不正确';
+    if (text.isEmpty) return AppStrings.current.t('请输入邮箱', 'Enter your email');
+    if (text.length > 254) {
+      return AppStrings.current.t('邮箱过长', 'Email is too long');
+    }
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
+      return AppStrings.current.t('邮箱格式不正确', 'Invalid email address');
+    }
     return null;
   }
 
   String? _validatePassword(String? value) {
     final text = value ?? '';
     final length = text.runes.length;
-    if (length < 12 || length > 128) return '密码长度需为 12–128 个字符';
+    if (length < 12 || length > 128) {
+      return AppStrings.current
+          .t('密码长度需为 12–128 个字符', 'Password must be 12–128 characters');
+    }
     return null;
   }
 
@@ -73,7 +81,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '注册失败，请稍后重试';
+        _error = AppStrings.current
+            .t('注册失败，请稍后重试', 'Registration failed; please try again');
         _submitting = false;
       });
     }
@@ -83,7 +92,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('注册账户')),
+      appBar: AppBar(title: Text(context.tr('注册账户', 'Create account'))),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -95,7 +104,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const BrandHeader(subtitle: '创建账户后即可开通多币种钱包'),
+                    BrandHeader(
+                        subtitle: context.tr('创建账户后即可开通多币种钱包',
+                            'Create an account to open multi-currency wallets')),
                     const SizedBox(height: 28),
                     AppCard(
                       padding: const EdgeInsets.all(20),
@@ -105,13 +116,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           TextFormField(
                             key: const Key('register-email'),
                             controller: _emailController,
+                            autovalidateMode:
+                                AutovalidateMode.onUserInteraction,
                             keyboardType: TextInputType.emailAddress,
                             textInputAction: TextInputAction.next,
                             autofillHints: const [AutofillHints.email],
-                            decoration: const InputDecoration(
-                              labelText: '邮箱',
+                            decoration: InputDecoration(
+                              labelText: context.tr('邮箱', 'Email'),
                               hintText: 'alice@example.com',
-                              prefixIcon: Icon(Icons.mail_outline),
+                              prefixIcon: const Icon(Icons.mail_outline),
                             ),
                             validator: _validateEmail,
                           ),
@@ -119,15 +132,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           TextFormField(
                             key: const Key('register-password'),
                             controller: _passwordController,
+                            autovalidateMode:
+                                AutovalidateMode.onUserInteraction,
                             obscureText: _obscure,
                             textInputAction: TextInputAction.next,
                             autofillHints: const [AutofillHints.newPassword],
                             decoration: InputDecoration(
-                              labelText: '密码',
-                              helperText: '12–128 个字符',
+                              labelText: context.tr('密码', 'Password'),
+                              helperText:
+                                  context.tr('12–128 个字符', '12–128 characters'),
                               prefixIcon: const Icon(Icons.lock_outline),
                               suffixIcon: IconButton(
-                                tooltip: _obscure ? '显示密码' : '隐藏密码',
+                                tooltip: _obscure
+                                    ? context.tr('显示密码', 'Show password')
+                                    : context.tr('隐藏密码', 'Hide password'),
                                 onPressed: () =>
                                     setState(() => _obscure = !_obscure),
                                 icon: Icon(
@@ -143,16 +161,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           TextFormField(
                             key: const Key('register-confirm'),
                             controller: _confirmController,
+                            autovalidateMode:
+                                AutovalidateMode.onUserInteraction,
                             obscureText: _obscure,
                             textInputAction: TextInputAction.done,
                             onFieldSubmitted: (_) => _submit(),
-                            decoration: const InputDecoration(
-                              labelText: '确认密码',
-                              prefixIcon: Icon(Icons.lock_reset_outlined),
+                            decoration: InputDecoration(
+                              labelText: context.tr('确认密码', 'Confirm password'),
+                              prefixIcon: const Icon(Icons.lock_reset_outlined),
                             ),
                             validator: (value) {
                               if (value != _passwordController.text) {
-                                return '两次输入的密码不一致';
+                                return context.tr(
+                                    '两次输入的密码不一致', 'Passwords do not match');
                               }
                               return null;
                             },
@@ -164,9 +185,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           const SizedBox(height: 20),
                           PrimaryButton(
                             key: const Key('register-submit'),
-                            label: '注册并登录',
+                            label: context.tr('注册并登录', 'Sign up and sign in'),
                             loading: _submitting,
-                            loadingLabel: '注册中…',
+                            loadingLabel: context.tr('注册中…', 'Signing up…'),
                             onPressed: _submit,
                           ),
                         ],
@@ -174,15 +195,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     const SizedBox(height: 16),
                     InfoNote(
-                      message:
+                      message: context.tr(
                           '注册成功后会自动登录并轮换刷新令牌。当前连接：${AppScope.of(context).config.apiBaseUrl}',
+                          'You will be signed in automatically after registration. Server: ${AppScope.of(context).config.apiBaseUrl}'),
                     ),
                     const SizedBox(height: 8),
                     TextButton(
                       onPressed: _submitting
                           ? null
                           : () => Navigator.of(context).pop(),
-                      child: Text('已有账户？返回登录',
+                      child: Text(
+                          context.tr(
+                              '已有账户？返回登录', 'Already have an account? Sign in'),
                           style: TextStyle(color: scheme.primary)),
                     ),
                   ],

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'core/api/api_client.dart';
 import 'core/config.dart';
+import 'core/localization/locale_controller.dart';
 import 'features/fx/fx_history_tracker.dart';
 import 'features/fx/fx_repository.dart';
 import 'features/session/session_controller.dart';
@@ -21,6 +22,7 @@ class AppServices {
     required this.transferTracker,
     required this.fxRepository,
     required this.fxHistoryTracker,
+    required this.localeController,
   });
 
   final AppConfig config;
@@ -32,6 +34,7 @@ class AppServices {
   final TransferTracker transferTracker;
   final FxRepository fxRepository;
   final FxHistoryTracker fxHistoryTracker;
+  final LocaleController localeController;
 }
 
 class AppScope extends InheritedWidget {

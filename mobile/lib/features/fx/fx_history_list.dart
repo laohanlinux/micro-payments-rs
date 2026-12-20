@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/format.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/empty_state.dart';
@@ -33,12 +34,16 @@ class FxHistoryList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '兑换历史',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            Expanded(
+              child: Text(
+                context.tr('兑换历史', 'Exchange history'),
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             if (loading)
               SizedBox(
                 width: 16,
@@ -48,7 +53,11 @@ class FxHistoryList extends StatelessWidget {
               )
             else if (error.isEmpty)
               Text(
-                '${records.length} 笔',
+                context.tr(
+                    '${records.length} 笔',
+                    records.length == 1
+                        ? '1 record'
+                        : '${records.length} records'),
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
           ],
@@ -65,7 +74,7 @@ class FxHistoryList extends StatelessWidget {
             const SizedBox(height: 10),
             SecondaryButton(
               key: const Key('fx-history-retry'),
-              label: '重试',
+              label: context.tr('重试', 'Retry'),
               icon: Icons.refresh,
               onPressed: onRetry,
             ),
@@ -81,17 +90,20 @@ class FxHistoryList extends StatelessWidget {
               const SizedBox(height: 2),
               SecondaryButton(
                 key: const Key('fx-history-load-more'),
-                label: loadingMore ? '加载中…' : '加载更多',
+                label: loadingMore
+                    ? context.tr('加载中…', 'Loading…')
+                    : context.tr('加载更多', 'Load more'),
                 icon: Icons.expand_more,
                 onPressed: loadingMore ? null : onLoadMore,
               ),
               const SizedBox(height: 10),
             ],
           ] else if (error.isEmpty)
-            const EmptyState(
+            EmptyState(
               icon: Icons.history,
-              title: '还没有兑换记录',
-              message: '完成货币兑换后，兑换记录会显示在这里。',
+              title: context.tr('还没有兑换记录', 'No exchange history yet'),
+              message: context.tr('完成货币兑换后，兑换记录会显示在这里。',
+                  'Completed exchanges will appear here.'),
             ),
         ],
       ],
@@ -160,21 +172,25 @@ class _FxHistoryTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '汇率 1 ${record.sell.currency} = '
-                  '${record.rate} ${record.buy.currency}',
+                  context.tr(
+                      '汇率 1 ${record.sell.currency} = ${record.rate} ${record.buy.currency}',
+                      'Rate 1 ${record.sell.currency} = ${record.rate} ${record.buy.currency}'),
                   style:
                       TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '手续费 ${formatMoney(record.fee, showCurrencyCode: true)}',
+                  context.tr(
+                      '手续费 ${formatMoney(record.fee, showCurrencyCode: true)}',
+                      'Fee ${formatMoney(record.fee, showCurrencyCode: true)}'),
                   style:
                       TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${formatDateTime(record.createdAt)} · '
-                  '交易号 ${shortId(record.id)}',
+                  context.tr(
+                      '${formatDateTime(record.createdAt)} · 交易号 ${shortId(record.id)}',
+                      '${formatDateTime(record.createdAt)} · Tx ${shortId(record.id)}'),
                   style:
                       TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                 ),

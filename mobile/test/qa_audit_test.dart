@@ -7,6 +7,7 @@ import 'package:payments_mobile/features/home_shell.dart';
 import 'package:payments_mobile/features/transfer/demo_accounts.dart';
 import 'package:payments_mobile/features/transfer/transfer_tracker.dart';
 import 'package:payments_mobile/features/wallet/models.dart';
+import 'package:payments_mobile/features/wallet/statement_sheet.dart';
 import 'package:payments_mobile/features/wallet/wallet_registry.dart';
 
 import 'support/fake_gateway.dart';
@@ -188,6 +189,7 @@ void main() {
     await _clearSnackBar(tester);
 
     await _tapVisible(tester, find.text('开通新币种钱包'));
+    expect(find.byKey(const Key('currency-KWD')), findsNothing);
     await tester.tap(find.byKey(const Key('currency-EUR')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('create-wallet-submit')));
@@ -240,8 +242,13 @@ void main() {
     expect(find.text('近 30 天'), findsOneWidget);
     expect(find.text('共 1 笔流水'), findsOneWidget);
     await _tapVisible(tester, find.text('复制 CSV'));
-    expect(find.text('CSV 已复制到剪贴板'), findsOneWidget);
-    await _clearSnackBar(tester);
+    expect(
+      find.descendant(
+        of: find.byType(StatementSheet),
+        matching: find.text('CSV 已复制到剪贴板'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();
 
@@ -330,7 +337,7 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await _tapVisible(tester, find.text('如何获取收款钱包 ID？'));
     expect(find.text('获取钱包 ID'), findsOneWidget);
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('transfer-submit')));
@@ -347,11 +354,19 @@ void main() {
     final eurAccount =
         demoTransferAccounts.firstWhere((account) => account.currency == 'EUR');
     await _tapVisible(
+        tester, find.byKey(const Key('transfer-account-selector')));
+    await _tapVisible(
         tester, find.byKey(Key('transfer-account-${eurAccount.walletId}')));
+    expect(find.byKey(const Key('transfer-account-selector')), findsOneWidget);
+    expect(find.byKey(Key('transfer-account-${eurAccount.walletId}')),
+        findsNothing);
+    expect(find.text('Bob · EUR'), findsOneWidget);
     expect(find.text('当前没有 EUR 付款钱包，请先开通对应币种钱包'), findsOneWidget);
 
     final usdAccount =
         demoTransferAccounts.firstWhere((account) => account.currency == 'USD');
+    await _tapVisible(
+        tester, find.byKey(const Key('transfer-account-selector')));
     await _tapVisible(
         tester, find.byKey(Key('transfer-account-${usdAccount.walletId}')));
     expect(find.text('当前没有 EUR 付款钱包，请先开通对应币种钱包'), findsNothing);
@@ -389,7 +404,7 @@ void main() {
     expect(find.text('服务暂时不可用，请稍后重试'), findsOneWidget);
     harness.gateway.failingRequests.clear();
 
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
     expect(find.text('我发起的转账'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('已完成'), 200);
@@ -430,6 +445,59 @@ void main() {
     expect(find.text('还没有钱包'), findsOneWidget);
   });
 
+  testWidgets(
+      'transfer selectors collapse after choosing and confirm stays above the keyboard',
+      (tester) async {
+    tester.view.physicalSize = const Size(402, 874);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewInsets();
+    });
+
+    final harness = TestHarness();
+    await _seedWallet(harness, 'w-usd', 'USD', 10000);
+    await _seedWallet(harness, 'w-eur', 'EUR', 5000);
+    await _signIn(harness);
+    await tester.pumpWidget(harness.app);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('转账'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('发起转账').first);
+
+    const accountSelectorKey = Key('transfer-account-selector');
+    const fromSelectorKey = Key('transfer-from-selector');
+    final firstAccount = demoTransferAccounts.first;
+    final accountChip =
+        find.byKey(Key('transfer-account-${firstAccount.walletId}'));
+
+    expect(find.byKey(accountSelectorKey), findsOneWidget);
+    expect(accountChip, findsNothing);
+    expect(
+        find.byKey(const Key('transfer-submit')).hitTestable(), findsOneWidget);
+
+    await _tapVisible(tester, find.byKey(accountSelectorKey));
+    expect(accountChip, findsOneWidget);
+    await _tapVisible(tester, accountChip);
+    expect(accountChip, findsNothing);
+    expect(find.text('Bob · USD'), findsOneWidget);
+
+    await _tapVisible(tester, find.byKey(fromSelectorKey));
+    expect(find.byKey(const Key('transfer-from-w-usd')), findsOneWidget);
+    expect(find.byKey(const Key('transfer-from-w-eur')), findsOneWidget);
+    await _tapVisible(tester, find.byKey(const Key('transfer-from-w-eur')));
+    expect(find.byKey(const Key('transfer-from-w-eur')), findsNothing);
+    expect(find.text('EUR · w-eur'), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const Key('transfer-submit'));
+    expect(button.hitTestable(), findsOneWidget);
+    expect(tester.getRect(button).bottom, lessThanOrEqualTo(874 - 320));
+  });
+
   testWidgets('fx tab: quote, swap, convert, history, expiry and errors',
       (tester) async {
     final harness = TestHarness();
@@ -451,6 +519,8 @@ void main() {
     expect(find.text('请输入金额'), findsOneWidget);
 
     await _enterAmount(tester, const Key('fx-amount'), '100');
+    await tester.pump();
+    expect(find.text('请输入金额'), findsNothing);
     await _tapVisible(tester, find.byKey(const Key('fx-quote-submit')));
     expect(find.text('报价详情'), findsOneWidget);
     expect(find.textContaining('剩余'), findsOneWidget);
@@ -710,7 +780,7 @@ void main() {
     expect(tester.takeException(), isNull, reason: 'login screen');
     await _tapVisible(tester, find.byKey(const Key('go-register')));
     expect(tester.takeException(), isNull, reason: 'register screen');
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
   });
 
@@ -777,7 +847,7 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     expect(tester.takeException(), isNull,
         reason: 'create transfer screen scrolled');
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(find.text('我发起的转账'), 200,
@@ -787,7 +857,7 @@ void main() {
     await _tapVisible(tester, find.text(r'$5.00'));
     expect(find.text('转账详情'), findsOneWidget);
     expect(tester.takeException(), isNull, reason: 'transfer detail');
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('兑换'));

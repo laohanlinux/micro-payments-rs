@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/format.dart';
+import '../../core/localization/app_strings.dart';
 import 'demo_accounts.dart';
 
 class TransferAccountList extends StatelessWidget {
@@ -9,15 +10,15 @@ class TransferAccountList extends StatelessWidget {
     required this.accounts,
     required this.onSelected,
     this.selectedWalletId,
-    this.title = '账号列表',
-    this.subtitle = '点击账号快速填入收款钱包',
+    this.title,
+    this.subtitle,
   });
 
   final List<TransferAccount> accounts;
   final ValueChanged<TransferAccount>? onSelected;
   final String? selectedWalletId;
-  final String title;
-  final String subtitle;
+  final String? title;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -27,21 +28,27 @@ class TransferAccountList extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(
-              title,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            Expanded(
+              child: Text(
+                title ?? context.tr('账号列表', 'Accounts'),
+                style:
+                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+              ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
-              '${accounts.length} 个账号',
+              context.tr(
+                  '${accounts.length} 个账号', '${accounts.length} accounts'),
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
             ),
           ],
         ),
-        if (subtitle.isNotEmpty) ...[
+        if ((subtitle ?? '').isNotEmpty) ...[
           const SizedBox(height: 4),
           Text(
-            subtitle,
+            subtitle ??
+                context.tr('点击账号快速填入收款钱包',
+                    'Tap an account to fill the recipient wallet'),
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
         ],
@@ -78,9 +85,7 @@ class TransferAccountTile extends StatelessWidget {
     final initial =
         account.name.isEmpty ? '?' : account.name.substring(0, 1).toUpperCase();
     return Material(
-      color: selected
-          ? scheme.primary.withAlpha(14)
-          : const Color(0xFFF8FAFC),
+      color: selected ? scheme.primary.withAlpha(14) : const Color(0xFFF8FAFC),
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         key: Key('transfer-account-${account.walletId}'),

@@ -32,7 +32,12 @@ class PrimaryButton extends StatelessWidget {
         else if (icon != null)
           Icon(icon, size: 20),
         if (loading || icon != null) const SizedBox(width: 8),
-        Text(loading ? (loadingLabel ?? label) : label),
+        Flexible(
+          child: Text(
+            loading ? (loadingLabel ?? label) : label,
+            textAlign: TextAlign.center,
+          ),
+        ),
       ],
     );
     return FilledButton(
@@ -60,7 +65,9 @@ class SecondaryButton extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (icon != null) ...[Icon(icon, size: 20), const SizedBox(width: 8)],
-        Text(label),
+        Flexible(
+          child: Text(label, textAlign: TextAlign.center),
+        ),
       ],
     );
     return OutlinedButton(onPressed: onPressed, child: child);

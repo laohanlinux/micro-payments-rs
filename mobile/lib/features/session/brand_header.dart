@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/localization/app_strings.dart';
+
 class BrandHeader extends StatelessWidget {
   const BrandHeader({super.key, required this.subtitle});
 
@@ -31,9 +33,9 @@ class BrandHeader extends StatelessWidget {
               color: Colors.white, size: 38),
         ),
         const SizedBox(height: 18),
-        const Text(
-          '微付钱包',
-          style: TextStyle(
+        Text(
+          context.tr('微付钱包', 'Micro Pay'),
+          style: const TextStyle(
               fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5),
         ),
         const SizedBox(height: 6),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../core/widgets/info_note.dart';
@@ -40,7 +41,8 @@ class _CreateWalletSheetState extends State<CreateWalletSheet> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '开通钱包失败，请稍后重试';
+        _error = AppStrings.current
+            .t('开通钱包失败，请稍后重试', 'Failed to open wallet; please try again');
         _submitting = false;
       });
     }
@@ -70,14 +72,15 @@ class _CreateWalletSheetState extends State<CreateWalletSheet> {
             const SizedBox(height: 16),
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    '开通钱包',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                    context.tr('开通钱包', 'Open wallet'),
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.w700),
                   ),
                 ),
                 IconButton(
-                  tooltip: '关闭',
+                  tooltip: context.tr('关闭', 'Close'),
                   onPressed:
                       _submitting ? null : () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close),
@@ -85,7 +88,8 @@ class _CreateWalletSheetState extends State<CreateWalletSheet> {
               ],
             ),
             Text(
-              '选择币种，每个币种最多开通一个钱包。',
+              context.tr('选择币种，每个币种最多开通一个钱包。',
+                  'Choose a currency. One wallet per currency.'),
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
@@ -117,9 +121,9 @@ class _CreateWalletSheetState extends State<CreateWalletSheet> {
             const SizedBox(height: 20),
             PrimaryButton(
               key: const Key('create-wallet-submit'),
-              label: '开通 $_currency 钱包',
+              label: context.tr('开通 $_currency 钱包', 'Open $_currency wallet'),
               loading: _submitting,
-              loadingLabel: '开通中…',
+              loadingLabel: context.tr('开通中…', 'Opening…'),
               onPressed: _submit,
             ),
           ],
@@ -166,14 +170,17 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
     } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
-        _error =
-            error.statusCode == 404 ? '未找到该钱包，或它不属于当前账户' : error.displayMessage;
+        _error = error.statusCode == 404
+            ? AppStrings.current.t('未找到该钱包，或它不属于当前账户',
+                'Wallet not found, or it does not belong to this account')
+            : error.displayMessage;
         _submitting = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '关联钱包失败，请稍后重试';
+        _error = AppStrings.current
+            .t('关联钱包失败，请稍后重试', 'Failed to link wallet; please try again');
         _submitting = false;
       });
     }
@@ -205,15 +212,15 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      '关联已有钱包',
-                      style:
-                          TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                      context.tr('关联已有钱包', 'Link existing wallet'),
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w700),
                     ),
                   ),
                   IconButton(
-                    tooltip: '关闭',
+                    tooltip: context.tr('关闭', 'Close'),
                     onPressed:
                         _submitting ? null : () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close),
@@ -221,25 +228,30 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
                 ],
               ),
               Text(
-                '输入在另一台设备创建的钱包 ID，服务端会校验归属。',
+                context.tr('输入在另一台设备创建的钱包 ID，服务端会校验归属。',
+                    'Enter a wallet ID created on another device; ownership is verified by the server.'),
                 style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 16),
               TextFormField(
                 key: const Key('adopt-wallet-input'),
                 controller: _controller,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 textInputAction: TextInputAction.done,
                 onFieldSubmitted: (_) => _submit(),
-                decoration: const InputDecoration(
-                  labelText: '钱包 ID',
-                  hintText: '例如 0192f0e0-7b3a-7c4d-9e11-2a3b4c5d6e7f',
-                  prefixIcon: Icon(Icons.link),
+                decoration: InputDecoration(
+                  labelText: context.tr('钱包 ID', 'Wallet ID'),
+                  hintText: '0192f0e0-7b3a-7c4d-9e11-2a3b4c5d6e7f',
+                  prefixIcon: const Icon(Icons.link),
                 ),
-                validator: (value) =>
-                    (value == null || value.trim().isEmpty) ? '请输入钱包 ID' : null,
+                validator: (value) => (value == null || value.trim().isEmpty)
+                    ? context.tr('请输入钱包 ID', 'Enter a wallet ID')
+                    : null,
               ),
               const SizedBox(height: 12),
-              const InfoNote(message: '网关暂未提供钱包列表接口，本应用会在本机记住已开通或关联的钱包。'),
+              InfoNote(
+                  message: context.tr('网关暂未提供钱包列表接口，本应用会在本机记住已开通或关联的钱包。',
+                      'The gateway has no wallet list endpoint yet, so opened or linked wallets are remembered on this device.')),
               if (_error.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 ErrorBanner(message: _error),
@@ -247,9 +259,9 @@ class _AdoptWalletSheetState extends State<AdoptWalletSheet> {
               const SizedBox(height: 20),
               PrimaryButton(
                 key: const Key('adopt-wallet-submit'),
-                label: '关联钱包',
+                label: context.tr('关联钱包', 'Link wallet'),
                 loading: _submitting,
-                loadingLabel: '校验中…',
+                loadingLabel: context.tr('校验中…', 'Verifying…'),
                 onPressed: _submit,
               ),
             ],

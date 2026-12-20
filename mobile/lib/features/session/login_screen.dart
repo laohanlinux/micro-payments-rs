@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app_services.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
@@ -33,8 +34,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String? _validateEmail(String? value) {
     final text = (value ?? '').trim();
-    if (text.isEmpty) return '请输入邮箱';
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) return '邮箱格式不正确';
+    if (text.isEmpty) return AppStrings.current.t('请输入邮箱', 'Enter your email');
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
+      return AppStrings.current.t('邮箱格式不正确', 'Invalid email address');
+    }
     return null;
   }
 
@@ -60,7 +63,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '登录失败，请稍后重试';
+        _error = AppStrings.current
+            .t('登录失败，请稍后重试', 'Sign-in failed; please try again');
         _submitting = false;
       });
     }
@@ -87,21 +91,24 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const BrandHeader(subtitle: '多币种钱包 · 转账 · 实时兑换'),
+                    BrandHeader(
+                        subtitle: context.tr('多币种钱包 · 转账 · 实时兑换',
+                            'Multi-currency wallets · Transfers · Live FX')),
                     const SizedBox(height: 32),
                     AppCard(
                       padding: const EdgeInsets.all(20),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            '欢迎回来',
-                            style: TextStyle(
+                          Text(
+                            context.tr('欢迎回来', 'Welcome back'),
+                            style: const TextStyle(
                                 fontSize: 20, fontWeight: FontWeight.w700),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '登录以管理你的钱包与资金',
+                            context.tr('登录以管理你的钱包与资金',
+                                'Sign in to manage your wallets and funds'),
                             style: TextStyle(
                                 fontSize: 13, color: scheme.onSurfaceVariant),
                           ),
@@ -109,13 +116,15 @@ class _LoginScreenState extends State<LoginScreen> {
                           TextFormField(
                             key: const Key('login-email'),
                             controller: _emailController,
+                            autovalidateMode:
+                                AutovalidateMode.onUserInteraction,
                             keyboardType: TextInputType.emailAddress,
                             textInputAction: TextInputAction.next,
                             autofillHints: const [AutofillHints.email],
-                            decoration: const InputDecoration(
-                              labelText: '邮箱',
+                            decoration: InputDecoration(
+                              labelText: context.tr('邮箱', 'Email'),
                               hintText: 'alice@example.com',
-                              prefixIcon: Icon(Icons.mail_outline),
+                              prefixIcon: const Icon(Icons.mail_outline),
                             ),
                             validator: _validateEmail,
                           ),
@@ -123,15 +132,19 @@ class _LoginScreenState extends State<LoginScreen> {
                           TextFormField(
                             key: const Key('login-password'),
                             controller: _passwordController,
+                            autovalidateMode:
+                                AutovalidateMode.onUserInteraction,
                             obscureText: _obscure,
                             textInputAction: TextInputAction.done,
                             autofillHints: const [AutofillHints.password],
                             onFieldSubmitted: (_) => _submit(),
                             decoration: InputDecoration(
-                              labelText: '密码',
+                              labelText: context.tr('密码', 'Password'),
                               prefixIcon: const Icon(Icons.lock_outline),
                               suffixIcon: IconButton(
-                                tooltip: _obscure ? '显示密码' : '隐藏密码',
+                                tooltip: _obscure
+                                    ? context.tr('显示密码', 'Show password')
+                                    : context.tr('隐藏密码', 'Hide password'),
                                 onPressed: () =>
                                     setState(() => _obscure = !_obscure),
                                 icon: Icon(
@@ -143,7 +156,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             validator: (value) =>
                                 (value == null || value.isEmpty)
-                                    ? '请输入密码'
+                                    ? context.tr('请输入密码', 'Enter your password')
                                     : null,
                           ),
                           if (_error.isNotEmpty) ...[
@@ -153,26 +166,27 @@ class _LoginScreenState extends State<LoginScreen> {
                           const SizedBox(height: 20),
                           PrimaryButton(
                             key: const Key('login-submit'),
-                            label: '登录',
+                            label: context.tr('登录', 'Sign in'),
                             loading: _submitting,
-                            loadingLabel: '登录中…',
+                            loadingLabel: context.tr('登录中…', 'Signing in…'),
                             onPressed: _submit,
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          '还没有账户？',
+                          context.tr('还没有账户？', "Don't have an account?"),
                           style: TextStyle(color: scheme.onSurfaceVariant),
                         ),
                         TextButton(
                           key: const Key('go-register'),
                           onPressed: _submitting ? null : _openRegister,
-                          child: const Text('立即注册'),
+                          child: Text(context.tr('立即注册', 'Sign up')),
                         ),
                       ],
                     ),

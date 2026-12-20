@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/localization/app_strings.dart';
+
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
 
@@ -26,8 +28,9 @@ class SplashScreen extends StatelessWidget {
                   color: Colors.white, size: 38),
             ),
             const SizedBox(height: 20),
-            const Text('微付钱包',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+            Text(context.tr('微付钱包', 'Micro Pay'),
+                style:
+                    const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
             const SizedBox(height: 20),
             SizedBox(
               width: 24,

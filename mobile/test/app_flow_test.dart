@@ -67,7 +67,7 @@ void main() {
     expect(find.text('入账'), findsOneWidget);
 
     // Back to the wallet list.
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
     expect(find.text(r'$12.50'), findsOneWidget);
 
@@ -80,6 +80,8 @@ void main() {
     await tester.tap(find.text('发起转账').first);
     await tester.pumpAndSettle();
     expect(find.text('账号列表'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('transfer-account-selector')));
+    await tester.pumpAndSettle();
     await tester.tap(find
         .byKey(Key('transfer-account-${demoTransferAccounts.first.walletId}')));
     await tester.pumpAndSettle();
@@ -102,7 +104,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已完成'), findsOneWidget);
 
-    await tester.pageBack();
+    await tapBackButton(tester);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();

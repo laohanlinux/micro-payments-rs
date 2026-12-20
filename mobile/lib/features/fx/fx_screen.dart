@@ -6,6 +6,7 @@ import '../../app_services.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/format.dart';
 import '../../core/idempotency.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/amount_field.dart';
 import '../../core/widgets/app_card.dart';
@@ -177,7 +178,8 @@ class _FxScreenState extends State<FxScreen> {
         _historyNextCursor = '';
         _historyLoading = false;
         _historyLoadingMore = false;
-        _historyError = '兑换历史加载失败，已显示本地记录';
+        _historyError = AppStrings.current.t('兑换历史加载失败，已显示本地记录',
+            'Failed to load history; showing local records');
       });
     }
   }
@@ -215,7 +217,9 @@ class _FxScreenState extends State<FxScreen> {
       if (!mounted) return;
       setState(() => _historyLoadingMore = false);
       messenger.showSnackBar(
-        const SnackBar(content: Text('加载更多兑换历史失败，请重试')),
+        SnackBar(
+            content: Text(AppStrings.current.t('加载更多兑换历史失败，请重试',
+                'Failed to load more history; please retry'))),
       );
     }
   }
@@ -240,7 +244,8 @@ class _FxScreenState extends State<FxScreen> {
       );
     } catch (_) {
       if (!mounted) return;
-      setState(() => _historyError = '兑换历史更新失败，请点击刷新重试');
+      setState(() => _historyError = AppStrings.current
+          .t('兑换历史更新失败，请点击刷新重试', 'Failed to update history; refresh to retry'));
       return;
     }
     await _loadHistory();
@@ -283,7 +288,8 @@ class _FxScreenState extends State<FxScreen> {
     if (!_canConvert || _quoteLoading) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_from == _to) {
-      setState(() => _error = '卖出与买入币种必须不同');
+      setState(() => _error = AppStrings.current
+          .t('卖出与买入币种必须不同', 'Sell and buy currencies must differ'));
       return;
     }
     final inputCurrency = _side == FxSide.sell ? _from : _to;
@@ -320,7 +326,8 @@ class _FxScreenState extends State<FxScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '获取报价失败，请稍后重试';
+        _error = AppStrings.current
+            .t('获取报价失败，请稍后重试', 'Failed to get a quote; please try again');
         _quoteLoading = false;
       });
     }
@@ -330,7 +337,8 @@ class _FxScreenState extends State<FxScreen> {
     final quote = _quote;
     if (quote == null || _convertLoading || quote.isConverted) return;
     if (quote.isExpiredAt(DateTime.now())) {
-      setState(() => _error = '报价已过期，请重新询价');
+      setState(() => _error = AppStrings.current
+          .t('报价已过期，请重新询价', 'Quote expired; request a new one'));
       return;
     }
     final services = AppScope.of(context);
@@ -352,7 +360,8 @@ class _FxScreenState extends State<FxScreen> {
         _quote = converted;
         _convertLoading = false;
       });
-      messenger.showSnackBar(const SnackBar(content: Text('兑换成功')));
+      messenger.showSnackBar(SnackBar(
+          content: Text(AppStrings.current.t('兑换成功', 'Exchange completed'))));
       await _recordHistory(converted);
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -363,7 +372,8 @@ class _FxScreenState extends State<FxScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = '兑换失败，请稍后重试';
+        _error = AppStrings.current
+            .t('兑换失败，请稍后重试', 'Exchange failed; please try again');
         _convertLoading = false;
       });
     }
@@ -405,10 +415,11 @@ class _FxScreenState extends State<FxScreen> {
     final remaining = quote == null ? Duration.zero : quote.remainingAt(now);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('货币兑换'),
+        title: Text(context.tr('货币兑换', 'Currency exchange')),
         actions: [
           IconButton(
-            tooltip: '刷新可用钱包与兑换历史',
+            tooltip: context.tr(
+                '刷新可用钱包与兑换历史', 'Refresh wallets and exchange history'),
             onPressed: () {
               _loadAvailableCurrencies();
               _loadHistory(showLoading: true);
@@ -427,9 +438,10 @@ class _FxScreenState extends State<FxScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    '可用钱包',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  Text(
+                    context.tr('可用钱包', 'Available wallets'),
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   if (_currenciesLoading)
@@ -443,7 +455,7 @@ class _FxScreenState extends State<FxScreen> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '正在读取本机钱包…',
+                          context.tr('正在读取本机钱包…', 'Loading local wallets…'),
                           style: TextStyle(
                               fontSize: 12, color: scheme.onSurfaceVariant),
                         ),
@@ -452,15 +464,17 @@ class _FxScreenState extends State<FxScreen> {
                   else if (_availableCurrencies.length < 2) ...[
                     Text(
                       _availableCurrencies.isEmpty
-                          ? '尚未在本机发现钱包。兑换前请先在「钱包」页开通卖出与买入币种的钱包。'
-                          : '兑换需要两个不同币种的钱包，请再开通一个币种钱包。',
+                          ? context.tr('尚未在本机发现钱包。兑换前请先在「钱包」页开通卖出与买入币种的钱包。',
+                              'No wallets found on this device. Open sell and buy currency wallets in the Wallets tab first.')
+                          : context.tr('兑换需要两个不同币种的钱包，请再开通一个币种钱包。',
+                              'Exchange needs two wallets in different currencies; open one more wallet.'),
                       style: const TextStyle(
                           fontSize: 12, color: Color(0xFF92400E), height: 1.4),
                     ),
                     const SizedBox(height: 8),
                     SecondaryButton(
                       key: const Key('fx-open-wallets'),
-                      label: '去钱包页开通钱包',
+                      label: context.tr('去钱包页开通钱包', 'Open a wallet'),
                       icon: Icons.account_balance_wallet_outlined,
                       onPressed: widget.onOpenWallets,
                     ),
@@ -488,7 +502,7 @@ class _FxScreenState extends State<FxScreen> {
                       Expanded(
                         child: _currencyDropdown(
                           key: const Key('fx-from'),
-                          label: '卖出币种',
+                          label: context.tr('卖出币种', 'Sell currency'),
                           value: _from,
                           enabled: _interactive,
                           onChanged: (next) {
@@ -507,7 +521,7 @@ class _FxScreenState extends State<FxScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         child: IconButton(
                           key: const Key('fx-swap'),
-                          tooltip: '交换币种',
+                          tooltip: context.tr('交换币种', 'Swap currencies'),
                           onPressed: _interactive ? _swapCurrencies : null,
                           icon: const Icon(Icons.swap_horiz),
                         ),
@@ -515,7 +529,7 @@ class _FxScreenState extends State<FxScreen> {
                       Expanded(
                         child: _currencyDropdown(
                           key: const Key('fx-to'),
-                          label: '买入币种',
+                          label: context.tr('买入币种', 'Buy currency'),
                           value: _to,
                           enabled: _interactive,
                           onChanged: (next) {
@@ -535,11 +549,13 @@ class _FxScreenState extends State<FxScreen> {
                   const SizedBox(height: 16),
                   SegmentedButton<FxSide>(
                     key: const Key('fx-side'),
-                    segments: const [
+                    segments: [
                       ButtonSegment<FxSide>(
-                          value: FxSide.sell, label: Text('卖出金额')),
+                          value: FxSide.sell,
+                          label: Text(context.tr('卖出金额', 'Sell amount'))),
                       ButtonSegment<FxSide>(
-                          value: FxSide.buy, label: Text('买入金额')),
+                          value: FxSide.buy,
+                          label: Text(context.tr('买入金额', 'Buy amount'))),
                     ],
                     selected: {_side},
                     onSelectionChanged: !_interactive
@@ -558,7 +574,9 @@ class _FxScreenState extends State<FxScreen> {
                     key: const Key('fx-amount'),
                     controller: _amountController,
                     currency: inputCurrency,
-                    label: _side == FxSide.sell ? '卖出金额' : '买入金额',
+                    label: _side == FxSide.sell
+                        ? context.tr('卖出金额', 'Sell amount')
+                        : context.tr('买入金额', 'Buy amount'),
                     enabled: _interactive,
                     validator: (value) =>
                         validateAmountText(value, inputCurrency),
@@ -575,9 +593,9 @@ class _FxScreenState extends State<FxScreen> {
                   const SizedBox(height: 18),
                   PrimaryButton(
                     key: const Key('fx-quote-submit'),
-                    label: '获取报价',
+                    label: context.tr('获取报价', 'Get quote'),
                     loading: _quoteLoading,
-                    loadingLabel: '询价中…',
+                    loadingLabel: context.tr('询价中…', 'Quoting…'),
                     onPressed: _canConvert ? _requestQuote : null,
                   ),
                 ],
@@ -593,9 +611,9 @@ class _FxScreenState extends State<FxScreen> {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          '报价详情',
+                          context.tr('报价详情', 'Quote details'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -604,18 +622,19 @@ class _FxScreenState extends State<FxScreen> {
                       ),
                       const SizedBox(width: 8),
                       if (quote.isConverted)
-                        const _Tag(
-                            text: '已完成',
-                            color: Color(0xFF15803D),
-                            background: Color(0xFFE7F6EC))
+                        _Tag(
+                            text: context.tr('已完成', 'Completed'),
+                            color: const Color(0xFF15803D),
+                            background: const Color(0xFFE7F6EC))
                       else if (expired)
-                        const _Tag(
-                            text: '已过期',
-                            color: Color(0xFFB91C1C),
-                            background: Color(0xFFFDECEC))
+                        _Tag(
+                            text: context.tr('已过期', 'Expired'),
+                            color: const Color(0xFFB91C1C),
+                            background: const Color(0xFFFDECEC))
                       else
                         _Tag(
-                          text: '剩余 ${formatCountdown(remaining)}',
+                          text: context.tr('剩余 ${formatCountdown(remaining)}',
+                              '${formatCountdown(remaining)} left'),
                           color: const Color(0xFF2358E8),
                           background: const Color(0xFFE8F1FF),
                         ),
@@ -623,16 +642,16 @@ class _FxScreenState extends State<FxScreen> {
                   ),
                   const SizedBox(height: 14),
                   _QuoteRow(
-                      label: '卖出',
+                      label: context.tr('卖出', 'Sell'),
                       value: formatMoney(quote.sell, showCurrencyCode: true)),
                   _QuoteRow(
-                      label: '买入',
+                      label: context.tr('买入', 'Buy'),
                       value: formatMoney(quote.buy, showCurrencyCode: true)),
                   _QuoteRow(
-                      label: '手续费',
+                      label: context.tr('手续费', 'Fee'),
                       value: formatMoney(quote.fee, showCurrencyCode: true)),
                   _QuoteRow(
-                    label: '汇率',
+                    label: context.tr('汇率', 'Rate'),
                     value:
                         '1 ${quote.sell.currency} = ${quote.rate} ${quote.buy.currency}',
                   ),
@@ -655,7 +674,9 @@ class _FxScreenState extends State<FxScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '兑换成功 · 交易号 ${shortId(quote.transactionId!)}',
+                              context.tr(
+                                  '兑换成功 · 交易号 ${shortId(quote.transactionId!)}',
+                                  'Exchange completed · Tx ${shortId(quote.transactionId!)}'),
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -669,15 +690,17 @@ class _FxScreenState extends State<FxScreen> {
                   else ...[
                     PrimaryButton(
                       key: const Key('fx-convert-submit'),
-                      label: expired ? '报价已过期' : '确认兑换',
+                      label: expired
+                          ? context.tr('报价已过期', 'Quote expired')
+                          : context.tr('确认兑换', 'Confirm exchange'),
                       loading: _convertLoading,
-                      loadingLabel: '兑换中…',
+                      loadingLabel: context.tr('兑换中…', 'Exchanging…'),
                       onPressed: expired ? null : _convert,
                     ),
                     if (expired) ...[
                       const SizedBox(height: 10),
                       SecondaryButton(
-                        label: '重新询价',
+                        label: context.tr('重新询价', 'Get a new quote'),
                         onPressed: _requestQuote,
                       ),
                     ],
@@ -696,9 +719,10 @@ class _FxScreenState extends State<FxScreen> {
             onLoadMore: _historyNextCursor.isEmpty ? null : _loadMoreHistory,
           ),
           const SizedBox(height: 14),
-          const InfoNote(
-            message:
+          InfoNote(
+            message: context.tr(
                 '报价由服务端按精确十进制汇率生成并在短时内有效；确认兑换时提交报价 ID 与幂等键。兑换要求已开通卖出和买入币种的钱包。兑换历史来自服务端；网络不可用时回退显示本机缓存。',
+                'Quotes use exact decimal rates and expire quickly; confirming sends the quote ID and an idempotency key. Both sell and buy currency wallets are required. History comes from the server and falls back to local cache offline.'),
           ),
         ],
       ),
