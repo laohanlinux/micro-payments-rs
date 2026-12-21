@@ -329,10 +329,7 @@ impl Service {
         if let Some(error) = validation.finish() {
             return Err(error);
         }
-        if wallet.frozen {
-            return Err(store::wallet_frozen().context(format!("wallet {}", wallet.id)));
-        }
-        self.store.place_hold(id, wallet, amount.amount).await
+        self.store.place_hold(id, wallet_id, amount.amount).await
     }
 
     pub async fn capture(&self, id: Uuid, to: Uuid) -> Result<Hold, AppError> {

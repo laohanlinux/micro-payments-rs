@@ -13,55 +13,10 @@ use crate::domain::{
     model::{Step, Transfer, is_stale, rejection, rejection_reason},
     risk::Decision,
     screener::Screener,
-    state::State,
+    state::{Action, State},
     store::Store,
     wallet::Wallet,
 };
-
-#[derive(Clone, Copy)]
-enum Action {
-    Hold,
-    Capture,
-    Release,
-    TimedOut,
-}
-
-struct SagaStep {
-    name: &'static str,
-    action: Action,
-    next: Option<State>,
-    rejected: Option<State>,
-}
-
-fn saga(state: State) -> Option<SagaStep> {
-    Some(match state {
-        State::Pending => SagaStep {
-            name: "hold",
-            action: Action::Hold,
-            next: Some(State::FundsHeld),
-            rejected: Some(State::Failed),
-        },
-        State::InReview => SagaStep {
-            name: "review",
-            action: Action::TimedOut,
-            next: None,
-            rejected: Some(State::Compensating),
-        },
-        State::FundsHeld => SagaStep {
-            name: "capture",
-            action: Action::Capture,
-            next: Some(State::Completed),
-            rejected: Some(State::Compensating),
-        },
-        State::Compensating => SagaStep {
-            name: "release",
-            action: Action::Release,
-            next: Some(State::Reversed),
-            rejected: None,
-        },
-        State::Completed | State::Failed | State::Reversed => return None,
-    })
-}
 
 /// Drives transfers through the saga, one step at a time. Any number can run:
 /// claims and versions keep them out of each other's way.
@@ -154,7 +109,11 @@ impl Orchestrator {
             .as_ref()
             .map(|trace| trace.trace_id_hex())
             .unwrap_or_default();
-        let step_name = saga(transfer.state).map(|step| step.name).unwrap_or("none");
+        let step_name = transfer
+            .state
+            .transition()
+            .map(|step| step.name)
+            .unwrap_or("none");
         let trace = context
             .trace
             .clone()
@@ -186,7 +145,7 @@ impl Orchestrator {
     }
 
     async fn step_inner(&self, mut transfer: Transfer) -> bool {
-        let Some(step) = saga(transfer.state) else {
+        let Some(step) = transfer.state.transition() else {
             return true;
         };
         let name = step.name;

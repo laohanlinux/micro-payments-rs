@@ -50,6 +50,7 @@ use transfer::{
         Signals, State, Step, Store, Transfer, Velocity, Verdict,
         model::{rejection, rejection_reason, stale},
         risk,
+        state::{Action, TRANSITIONS},
         wallet::{Wallet, WalletDetails, WalletInfo},
     },
     handler::{TransferServiceClient, pb},
@@ -223,6 +224,70 @@ fn transitions_match_the_go_saga() {
     assert!(State::Failed.is_final());
     assert!(State::Reversed.is_final());
     assert!(!State::Pending.is_final());
+}
+
+#[test]
+fn transition_table_maps_every_live_state_to_its_action_and_targets() {
+    let expected = [
+        (
+            State::Pending,
+            "hold",
+            Action::Hold,
+            Some(State::FundsHeld),
+            Some(State::InReview),
+            Some(State::Failed),
+        ),
+        (
+            State::InReview,
+            "review",
+            Action::TimedOut,
+            Some(State::FundsHeld),
+            None,
+            Some(State::Compensating),
+        ),
+        (
+            State::FundsHeld,
+            "capture",
+            Action::Capture,
+            Some(State::Completed),
+            None,
+            Some(State::Compensating),
+        ),
+        (
+            State::Compensating,
+            "release",
+            Action::Release,
+            Some(State::Reversed),
+            None,
+            None,
+        ),
+    ];
+
+    assert_eq!(TRANSITIONS.len(), expected.len());
+    for (index, row) in TRANSITIONS.iter().enumerate() {
+        assert!(
+            TRANSITIONS[..index]
+                .iter()
+                .all(|earlier| earlier.from != row.from),
+            "{} has more than one row",
+            row.from
+        );
+    }
+    for (state, name, action, next, review, rejected) in expected {
+        let transition = state.transition().expect("live state has a row");
+        assert_eq!(transition.from, state);
+        assert_eq!(transition.name, name, "{state}");
+        assert_eq!(transition.action, action, "{state}");
+        assert_eq!(transition.next, next, "{state}");
+        assert_eq!(transition.review, review, "{state}");
+        assert_eq!(transition.rejected, rejected, "{state}");
+        assert!(!state.is_final(), "{state}");
+    }
+    for state in [State::Completed, State::Failed, State::Reversed] {
+        assert!(state.transition().is_none(), "{state}");
+        assert!(state.is_final(), "{state}");
+        assert!(!state.can_become(state), "{state}");
+    }
 }
 
 // ---------- risk engine ----------

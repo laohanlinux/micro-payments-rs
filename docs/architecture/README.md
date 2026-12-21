@@ -142,7 +142,7 @@ flowchart LR
 
 ### 转账 Saga 与钱包 Hold
 
-`transfer` 在创建转账时执行校验、幂等键检查和钱包预检，然后通过 `HoldService` 在 `wallet` 中冻结资金。Saga orchestrator 推进 hold/capture/release，记录 saga steps、风险决策和审计日志；最终通过 outbox 发布 `transfer.completed.v1`、`transfer.failed.v1` 或 `transfer.review_required.v1`。审核接口可由 `admin` 或 `ops` 证书访问，要求 reviewer token。
+`transfer` 在创建转账时执行校验、幂等键检查和钱包预检，只写入 `pending` 记录。异步 saga orchestrator 领取到期记录后，按单张状态转移表（`TRANSITIONS`）推进 `hold`/`capture`/`release`，通过 `HoldService` 在 `wallet` 中冻结、结算或释放资金，同时记录 saga steps、风险决策和审计日志；最终通过 outbox 发布 `transfer.completed.v1`、`transfer.failed.v1` 或 `transfer.review_required.v1`。审核接口可由 `admin` 或 `ops` 证书访问，要求 reviewer token。
 
 ### 后台管理：转账审核与用户角色
 

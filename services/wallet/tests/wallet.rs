@@ -33,7 +33,10 @@ use wallet::{
         StatementPageParams, UseQuoteParams,
     },
     domain::{
-        model::{NewTransaction, PostedTransaction, Posting, STATEMENT_HEADER, StatementLine},
+        model::{
+            NewTransaction, PostedTransaction, Posting, STATEMENT_HEADER, StatementLine,
+            TransactionDescription,
+        },
         service::{QuoteRequest, SETTLEMENT_ACCOUNT},
     },
     jobs::{Elector, Job, Runner},
@@ -278,6 +281,33 @@ fn statement_records_format_like_go() {
         currency: "XYZ".to_owned(),
     };
     assert!(unknown.record().is_err());
+}
+
+#[test]
+fn transaction_descriptions_keep_their_stored_text() {
+    let cases = [
+        (TransactionDescription::Deposit, "deposit"),
+        (TransactionDescription::Transfer, "transfer"),
+        (TransactionDescription::Hold, "hold"),
+        (TransactionDescription::HoldCaptured, "hold captured"),
+        (TransactionDescription::HoldReleased, "hold released"),
+        (TransactionDescription::FxConversion, "fx conversion"),
+    ];
+    for (description, expected) in cases {
+        assert_eq!(description.as_str(), expected);
+    }
+    assert_eq!(
+        TransactionDescription::from(HoldStatus::Held),
+        TransactionDescription::Hold
+    );
+    assert_eq!(
+        TransactionDescription::from(HoldStatus::Captured),
+        TransactionDescription::HoldCaptured
+    );
+    assert_eq!(
+        TransactionDescription::from(HoldStatus::Released),
+        TransactionDescription::HoldReleased
+    );
 }
 
 // ---------- service rules ----------
@@ -679,7 +709,7 @@ async fn the_ledger_rejects_an_unbalanced_transaction() {
     let result = service
         .store()
         .post_transaction(NewTransaction {
-            description: "unbalanced".to_owned(),
+            description: TransactionDescription::Deposit,
             postings: vec![Posting {
                 account_id: wallet,
                 direction: wallet::domain::model::Direction::Debit,
