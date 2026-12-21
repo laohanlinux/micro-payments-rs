@@ -9,7 +9,9 @@ import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/primary_button.dart';
+import '../../theme.dart';
 import 'deposit_sheet.dart';
 import 'models.dart';
 import 'statement_sheet.dart';
@@ -139,9 +141,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
     final receipt = await showModalBottomSheet<DepositReceipt>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: FocusColors.paper,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (_) => DepositSheet(wallet: widget.wallet),
     );
@@ -158,9 +160,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: FocusColors.paper,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (_) => StatementSheet(wallet: widget.wallet),
     );
@@ -176,25 +178,25 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final wallet = widget.wallet;
     return Scaffold(
       appBar: AppBar(
         title: Text(
             context.tr('${wallet.currency} 钱包', '${wallet.currency} wallet')),
         actions: [
-          IconButton(
+          SoftIconButton(
             tooltip: context.tr('刷新', 'Refresh'),
             onPressed: _refresh,
-            icon: const Icon(Icons.refresh),
+            icon: Icons.refresh_rounded,
           ),
+          const SizedBox(width: 20),
         ],
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 32),
           children: [
             _BalanceCard(
               wallet: wallet,
@@ -208,7 +210,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                 Expanded(
                   child: _QuickAction(
                     label: context.tr('充值', 'Deposit'),
-                    icon: Icons.add_card_outlined,
+                    icon: Icons.add_card_rounded,
+                    background: FocusColors.greenWash,
+                    foreground: FocusColors.greenDeep,
                     onTap: _openDeposit,
                   ),
                 ),
@@ -216,7 +220,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                 Expanded(
                   child: _QuickAction(
                     label: context.tr('导出账单', 'Statement'),
-                    icon: Icons.receipt_long_outlined,
+                    icon: Icons.receipt_long_rounded,
+                    background: FocusColors.skyWash,
+                    foreground: FocusColors.skyDeep,
                     onTap: _openStatement,
                   ),
                 ),
@@ -224,7 +230,9 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                 Expanded(
                   child: _QuickAction(
                     label: context.tr('复制钱包 ID', 'Copy wallet ID'),
-                    icon: Icons.copy_outlined,
+                    icon: Icons.copy_rounded,
+                    background: FocusColors.amberWash,
+                    foreground: FocusColors.amberDeep,
                     onTap: _copyWalletId,
                   ),
                 ),
@@ -236,18 +244,16 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                 Expanded(
                   child: Text(
                     context.tr('最近流水', 'Recent entries'),
-                    style: const TextStyle(
-                        fontSize: 17, fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.headlineSmall,
                   ),
                 ),
                 if (_entriesLoading)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
+                  const Padding(
+                    padding: EdgeInsets.only(left: 8),
                     child: SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: scheme.primary),
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   ),
               ],
@@ -259,7 +265,7 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
               SecondaryButton(
                 key: const Key('wallet-entries-retry'),
                 label: context.tr('重试', 'Retry'),
-                icon: Icons.refresh,
+                icon: Icons.refresh_rounded,
                 onPressed: _refresh,
               ),
               const SizedBox(height: 10),
@@ -285,7 +291,7 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                       _EntryTile(entry: _entries[index]),
                       if (index != _entries.length - 1)
                         const Divider(
-                            height: 1, indent: 66, color: Color(0xFFEDF0F6)),
+                            height: 1, indent: 66, color: FocusColors.line),
                     ],
                   ],
                 ),
@@ -296,7 +302,7 @@ class _WalletDetailScreenState extends State<WalletDetailScreen> {
                   label: _loadingMore
                       ? context.tr('加载中…', 'Loading…')
                       : context.tr('加载更多', 'Load more'),
-                  icon: Icons.expand_more,
+                  icon: Icons.expand_more_rounded,
                   onPressed: _loadingMore ? null : _loadMore,
                 ),
               ],
@@ -325,150 +331,183 @@ class _BalanceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textColor = Colors.white;
-    return Container(
-      padding: const EdgeInsets.all(22),
+    final visual = CurrencyVisual.of(wallet.currency);
+    final radius = BorderRadius.circular(FocusRadii.card);
+    return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [scheme.primary, const Color(0xFF5B8CFF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: const [
-          BoxShadow(
-              color: Color(0x302358E8), blurRadius: 22, offset: Offset(0, 10)),
-        ],
+        color: FocusColors.canvas,
+        borderRadius: radius,
+        border: Border.all(color: FocusColors.line),
+        boxShadow: FocusShadows.soft,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  context.tr('可用余额', 'Available balance'),
-                  style:
-                      TextStyle(color: textColor.withAlpha(200), fontSize: 13),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Stack(
+          children: [
+            Positioned(
+              right: -42,
+              top: -46,
+              child: Container(
+                width: 164,
+                height: 164,
                 decoration: BoxDecoration(
-                  color: Colors.white.withAlpha(48),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  wallet.currency,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  color: visual.wash.withAlpha(200),
+                  shape: BoxShape.circle,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (loading)
-            const SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(
-                  strokeWidth: 2.4, color: Colors.white),
-            )
-          else if (balance != null)
-            Text(
-              formatMoney(balance!),
-              key: const Key('wallet-detail-balance'),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 34,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.6,
-              ),
-            )
-          else
-            const Text(
-              '—',
-              style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 34,
-                  fontWeight: FontWeight.w800),
             ),
-          if (error.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(error,
-                style: const TextStyle(color: Color(0xFFFFE0DD), fontSize: 12)),
+            Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          context.tr('可用余额', 'Available balance'),
+                          style: const TextStyle(
+                            fontFamily: kFocusFontFamily,
+                            fontFamilyFallback: kFocusFontFallback,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: FocusColors.inkSoft,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      CurrencyStamp(currency: wallet.currency, size: 46),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (loading)
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.4),
+                    )
+                  else if (balance != null)
+                    Text(
+                      formatMoney(balance!),
+                      key: const Key('wallet-detail-balance'),
+                      style: const TextStyle(
+                        fontFamily: kFocusFontFamily,
+                        fontFamilyFallback: kFocusFontFallback,
+                        color: FocusColors.ink,
+                        fontSize: 36,
+                        fontWeight: FontWeight.w800,
+                        height: 1.1,
+                        letterSpacing: -0.7,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    )
+                  else
+                    const Text(
+                      '—',
+                      style: TextStyle(
+                        fontFamily: kFocusFontFamily,
+                        fontFamilyFallback: kFocusFontFallback,
+                        color: FocusColors.ink,
+                        fontSize: 36,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  if (error.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      error,
+                      style: const TextStyle(
+                        fontFamily: kFocusFontFamily,
+                        fontFamilyFallback: kFocusFontFallback,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: FocusColors.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  const DashedDivider(height: 12),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(Icons.tag_rounded,
+                          size: 14, color: FocusColors.inkFaint),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          shortId(wallet.id),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.tr('开通于 ${formatDate(wallet.createdAt)}',
+                              'Opened ${formatDate(wallet.createdAt)}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ],
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              const Icon(Icons.tag, size: 14, color: Colors.white70),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  shortId(wallet.id),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  context.tr('开通于 ${formatDate(wallet.createdAt)}',
-                      'Opened ${formatDate(wallet.createdAt)}'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
 class _QuickAction extends StatelessWidget {
-  const _QuickAction(
-      {required this.label, required this.icon, required this.onTap});
+  const _QuickAction({
+    required this.label,
+    required this.icon,
+    required this.background,
+    required this.foreground,
+    required this.onTap,
+  });
 
   final String label;
   final IconData icon;
+  final Color background;
+  final Color foreground;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return AppCard(
       onTap: onTap,
       padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-      borderRadius: 16,
+      borderRadius: 22,
+      shadow: FocusShadows.subtle,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: scheme.primary.withAlpha(18),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, size: 20, color: scheme.primary),
+          IconBubble(
+            icon: icon,
+            size: 40,
+            background: background,
+            foreground: foreground,
           ),
           const SizedBox(height: 8),
           Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: kFocusFontFamily,
+              fontFamilyFallback: kFocusFontFallback,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: FocusColors.ink,
+            ),
           ),
         ],
       ),
@@ -484,22 +523,17 @@ class _EntryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final credit = entry.isCredit;
-    final accent = credit ? const Color(0xFF15803D) : const Color(0xFFB91C1C);
-    final tint = credit ? const Color(0xFFE7F6EC) : const Color(0xFFFDECEC);
-    final scheme = Theme.of(context).colorScheme;
+    final accent = credit ? FocusColors.greenDeep : FocusColors.error;
+    final wash = credit ? FocusColors.greenWash : FocusColors.errorWash;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
-            child: Icon(
-              credit ? Icons.south_west_rounded : Icons.north_east_rounded,
-              size: 18,
-              color: accent,
-            ),
+          IconBubble(
+            icon: credit ? Icons.south_west_rounded : Icons.north_east_rounded,
+            size: 40,
+            background: wash,
+            foreground: accent,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -511,15 +545,19 @@ class _EntryTile extends StatelessWidget {
                       ? context.tr('入账', 'Credit')
                       : context.tr('出账', 'Debit'),
                   style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600),
+                    fontFamily: kFocusFontFamily,
+                    fontFamilyFallback: kFocusFontFallback,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: FocusColors.ink,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '${formatDateTime(entry.createdAt)} · ${shortId(entry.transactionId)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),
@@ -528,7 +566,13 @@ class _EntryTile extends StatelessWidget {
           Text(
             formatSignedMoney(entry.amount, incoming: credit),
             style: TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w700, color: accent),
+              fontFamily: kFocusFontFamily,
+              fontFamilyFallback: kFocusFontFallback,
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: accent,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ),

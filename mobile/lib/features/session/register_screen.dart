@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../app_services.dart';
-import '../../core/localization/app_strings.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/localization/app_strings.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../core/widgets/info_note.dart';
@@ -90,13 +90,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: Text(context.tr('注册账户', 'Create account'))),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
               child: Form(
@@ -105,11 +104,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     BrandHeader(
-                        subtitle: context.tr('创建账户后即可开通多币种钱包',
-                            'Create an account to open multi-currency wallets')),
-                    const SizedBox(height: 28),
+                      compact: true,
+                      subtitle: context.tr('创建账户后即可开通多币种钱包',
+                          'Create an account to open multi-currency wallets'),
+                    ),
+                    const SizedBox(height: 14),
                     AppCard(
-                      padding: const EdgeInsets.all(20),
+                      padding: const EdgeInsets.all(22),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -124,7 +125,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             decoration: InputDecoration(
                               labelText: context.tr('邮箱', 'Email'),
                               hintText: 'alice@example.com',
-                              prefixIcon: const Icon(Icons.mail_outline),
+                              prefixIcon:
+                                  const Icon(Icons.mail_outline_rounded),
                             ),
                             validator: _validateEmail,
                           ),
@@ -141,7 +143,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               labelText: context.tr('密码', 'Password'),
                               helperText:
                                   context.tr('12–128 个字符', '12–128 characters'),
-                              prefixIcon: const Icon(Icons.lock_outline),
+                              prefixIcon:
+                                  const Icon(Icons.lock_outline_rounded),
                               suffixIcon: IconButton(
                                 tooltip: _obscure
                                     ? context.tr('显示密码', 'Show password')
@@ -168,7 +171,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             onFieldSubmitted: (_) => _submit(),
                             decoration: InputDecoration(
                               labelText: context.tr('确认密码', 'Confirm password'),
-                              prefixIcon: const Icon(Icons.lock_reset_outlined),
+                              prefixIcon: const Icon(Icons.lock_reset_rounded),
                             ),
                             validator: (value) {
                               if (value != _passwordController.text) {
@@ -182,7 +185,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             const SizedBox(height: 14),
                             ErrorBanner(message: _error),
                           ],
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
                           PrimaryButton(
                             key: const Key('register-submit'),
                             label: context.tr('注册并登录', 'Sign up and sign in'),
@@ -193,21 +196,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     InfoNote(
                       message: context.tr(
                           '注册成功后会自动登录并轮换刷新令牌。当前连接：${AppScope.of(context).config.apiBaseUrl}',
                           'You will be signed in automatically after registration. Server: ${AppScope.of(context).config.apiBaseUrl}'),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     TextButton(
                       onPressed: _submitting
                           ? null
                           : () => Navigator.of(context).pop(),
-                      child: Text(
-                          context.tr(
-                              '已有账户？返回登录', 'Already have an account? Sign in'),
-                          style: TextStyle(color: scheme.primary)),
+                      child: Text(context.tr(
+                          '已有账户？返回登录', 'Already have an account? Sign in')),
                     ),
                   ],
                 ),

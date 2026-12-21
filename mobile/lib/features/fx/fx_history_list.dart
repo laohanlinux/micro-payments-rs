@@ -6,7 +6,9 @@ import '../../core/money.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/primary_button.dart';
+import '../../theme.dart';
 import 'models.dart';
 
 class FxHistoryList extends StatelessWidget {
@@ -29,7 +31,6 @@ class FxHistoryList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -39,26 +40,30 @@ class FxHistoryList extends StatelessWidget {
             Expanded(
               child: Text(
                 context.tr('兑换历史', 'Exchange history'),
-                style:
-                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.headlineSmall,
               ),
             ),
             const SizedBox(width: 8),
             if (loading)
-              SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                    strokeWidth: 2, color: scheme.primary),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               )
             else if (error.isEmpty)
-              Text(
-                context.tr(
-                    '${records.length} 笔',
-                    records.length == 1
-                        ? '1 record'
-                        : '${records.length} records'),
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                      '${records.length} 笔',
+                      records.length == 1
+                          ? '1 record'
+                          : '${records.length} records'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
           ],
         ),
@@ -75,7 +80,7 @@ class FxHistoryList extends StatelessWidget {
             SecondaryButton(
               key: const Key('fx-history-retry'),
               label: context.tr('重试', 'Retry'),
-              icon: Icons.refresh,
+              icon: Icons.refresh_rounded,
               onPressed: onRetry,
             ),
             const SizedBox(height: 10),
@@ -93,14 +98,14 @@ class FxHistoryList extends StatelessWidget {
                 label: loadingMore
                     ? context.tr('加载中…', 'Loading…')
                     : context.tr('加载更多', 'Load more'),
-                icon: Icons.expand_more,
+                icon: Icons.expand_more_rounded,
                 onPressed: loadingMore ? null : onLoadMore,
               ),
               const SizedBox(height: 10),
             ],
           ] else if (error.isEmpty)
             EmptyState(
-              icon: Icons.history,
+              icon: Icons.history_rounded,
               title: context.tr('还没有兑换记录', 'No exchange history yet'),
               message: context.tr('完成货币兑换后，兑换记录会显示在这里。',
                   'Completed exchanges will appear here.'),
@@ -118,22 +123,20 @@ class _FxHistoryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final colors = _statusColors(record.status);
     return AppCard(
       key: Key('fx-history-${record.id}'),
       padding: const EdgeInsets.all(16),
+      borderRadius: 24,
+      shadow: FocusShadows.subtle,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: colors.$1,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(Icons.currency_exchange, size: 18, color: colors.$2),
+          IconBubble(
+            icon: Icons.currency_exchange_rounded,
+            size: 40,
+            background: FocusColors.skyWash,
+            foreground: FocusColors.skyDeep,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -148,25 +151,19 @@ class _FxHistoryTile extends StatelessWidget {
                         '${formatMoney(record.sell, showCurrencyCode: true)} → '
                         '${formatMoney(record.buy, showCurrencyCode: true)}',
                         style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w800),
+                          fontFamily: kFocusFontFamily,
+                          fontFamilyFallback: kFocusFontFallback,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: FocusColors.ink,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: colors.$1,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        record.status.label,
-                        style: TextStyle(
-                          color: colors.$2,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                    StampTag(
+                      text: record.status.label,
+                      foreground: colors.$2,
+                      background: colors.$1,
                     ),
                   ],
                 ),
@@ -175,24 +172,21 @@ class _FxHistoryTile extends StatelessWidget {
                   context.tr(
                       '汇率 1 ${record.sell.currency} = ${record.rate} ${record.buy.currency}',
                       'Rate 1 ${record.sell.currency} = ${record.rate} ${record.buy.currency}'),
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 2),
                 Text(
                   context.tr(
                       '手续费 ${formatMoney(record.fee, showCurrencyCode: true)}',
                       'Fee ${formatMoney(record.fee, showCurrencyCode: true)}'),
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 2),
                 Text(
                   context.tr(
                       '${formatDateTime(record.createdAt)} · 交易号 ${shortId(record.id)}',
                       '${formatDateTime(record.createdAt)} · Tx ${shortId(record.id)}'),
-                  style:
-                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),
@@ -205,13 +199,13 @@ class _FxHistoryTile extends StatelessWidget {
   static (Color, Color) _statusColors(FxConversionStatus status) {
     switch (status) {
       case FxConversionStatus.pending:
-        return (const Color(0xFFE8F1FF), const Color(0xFF2358E8));
+        return (FocusColors.skyWash, FocusColors.skyDeep);
       case FxConversionStatus.completed:
-        return (const Color(0xFFE7F6EC), const Color(0xFF15803D));
+        return (FocusColors.greenWash, FocusColors.greenDeep);
       case FxConversionStatus.failed:
-        return (const Color(0xFFFDECEC), const Color(0xFFB91C1C));
+        return (FocusColors.errorWash, FocusColors.error);
       case FxConversionStatus.unknown:
-        return (const Color(0xFFF1F5F9), const Color(0xFF64748B));
+        return (FocusColors.surface, FocusColors.inkMuted);
     }
   }
 }

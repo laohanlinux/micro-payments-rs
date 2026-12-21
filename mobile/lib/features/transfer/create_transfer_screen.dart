@@ -11,6 +11,7 @@ import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
+import '../../theme.dart';
 import '../wallet/models.dart';
 import 'demo_accounts.dart';
 import 'transfer_detail_screen.dart';
@@ -204,7 +205,6 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final currency = _from?.currency ?? 'USD';
     final selectedAccount = _selectedAccount;
     return Scaffold(
@@ -214,10 +214,10 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
           key: _formKey,
           child: ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
             children: [
               AppCard(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -229,21 +229,29 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                     else if (_wallets.isEmpty) ...[
                       Text(
                         context.tr('付款钱包', 'Payer wallet'),
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w700),
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 8),
                       Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFFF7E6),
-                          borderRadius: BorderRadius.circular(12),
+                          color: FocusColors.amberWash,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: FocusColors.amberDeep.withAlpha(40),
+                          ),
                         ),
                         child: Text(
                           context.tr('还没有钱包。请先到「钱包」页开通一个付款钱包。',
                               'No wallets yet. Open a payer wallet in the Wallets tab first.'),
                           style: const TextStyle(
-                              fontSize: 13, color: Color(0xFF92400E)),
+                            fontFamily: kFocusFontFamily,
+                            fontFamilyFallback: kFocusFontFallback,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            height: 1.45,
+                            color: FocusColors.amberDeep,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -271,31 +279,27 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                               },
                       ),
                       if (_walletsExpanded) ...[
-                        const SizedBox(height: 8),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final wallet in _wallets)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: ChoiceChip(
-                                    key: Key('transfer-from-${wallet.id}'),
-                                    label: Text(
-                                        '${wallet.currency} · ${shortId(wallet.id)}'),
-                                    selected: _from?.id == wallet.id,
-                                    onSelected: (selected) {
-                                      if (!selected) return;
-                                      setState(() {
-                                        _from = wallet;
-                                        _walletsExpanded = false;
-                                        _error = '';
-                                      });
-                                    },
-                                  ),
-                                ),
-                            ],
-                          ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final wallet in _wallets)
+                              ChoiceChip(
+                                key: Key('transfer-from-${wallet.id}'),
+                                label: Text(
+                                    '${wallet.currency} · ${shortId(wallet.id)}'),
+                                selected: _from?.id == wallet.id,
+                                onSelected: (selected) {
+                                  if (!selected) return;
+                                  setState(() {
+                                    _from = wallet;
+                                    _walletsExpanded = false;
+                                    _error = '';
+                                  });
+                                },
+                              ),
+                          ],
                         ),
                       ],
                     ],
@@ -317,33 +321,27 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                             },
                     ),
                     if (_accountsExpanded) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       Text(
                         context.tr('点击账号快速填入收款钱包',
                             'Tap an account to fill the recipient wallet'),
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant),
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final account in demoTransferAccounts)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: ChoiceChip(
-                                  key: Key(
-                                      'transfer-account-${account.walletId}'),
-                                  label: Text(
-                                      '${account.name} · ${account.currency}'),
-                                  selected: _toController.text.trim() ==
-                                      account.walletId,
-                                  onSelected: (_) => _selectAccount(account),
-                                ),
-                              ),
-                          ],
-                        ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final account in demoTransferAccounts)
+                            ChoiceChip(
+                              key: Key('transfer-account-${account.walletId}'),
+                              label:
+                                  Text('${account.name} · ${account.currency}'),
+                              selected:
+                                  _toController.text.trim() == account.walletId,
+                              onSelected: (_) => _selectAccount(account),
+                            ),
+                        ],
                       ),
                     ],
                     const SizedBox(height: 12),
@@ -428,8 +426,7 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
                               builder: (_) => const _WalletIdHint()),
                         ),
                 child: Text(
-                    context.tr('如何获取收款钱包 ID？', 'How to find a wallet ID?'),
-                    style: TextStyle(color: scheme.primary)),
+                    context.tr('如何获取收款钱包 ID？', 'How to find a wallet ID?')),
               ),
             ],
           ),
@@ -437,11 +434,15 @@ class _CreateTransferScreenState extends State<CreateTransferScreen> {
       ),
       bottomNavigationBar: SafeArea(
         top: false,
-        child: Padding(
+        child: Container(
+          decoration: const BoxDecoration(
+            color: FocusColors.paper,
+            border: Border(top: BorderSide(color: FocusColors.line)),
+          ),
           padding: EdgeInsets.fromLTRB(
-            16,
-            8,
-            16,
+            20,
+            10,
+            20,
             12 + MediaQuery.viewInsetsOf(context).bottom,
           ),
           child: PrimaryButton(
@@ -473,7 +474,6 @@ class _OptionSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Semantics(
       container: true,
       button: onTap != null,
@@ -481,16 +481,16 @@ class _OptionSelector extends StatelessWidget {
       onTap: onTap,
       excludeSemantics: true,
       child: Material(
-        color: const Color(0xFFF8FAFC),
+        color: FocusColors.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: scheme.outlineVariant),
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: FocusColors.line),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             child: Row(
               children: [
                 Expanded(
@@ -500,27 +500,38 @@ class _OptionSelector extends StatelessWidget {
                     children: [
                       Text(
                         title,
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurfaceVariant),
+                        style: const TextStyle(
+                          fontFamily: kFocusFontFamily,
+                          fontFamilyFallback: kFocusFontFallback,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: FocusColors.inkMuted,
+                        ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
                         value,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w600),
+                          fontFamily: kFocusFontFamily,
+                          fontFamilyFallback: kFocusFontFallback,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: FocusColors.ink,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
                 Icon(
-                  expanded ? Icons.expand_less : Icons.expand_more,
-                  color:
-                      onTap == null ? scheme.outline : scheme.onSurfaceVariant,
+                  expanded
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                  color: onTap == null
+                      ? FocusColors.inkFaint
+                      : FocusColors.inkSoft,
                 ),
               ],
             ),
@@ -538,27 +549,32 @@ class _WalletIdHint extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(context.tr('获取钱包 ID', 'Find a wallet ID'))),
-      body: Padding(
+      body: ListView(
         padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              context.tr('收款方钱包 ID 是一个 UUID，可通过以下方式获取：',
-                  'A recipient wallet ID is a UUID. You can get it like this:'),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        children: [
+          AppCard(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.tr('收款方钱包 ID 是一个 UUID，可通过以下方式获取：',
+                      'A recipient wallet ID is a UUID. You can get it like this:'),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 14),
+                InfoNote(
+                    message: context.tr(
+                        '让对方打开「钱包」→ 进入对应币种钱包 → 点击「复制钱包 ID」，然后把复制的内容发给你。',
+                        'Ask them to open Wallets → open that currency wallet → tap Copy wallet ID, then send it to you.')),
+                const SizedBox(height: 12),
+                InfoNote(
+                    message: context.tr('若对方还没有钱包，需要先在对应币种开通。网关暂未提供按邮箱查找钱包的接口。',
+                        'If they have no wallet yet, they must open one in that currency. The gateway cannot look up wallets by email.')),
+              ],
             ),
-            const SizedBox(height: 12),
-            InfoNote(
-                message: context.tr(
-                    '让对方打开「钱包」→ 进入对应币种钱包 → 点击「复制钱包 ID」，然后把复制的内容发给你。',
-                    'Ask them to open Wallets → open that currency wallet → tap Copy wallet ID, then send it to you.')),
-            const SizedBox(height: 10),
-            InfoNote(
-                message: context.tr('若对方还没有钱包，需要先在对应币种开通。网关暂未提供按邮箱查找钱包的接口。',
-                    'If they have no wallet yet, they must open one in that currency. The gateway cannot look up wallets by email.')),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

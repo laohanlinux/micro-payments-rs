@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../../theme.dart';
+
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(18),
+    this.padding = const EdgeInsets.all(20),
     this.onTap,
     this.color,
-    this.borderRadius = 20,
+    this.borderRadius = FocusRadii.card,
+    this.borderColor = FocusColors.line,
+    this.shadow = FocusShadows.soft,
   });
 
   final Widget child;
@@ -15,6 +19,8 @@ class AppCard extends StatelessWidget {
   final VoidCallback? onTap;
   final Color? color;
   final double borderRadius;
+  final Color borderColor;
+  final List<BoxShadow> shadow;
 
   @override
   Widget build(BuildContext context) {
@@ -22,13 +28,10 @@ class AppCard extends StatelessWidget {
     final content = Padding(padding: padding, child: child);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: color ?? Colors.white,
+        color: color ?? FocusColors.canvas,
         borderRadius: radius,
-        border: Border.all(color: const Color(0xFFE7EBF3)),
-        boxShadow: const [
-          BoxShadow(
-              color: Color(0x0D1B2559), blurRadius: 16, offset: Offset(0, 6)),
-        ],
+        border: Border.all(color: borderColor),
+        boxShadow: shadow,
       ),
       child: onTap == null
           ? content
@@ -37,6 +40,8 @@ class AppCard extends StatelessWidget {
               child: InkWell(
                 onTap: onTap,
                 borderRadius: radius,
+                splashColor: FocusColors.accent.withAlpha(18),
+                highlightColor: FocusColors.accent.withAlpha(10),
                 child: content,
               ),
             ),
