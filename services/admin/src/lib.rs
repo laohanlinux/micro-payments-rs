@@ -4,7 +4,6 @@ pub mod app;
 pub mod audit;
 pub mod config;
 pub mod cookies;
-pub mod errors;
 pub mod health;
 pub mod middleware;
 pub mod reviews;

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use payments_shared::proto::generated::services::{HoldServiceService, register_hold_service};
 use rust_micro::Context;
 
-use super::common::{from_money, micro, parse_id, pb, scoped};
+use super::common::{finish, from_money, parse_id, pb, scoped};
 use crate::domain::{model::Hold, service::Service};
 
 pub use payments_shared::proto::generated::services::HoldServiceClient;
@@ -39,21 +39,23 @@ impl HoldServiceService for HoldServiceHandler {
         ctx: Context,
         request: pb::HoldRequest,
     ) -> rust_micro::Result<pb::HoldResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/Hold", async {
-            let id = parse_id("hold_id", &request.hold_id)?;
-            let owner = parse_id("owner_id", &request.owner_id)?;
-            let wallet = parse_id("wallet_id", &request.wallet_id)?;
-            let hold = self
-                .service
-                .as_user(owner)
-                .hold(id, wallet, from_money(request.amount.as_ref()))
-                .await
-                .map_err(micro)?;
-            Ok(pb::HoldResponse {
-                hold: Some(hold_pb(hold)),
+        finish(
+            scoped(&ctx, "/wallet.v1.HoldService/Hold", async {
+                let id = parse_id("hold_id", &request.hold_id)?;
+                let owner = parse_id("owner_id", &request.owner_id)?;
+                let wallet = parse_id("wallet_id", &request.wallet_id)?;
+                let hold = self
+                    .service
+                    .as_user(owner)
+                    .hold(id, wallet, from_money(request.amount.as_ref()))
+                    .await?;
+                Ok(pb::HoldResponse {
+                    hold: Some(hold_pb(hold)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn capture(
@@ -61,15 +63,18 @@ impl HoldServiceService for HoldServiceHandler {
         ctx: Context,
         request: pb::CaptureRequest,
     ) -> rust_micro::Result<pb::CaptureResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/Capture", async {
-            let id = parse_id("hold_id", &request.hold_id)?;
-            let to = parse_id("to_wallet_id", &request.to_wallet_id)?;
-            let hold = self.service.capture(id, to).await.map_err(micro)?;
-            Ok(pb::CaptureResponse {
-                hold: Some(hold_pb(hold)),
+        finish(
+            scoped(&ctx, "/wallet.v1.HoldService/Capture", async {
+                let id = parse_id("hold_id", &request.hold_id)?;
+                let to = parse_id("to_wallet_id", &request.to_wallet_id)?;
+                let hold = self.service.capture(id, to).await?;
+                Ok(pb::CaptureResponse {
+                    hold: Some(hold_pb(hold)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn release(
@@ -77,14 +82,17 @@ impl HoldServiceService for HoldServiceHandler {
         ctx: Context,
         request: pb::ReleaseRequest,
     ) -> rust_micro::Result<pb::ReleaseResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/Release", async {
-            let id = parse_id("hold_id", &request.hold_id)?;
-            let hold = self.service.release(id).await.map_err(micro)?;
-            Ok(pb::ReleaseResponse {
-                hold: Some(hold_pb(hold)),
+        finish(
+            scoped(&ctx, "/wallet.v1.HoldService/Release", async {
+                let id = parse_id("hold_id", &request.hold_id)?;
+                let hold = self.service.release(id).await?;
+                Ok(pb::ReleaseResponse {
+                    hold: Some(hold_pb(hold)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn describe_wallet(
@@ -92,14 +100,17 @@ impl HoldServiceService for HoldServiceHandler {
         ctx: Context,
         request: pb::DescribeWalletRequest,
     ) -> rust_micro::Result<pb::DescribeWalletResponse> {
-        scoped(&ctx, "/wallet.v1.HoldService/DescribeWallet", async {
-            let id = parse_id("wallet_id", &request.wallet_id)?;
-            let account = self.service.wallet(id).await.map_err(micro)?;
-            Ok(pb::DescribeWalletResponse {
-                wallet: Some(wallet_pb(account)),
+        finish(
+            scoped(&ctx, "/wallet.v1.HoldService/DescribeWallet", async {
+                let id = parse_id("wallet_id", &request.wallet_id)?;
+                let account = self.service.wallet(id).await?;
+                Ok(pb::DescribeWalletResponse {
+                    wallet: Some(wallet_pb(account)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 }
 

@@ -3,7 +3,7 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use payments_shared::{
-    platform::health::Check,
+    platform::{health::Check, rpc},
     proto::generated::{
         auth::v1 as auth_pb,
         services::{AuthServiceClient, TransferServiceClient},
@@ -17,7 +17,7 @@ fn call_context() -> rust_micro::Context {
     ctx
 }
 
-fn reachable(status: i32) -> bool {
+fn reachable(status: u16) -> bool {
     status == 401 || status == 403
 }
 
@@ -26,10 +26,10 @@ pub fn auth_check(client: AuthServiceClient) -> Check {
         let client = client.clone();
         let future: Pin<Box<dyn Future<Output = Result<(), String>> + Send>> =
             Box::pin(async move {
-                match client.me(&call_context(), &auth_pb::MeRequest {}).await {
+                match rpc::check(client.me(&call_context(), &auth_pb::MeRequest {}).await) {
                     Ok(_) => Ok(()),
-                    Err(error) if reachable(error.code) => Ok(()),
-                    Err(error) => Err(error.detail),
+                    Err(error) if reachable(error.status()) => Ok(()),
+                    Err(error) => Err(error.to_string()),
                 }
             });
         future
@@ -41,18 +41,19 @@ pub fn transfer_check(client: TransferServiceClient) -> Check {
         let client = client.clone();
         let future: Pin<Box<dyn Future<Output = Result<(), String>> + Send>> =
             Box::pin(async move {
-                match client
-                    .get_transfer(
-                        &call_context(),
-                        &transfer_pb::GetTransferRequest {
-                            transfer_id: String::new(),
-                        },
-                    )
-                    .await
-                {
+                match rpc::check(
+                    client
+                        .get_transfer(
+                            &call_context(),
+                            &transfer_pb::GetTransferRequest {
+                                transfer_id: String::new(),
+                            },
+                        )
+                        .await,
+                ) {
                     Ok(_) => Ok(()),
-                    Err(error) if reachable(error.code) => Ok(()),
-                    Err(error) => Err(error.detail),
+                    Err(error) if reachable(error.status()) => Ok(()),
+                    Err(error) => Err(error.to_string()),
                 }
             });
         future

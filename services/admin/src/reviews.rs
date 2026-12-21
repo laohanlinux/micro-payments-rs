@@ -13,12 +13,13 @@ use payments_shared::{
         authn::Role,
         errors::{AppError, Validation},
         http::{decode_json, error_response, query_int},
+        rpc,
     },
     proto::generated::transfer::v1 as pb,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{app::AppState, errors::from_rpc, middleware, session};
+use crate::{app::AppState, middleware, session};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -206,15 +207,16 @@ pub async fn list(
         return error_response(&validation.finish().expect("a recorded field"), None);
     };
     let cursor = query.get("cursor").cloned().unwrap_or_default();
-    let response = match client
-        .list_review_transfers(
-            &session::call_context(&headers, Some(&session.token)),
-            &pb::ListReviewTransfersRequest { cursor, limit },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .list_review_transfers(
+                &session::call_context(&headers, Some(&session.token)),
+                &pb::ListReviewTransfersRequest { cursor, limit },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let transfers = match response
         .transfers
@@ -266,15 +268,16 @@ pub async fn detail(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .get_review_transfer_detail(
-            &session::call_context(&headers, Some(&session.token)),
-            &pb::GetReviewTransferDetailRequest { transfer_id: id },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .get_review_transfer_detail(
+                &session::call_context(&headers, Some(&session.token)),
+                &pb::GetReviewTransferDetailRequest { transfer_id: id },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let Some(detail) = response.detail else {
         return error_response(&internal("review detail is missing"), None);
@@ -317,27 +320,31 @@ async fn review_action(state: AppState, id: String, request: Request, approve: b
     };
     let ctx = session::call_context(&headers, Some(&session.token));
     let transfer = if approve {
-        client
-            .approve_transfer(
-                &ctx,
-                &pb::ApproveTransferRequest {
-                    transfer_id: id,
-                    note: payload.note,
-                },
-            )
-            .await
-            .map(|response| response.transfer)
+        rpc::check(
+            client
+                .approve_transfer(
+                    &ctx,
+                    &pb::ApproveTransferRequest {
+                        transfer_id: id,
+                        note: payload.note,
+                    },
+                )
+                .await,
+        )
+        .map(|response| response.transfer)
     } else {
-        client
-            .reject_transfer(
-                &ctx,
-                &pb::RejectTransferRequest {
-                    transfer_id: id,
-                    note: payload.note,
-                },
-            )
-            .await
-            .map(|response| response.transfer)
+        rpc::check(
+            client
+                .reject_transfer(
+                    &ctx,
+                    &pb::RejectTransferRequest {
+                        transfer_id: id,
+                        note: payload.note,
+                    },
+                )
+                .await,
+        )
+        .map(|response| response.transfer)
     };
     match transfer {
         Ok(Some(transfer)) => session::json_no_store(
@@ -347,6 +354,6 @@ async fn review_action(state: AppState, id: String, request: Request, approve: b
             },
         ),
         Ok(None) => error_response(&internal("review response has no transfer"), None),
-        Err(error) => error_response(&from_rpc(error), None),
+        Err(error) => error_response(&error, None),
     }
 }

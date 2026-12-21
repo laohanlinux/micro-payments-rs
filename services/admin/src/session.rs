@@ -17,13 +17,13 @@ use payments_shared::{
         authn::{Role, User, Verifier},
         errors::AppError,
         http::{decode_json, error_response, json_response},
-        request_context,
+        request_context, rpc,
     },
     proto::generated::{auth::v1 as pb, services::AuthServiceClient},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{app::AppState, cookies, errors::from_rpc, middleware};
+use crate::{app::AppState, cookies, middleware};
 
 const CALL_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -248,18 +248,19 @@ pub async fn login(State(state): State<AppState>, request: Request) -> Response 
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .login(
-            &call_context(&headers, None),
-            &pb::LoginRequest {
-                email: credentials.email,
-                password: credentials.password,
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .login(
+                &call_context(&headers, None),
+                &pb::LoginRequest {
+                    email: credentials.email,
+                    password: credentials.password,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let Some(tokens) = response.tokens else {
         return error_response(&missing_tokens(), None);
@@ -270,15 +271,16 @@ pub async fn login(State(state): State<AppState>, request: Request) -> Response 
         Err(error) => return error_response(&error, None),
     };
     if !verified.has_role(Role::Admin) && !verified.has_role(Role::Reviewer) {
-        if let Err(error) = client
-            .logout(
-                &call_context(&headers, None),
-                &pb::LogoutRequest {
-                    refresh_token: tokens.refresh_token.clone(),
-                },
-            )
-            .await
-        {
+        if let Err(error) = rpc::check(
+            client
+                .logout(
+                    &call_context(&headers, None),
+                    &pb::LogoutRequest {
+                        refresh_token: tokens.refresh_token.clone(),
+                    },
+                )
+                .await,
+        ) {
             tracing::warn!(%error, "could not revoke a non-admin login");
         }
         return error_response(
@@ -286,15 +288,16 @@ pub async fn login(State(state): State<AppState>, request: Request) -> Response 
             None,
         );
     }
-    let me = match client
-        .me(
-            &call_context(&headers, Some(&tokens.access_token)),
-            &pb::MeRequest {},
-        )
-        .await
-    {
+    let me = match rpc::check(
+        client
+            .me(
+                &call_context(&headers, Some(&tokens.access_token)),
+                &pb::MeRequest {},
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let Some(user) = me.user else {
         return error_response(&missing_user(), None);
@@ -336,15 +339,16 @@ pub async fn current(State(state): State<AppState>, request: Request) -> Respons
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let me = match client
-        .me(
-            &call_context(headers, Some(&session.token)),
-            &pb::MeRequest {},
-        )
-        .await
-    {
+    let me = match rpc::check(
+        client
+            .me(
+                &call_context(headers, Some(&session.token)),
+                &pb::MeRequest {},
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let Some(user) = me.user else {
         return error_response(&missing_user(), None);
@@ -377,16 +381,16 @@ pub async fn refresh(State(state): State<AppState>, request: Request) -> Respons
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .refresh(
-            &call_context(&headers, None),
-            &pb::RefreshRequest { refresh_token },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .refresh(
+                &call_context(&headers, None),
+                &pb::RefreshRequest { refresh_token },
+            )
+            .await,
+    ) {
         Ok(response) => response,
         Err(error) => {
-            let error = from_rpc(error);
             if error.status() == 401 {
                 return error_with_cleared_cookies(&state, &error);
             }
@@ -415,15 +419,16 @@ pub async fn refresh(State(state): State<AppState>, request: Request) -> Respons
             &AppError::forbidden().detail("account has no admin access"),
         );
     }
-    let me = match client
-        .me(
-            &call_context(&headers, Some(&tokens.access_token)),
-            &pb::MeRequest {},
-        )
-        .await
-    {
+    let me = match rpc::check(
+        client
+            .me(
+                &call_context(&headers, Some(&tokens.access_token)),
+                &pb::MeRequest {},
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let Some(user) = me.user else {
         return error_response(&missing_user(), None);
@@ -454,12 +459,14 @@ pub async fn logout(State(state): State<AppState>, request: Request) -> Response
     }
     if let Some(refresh_token) = cookies::get(&headers, cookies::REFRESH_COOKIE)
         && let Ok(client) = auth_client(&state)
-        && let Err(error) = client
-            .logout(
-                &call_context(&headers, None),
-                &pb::LogoutRequest { refresh_token },
-            )
-            .await
+        && let Err(error) = rpc::check(
+            client
+                .logout(
+                    &call_context(&headers, None),
+                    &pb::LogoutRequest { refresh_token },
+                )
+                .await,
+        )
     {
         tracing::warn!(%error, "auth logout failed; clearing local session");
     }

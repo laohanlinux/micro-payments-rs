@@ -114,7 +114,10 @@ void main() {
         balanceCalls++;
         if (request.headers['Authorization'] == 'Bearer access-token-1') {
           return _jsonResponse(401, {
-            'error': {'code': 'unauthenticated', 'message': 'expired token'},
+            'error': {
+              'code': ApiErrorCode.unauthenticated,
+              'message': 'expired token'
+            },
           });
         }
         if (request.headers['Authorization'] == 'Bearer access-2') {
@@ -125,7 +128,7 @@ void main() {
         }
       }
       return _jsonResponse(404, {
-        'error': {'code': 'not_found', 'message': 'not found'},
+        'error': {'code': ApiErrorCode.notFound, 'message': 'not found'},
       });
     });
     final api = ApiClient(
@@ -182,13 +185,13 @@ void main() {
       if (request.url.path == '/v1/auth/refresh') {
         return _jsonResponse(401, {
           'error': {
-            'code': 'unauthenticated',
+            'code': ApiErrorCode.unauthenticated,
             'message': 'invalid refresh token'
           },
         });
       }
       return _jsonResponse(401, {
-        'error': {'code': 'unauthenticated', 'message': 'expired'},
+        'error': {'code': ApiErrorCode.unauthenticated, 'message': 'expired'},
       });
     });
     final api = ApiClient(
@@ -211,7 +214,7 @@ void main() {
     final client = MockClient((request) async {
       return _jsonResponse(422, {
         'error': {
-          'code': 'invalid_input',
+          'code': ApiErrorCode.invalidInput,
           'message': 'invalid input: email, amount',
           'request_id': 'req-42',
           'fields': {'email': 'is invalid', 'amount': 'is invalid'},
@@ -228,7 +231,7 @@ void main() {
       fail('expected ApiException');
     } on ApiException catch (error) {
       expect(error.statusCode, 422);
-      expect(error.code, 'invalid_input');
+      expect(error.code, ApiErrorCode.invalidInput);
       expect(error.requestId, 'req-42');
       expect(error.fields.keys, containsAll(['email', 'amount']));
       expect(error.displayMessage, contains('邮箱'));
@@ -242,7 +245,7 @@ void main() {
         422,
         jsonEncode({
           'error': {
-            'code': 'insufficient_funds',
+            'code': ApiErrorCode.insufficientFunds,
             'message': 'insufficient funds'
           },
         }),
@@ -254,7 +257,7 @@ void main() {
         409,
         jsonEncode({
           'error': {
-            'code': 'conflict',
+            'code': ApiErrorCode.conflict,
             'message': 'conflict: email already registered',
           },
         }),
@@ -266,7 +269,7 @@ void main() {
         401,
         jsonEncode({
           'error': {
-            'code': 'unauthenticated',
+            'code': ApiErrorCode.unauthenticated,
             'message': 'invalid email or password'
           },
         }),

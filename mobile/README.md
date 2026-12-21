@@ -22,7 +22,7 @@
 网关错误信封统一为：
 
 ```json
-{"error": {"code": "insufficient_funds", "message": "...", "request_id": "...", "fields": {"amount": "..."}}}
+{"error": {"code": 42203, "message": "insufficient funds", "request_id": "...", "fields": {"amount": "..."}}}
 ```
 
 `ApiException` 在边界解析该信封并把常见业务码映射成中文可操作提示（余额不足、冻结、币种不一致、报价过期、幂等键复用、限流等）。
@@ -85,6 +85,12 @@ flowchart TD
 
 ## 设计选择与数据形状
 
+### 视觉设计（Focus Walk — Cozy Diorama Style）
+
+界面采用 Auto Memory 中的 Focus Walk — Cozy Diorama Style 设计规范：暖纸底色、圆润几何无衬线（内置 Nunito，中文回退 PingFang SC）、28pt 圆角白色卡片、羽化阴影、朱红与天蓝点缀，以及黑色胶囊主按钮。货币以“橡皮印章”呈现，钱包卡片是带虚线撕口的明信片，转账用虚线路线连接付款与收款钱包，兑换报价是带倒计时印章的票据，账单是收据小票，个人页是旅行护照。
+
+所有手账隐喻都承载真实信息（币种、余额、路线、状态、报价有效期），不遮挡金额精度、幂等键、审核状态或失败原因。完整色板、组件与动效约定见 [`DESIGN.md`](DESIGN.md)，产品事实见 [`PRODUCT.md`](PRODUCT.md)。
+
 ### 分层
 
 ```text
@@ -92,7 +98,7 @@ lib/
   main.dart / bootstrap.dart     # 依赖组装，可注入 http.Client 以便测试
   app.dart                       # MaterialApp + 根路由（还原中/未登录/已登录）
   app_services.dart              # AppServices + InheritedWidget AppScope
-  theme.dart                     # Material 3 主题
+  theme.dart                     # Focus Walk 手账主题、色板与组件 tokens
   core/
     config.dart                  # API_BASE_URL，Android 模拟器默认 10.0.2.2:8080
     money.dart                   # 整数最小单位 Money、精确解析与格式化

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:payments_mobile/core/api/api_exception.dart';
 import 'package:payments_mobile/core/json_helpers.dart';
 
 class FakeGateway {
@@ -63,7 +64,7 @@ class FakeGateway {
     requestLog.add('$method $path');
 
     if (failingRequests.contains('$method $path')) {
-      return _error(503, 'upstream_unavailable', 'injected failure');
+      return _error(503, ApiErrorCode.upstreamUnavailable, 'injected failure');
     }
 
     if (method == 'POST' && path == '/v1/auth/login') {
@@ -71,7 +72,8 @@ class FakeGateway {
       if (!registered ||
           body['email'] != email ||
           body['password'] != password) {
-        return _error(401, 'unauthenticated', 'invalid email or password');
+        return _error(
+            401, ApiErrorCode.unauthenticated, 'invalid email or password');
       }
       return _json(200, _tokens());
     }
@@ -80,11 +82,12 @@ class FakeGateway {
       final emailValue = body['email'];
       final passwordValue = body['password'];
       if (emailValue is! String || passwordValue is! String) {
-        return _error(422, 'invalid_input', 'invalid input: email');
+        return _error(422, ApiErrorCode.invalidInput, 'invalid input: email');
       }
       if (registered &&
           emailValue.trim().toLowerCase() == email.toLowerCase()) {
-        return _error(409, 'conflict', 'conflict: email already registered');
+        return _error(
+            409, ApiErrorCode.conflict, 'conflict: email already registered');
       }
       email = emailValue.trim();
       password = passwordValue;
@@ -95,14 +98,16 @@ class FakeGateway {
     if (method == 'POST' && path == '/v1/auth/refresh') {
       final body = decodeJsonObject(request.body);
       if (body['refresh_token'] != refreshToken) {
-        return _error(401, 'unauthenticated', 'invalid refresh token');
+        return _error(
+            401, ApiErrorCode.unauthenticated, 'invalid refresh token');
       }
       return _json(200, _tokens());
     }
 
     final authorization = _header(request, 'authorization');
     if (authorization != 'Bearer $accessToken') {
-      return _error(401, 'unauthenticated', 'missing or invalid bearer token');
+      return _error(
+          401, ApiErrorCode.unauthenticated, 'missing or invalid bearer token');
     }
 
     if (method == 'GET' && path == '/v1/auth/me') {
@@ -122,7 +127,7 @@ class FakeGateway {
     if (parts.length >= 2 && parts[0] == 'v1' && parts[1] == 'fx') {
       return _handleFx(request, method, parts);
     }
-    return _error(404, 'not_found', 'route not found: $method $path');
+    return _error(404, ApiErrorCode.notFound, 'route not found: $method $path');
   }
 
   http.Response _handleWallets(
@@ -131,14 +136,15 @@ class FakeGateway {
       final body = decodeJsonObject(request.body);
       final currency = body['currency'];
       if (currency is! String || currency.length != 3) {
-        return _error(422, 'invalid_input', 'invalid input: currency');
+        return _error(
+            422, ApiErrorCode.invalidInput, 'invalid input: currency');
       }
       final exists = wallets.values.any(
         (wallet) =>
             wallet['owner_id'] == userId && wallet['currency'] == currency,
       );
       if (exists) {
-        return _error(409, 'conflict',
+        return _error(409, ApiErrorCode.conflict,
             'conflict: owner already has a wallet in $currency');
       }
       final id =
@@ -154,10 +160,12 @@ class FakeGateway {
       entries[id] = [];
       return _json(201, wallet);
     }
-    if (parts.length < 3) return _error(404, 'not_found', 'not found');
+    if (parts.length < 3) {
+      return _error(404, ApiErrorCode.notFound, 'not found');
+    }
     final walletId = parts[2];
     final wallet = wallets[walletId];
-    if (wallet == null) return _error(404, 'not_found', 'not found');
+    if (wallet == null) return _error(404, ApiErrorCode.notFound, 'not found');
     if (method == 'GET' && parts.length == 3) {
       return _json(200, wallet);
     }
@@ -173,8 +181,8 @@ class FakeGateway {
     if (method == 'POST' && parts.length == 4 && parts[3] == 'deposits') {
       final key = _header(request, 'idempotency-key');
       if (key == null || key.isEmpty) {
-        return _error(
-            400, 'idempotency_key_required', 'Idempotency-Key is required');
+        return _error(400, ApiErrorCode.idempotencyKeyRequired,
+            'Idempotency-Key is required');
       }
       final cached = depositResponses[key];
       if (cached != null) {
@@ -184,10 +192,11 @@ class FakeGateway {
       final amount = body['amount'];
       final currency = body['currency'];
       if (amount is! int || amount <= 0 || currency is! String) {
-        return _error(422, 'invalid_input', 'invalid input: amount');
+        return _error(422, ApiErrorCode.invalidInput, 'invalid input: amount');
       }
       if (currency != wallet['currency']) {
-        return _error(422, 'failed_precondition', 'currency mismatch');
+        return _error(
+            422, ApiErrorCode.failedPrecondition, 'currency mismatch');
       }
       balances[walletId] = (balances[walletId] ?? 0) + amount;
       final entryId = ++_entrySeq;
@@ -233,7 +242,7 @@ class FakeGateway {
         headers: {'content-type': 'text/csv; charset=utf-8'},
       );
     }
-    return _error(404, 'not_found', 'not found');
+    return _error(404, ApiErrorCode.notFound, 'not found');
   }
 
   http.Response _handleTransfers(
@@ -241,8 +250,8 @@ class FakeGateway {
     if (method == 'POST' && parts.length == 2) {
       final key = _header(request, 'idempotency-key');
       if (key == null || key.isEmpty) {
-        return _error(
-            400, 'idempotency_key_required', 'Idempotency-Key is required');
+        return _error(400, ApiErrorCode.idempotencyKeyRequired,
+            'Idempotency-Key is required');
       }
       final cached = transferResponses[key];
       if (cached != null) {
@@ -257,20 +266,22 @@ class FakeGateway {
           to is! String ||
           amount is! int ||
           currency is! String) {
-        return _error(422, 'invalid_input', 'invalid input: to, amount');
+        return _error(
+            422, ApiErrorCode.invalidInput, 'invalid input: to, amount');
       }
       final fromWallet = wallets[from];
       final toWallet = wallets[to];
       if (fromWallet == null || toWallet == null) {
-        return _error(404, 'not_found', 'wallet not found');
+        return _error(404, ApiErrorCode.notFound, 'wallet not found');
       }
       if (fromWallet['currency'] != currency ||
           toWallet['currency'] != currency) {
-        return _error(
-            422, 'currency_mismatch', 'wallets have different currencies');
+        return _error(422, ApiErrorCode.currencyMismatch,
+            'wallets have different currencies');
       }
       if ((balances[from] ?? 0) < amount) {
-        return _error(422, 'insufficient_funds', 'insufficient funds');
+        return _error(
+            422, ApiErrorCode.insufficientFunds, 'insufficient funds');
       }
       balances[from] = (balances[from] ?? 0) - amount;
       balances[to] = (balances[to] ?? 0) + amount;
@@ -293,29 +304,31 @@ class FakeGateway {
     }
     if (method == 'GET' && parts.length == 3) {
       final transfer = transfers[parts[2]];
-      if (transfer == null) return _error(404, 'not_found', 'not found');
+      if (transfer == null) {
+        return _error(404, ApiErrorCode.notFound, 'not found');
+      }
       return _json(200, transfer);
     }
-    return _error(404, 'not_found', 'not found');
+    return _error(404, ApiErrorCode.notFound, 'not found');
   }
 
   http.Response _handleFx(
       http.Request request, String method, List<String> parts) {
     if (method == 'GET' && parts.length == 3 && parts[2] == 'conversions') {
       if (failConversionHistory) {
-        return _error(
-            503, 'upstream_unavailable', 'conversion history is unavailable');
+        return _error(503, ApiErrorCode.upstreamUnavailable,
+            'conversion history is unavailable');
       }
       final query = request.url.queryParameters;
       final limitText = query['limit'] ?? '';
       final limit = limitText.isEmpty ? 20 : int.tryParse(limitText) ?? 0;
       if (limit < 1 || limit > 100) {
-        return _error(422, 'invalid_input', 'invalid input: limit');
+        return _error(422, ApiErrorCode.invalidInput, 'invalid input: limit');
       }
       final cursorText = query['cursor'] ?? '';
       final offset = cursorText.isEmpty ? 0 : int.tryParse(cursorText);
       if (offset == null || offset < 0) {
-        return _error(422, 'invalid_input', 'invalid input: cursor');
+        return _error(422, ApiErrorCode.invalidInput, 'invalid input: cursor');
       }
       final start = offset.clamp(0, conversions.length);
       final end = (start + limit).clamp(start, conversions.length);
@@ -334,10 +347,11 @@ class FakeGateway {
           to is! String ||
           sellAmount is! int ||
           buyAmount is! int) {
-        return _error(422, 'invalid_input', 'invalid input: from, to');
+        return _error(
+            422, ApiErrorCode.invalidInput, 'invalid input: from, to');
       }
       if (from == to) {
-        return _error(422, 'invalid_input', 'invalid input: to');
+        return _error(422, ApiErrorCode.invalidInput, 'invalid input: to');
       }
       const rate = '0.9215';
       final int sellMinor;
@@ -364,8 +378,8 @@ class FakeGateway {
     if (method == 'POST' && parts.length == 3 && parts[2] == 'conversions') {
       final key = _header(request, 'idempotency-key');
       if (key == null || key.isEmpty) {
-        return _error(
-            400, 'idempotency_key_required', 'Idempotency-Key is required');
+        return _error(400, ApiErrorCode.idempotencyKeyRequired,
+            'Idempotency-Key is required');
       }
       final cached = conversionResponses[key];
       if (cached != null) {
@@ -374,12 +388,15 @@ class FakeGateway {
       final body = decodeJsonObject(request.body);
       final quoteId = body['quote_id'];
       if (quoteId is! String) {
-        return _error(422, 'invalid_input', 'invalid input: quote_id');
+        return _error(
+            422, ApiErrorCode.invalidInput, 'invalid input: quote_id');
       }
       final quote = quotes[quoteId];
-      if (quote == null) return _error(404, 'not_found', 'quote not found');
+      if (quote == null) {
+        return _error(404, ApiErrorCode.notFound, 'quote not found');
+      }
       if (quote['transaction_id'] != null) {
-        return _error(422, 'quote_used', 'quote was already used');
+        return _error(422, ApiErrorCode.quoteUsed, 'quote was already used');
       }
       final converted = Map<String, dynamic>.from(quote)
         ..['transaction_id'] = 'fx-tx-$quoteId';
@@ -397,7 +414,7 @@ class FakeGateway {
       });
       return _json(201, converted);
     }
-    return _error(404, 'not_found', 'not found');
+    return _error(404, ApiErrorCode.notFound, 'not found');
   }
 
   Map<String, dynamic> _tokens() => {
@@ -424,7 +441,7 @@ class FakeGateway {
     );
   }
 
-  http.Response _error(int status, String code, String message) {
+  http.Response _error(int status, int code, String message) {
     return _json(status, {
       'error': {'code': code, 'message': message},
     });

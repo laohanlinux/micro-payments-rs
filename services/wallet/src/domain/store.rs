@@ -11,7 +11,7 @@ use payments_shared::{
     events::wallet as wallet_events,
     money::Rate,
     platform::{
-        errors::AppError,
+        errors::{AppError, ErrorCode},
         postgres::{MAX_ATTEMPTS, Retryable as _},
     },
 };
@@ -946,15 +946,15 @@ pub fn wallet_not_found() -> AppError {
 }
 
 pub fn wallet_frozen() -> AppError {
-    AppError::rule("wallet_frozen", "wallet is frozen")
+    AppError::from(ErrorCode::WalletFrozen)
 }
 
 pub fn currency_mismatch() -> AppError {
-    AppError::rule("currency_mismatch", "wallets have different currencies")
+    AppError::from(ErrorCode::CurrencyMismatch)
 }
 
 pub fn insufficient_funds() -> AppError {
-    AppError::rule("insufficient_funds", "insufficient funds")
+    AppError::from(ErrorCode::InsufficientFunds)
 }
 
 pub fn hold_conflict() -> AppError {
@@ -966,7 +966,7 @@ pub fn hold_not_found() -> AppError {
 }
 
 pub fn hold_settled() -> AppError {
-    AppError::rule("hold_settled", "hold was already captured or released")
+    AppError::from(ErrorCode::HoldSettled)
 }
 
 pub fn quote_not_found() -> AppError {
@@ -974,13 +974,13 @@ pub fn quote_not_found() -> AppError {
 }
 
 pub fn quote_expired() -> AppError {
-    AppError::rule("quote_expired", "quote expired: ask for a new one")
+    AppError::from(ErrorCode::QuoteExpired)
 }
 
 pub fn quote_used() -> AppError {
-    AppError::rule("quote_used", "quote was already used")
+    AppError::from(ErrorCode::QuoteUsed)
 }
 
 pub fn wallet_required() -> AppError {
-    AppError::rule("wallet_required", "open a wallet in that currency first")
+    AppError::from(ErrorCode::WalletRequired)
 }

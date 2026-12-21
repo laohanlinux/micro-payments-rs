@@ -11,24 +11,20 @@ use payments_shared::platform::{
     authn::{self, Verifier},
     errors::AppError,
     http::{generate_request_id, valid_request_id},
-    micro,
     request_context::{self, RequestContext},
+    rpc,
     telemetry::{self, SpanContext, SpanKind, SpanStatus},
 };
 
 pub(crate) use super::pb;
 
-pub(crate) fn micro(error: AppError) -> rust_micro::Error {
-    micro::app_error(error, "webhook")
-}
-
-pub(crate) fn caller(ctx: &Context, verifier: &Verifier) -> Result<Uuid, rust_micro::Error> {
+pub(crate) fn caller(ctx: &Context, verifier: &Verifier) -> Result<Uuid, AppError> {
     let value = ctx.value("authorization").unwrap_or("");
     let token = authn::bearer(value);
     if token.is_empty() {
-        return Err(micro(authn::missing_token()));
+        return Err(authn::missing_token());
     }
-    verifier.verify(token).map(|user| user.id).map_err(micro)
+    verifier.verify(token).map(|user| user.id)
 }
 
 pub(crate) fn timestamp(value: chrono::DateTime<chrono::Utc>) -> Timestamp {
@@ -59,9 +55,9 @@ pub(crate) fn context_from(ctx: &Context) -> RequestContext {
     request_context::from_trace(parent, request_id, peer)
 }
 
-pub(crate) async fn scoped<T, F>(ctx: &Context, method: &str, future: F) -> rust_micro::Result<T>
+pub(crate) async fn scoped<T, F>(ctx: &Context, method: &str, future: F) -> Result<T, AppError>
 where
-    F: Future<Output = rust_micro::Result<T>>,
+    F: Future<Output = Result<T, AppError>>,
 {
     let context = context_from(ctx);
     ctx.set_response_value("x-request-id", context.request_id.clone());
@@ -86,10 +82,17 @@ where
     match &result {
         Ok(_) => telemetry_span.set_status(SpanStatus::Ok),
         Err(error) => {
-            telemetry_span.set_attribute("rpc.grpc.status_code", error.code.to_string());
-            telemetry_span.set_status(SpanStatus::Error(error.detail.clone()));
+            telemetry_span.set_attribute("rpc.grpc.status_code", error.status().to_string());
+            telemetry_span.set_status(SpanStatus::Error(error.to_string()));
         }
     }
     telemetry_span.finish();
     result
+}
+
+pub(crate) fn finish<T>(result: Result<T, AppError>) -> rust_micro::Result<T>
+where
+    T: rpc::HasResult + Default,
+{
+    rpc::finish(result, "webhook")
 }

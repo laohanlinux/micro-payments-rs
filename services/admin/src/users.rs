@@ -13,12 +13,13 @@ use payments_shared::{
         authn::Role,
         errors::{AppError, Validation},
         http::{decode_json, error_response, query_int},
+        rpc,
     },
     proto::generated::auth::v1 as pb,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{app::AppState, errors::from_rpc, middleware, session};
+use crate::{app::AppState, middleware, session};
 
 #[derive(Serialize)]
 struct UserListResponse {
@@ -79,20 +80,21 @@ pub async fn list(
         validation.add("limit", "must be between 1 and 100");
         return error_response(&validation.finish().expect("a recorded field"), None);
     };
-    let response = match client
-        .list_users(
-            &session::call_context(&headers, Some(&session.token)),
-            &pb::ListUsersRequest {
-                query: query.get("query").cloned().unwrap_or_default(),
-                cursor: query.get("cursor").cloned().unwrap_or_default(),
-                limit,
-                role: query.get("role").cloned().unwrap_or_default(),
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .list_users(
+                &session::call_context(&headers, Some(&session.token)),
+                &pb::ListUsersRequest {
+                    query: query.get("query").cloned().unwrap_or_default(),
+                    cursor: query.get("cursor").cloned().unwrap_or_default(),
+                    limit,
+                    role: query.get("role").cloned().unwrap_or_default(),
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     session::json_no_store(
         StatusCode::OK,
@@ -132,18 +134,19 @@ pub async fn set_roles(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .set_user_roles(
-            &session::call_context(&headers, Some(&session.token)),
-            &pb::SetUserRolesRequest {
-                user_id: id,
-                roles: payload.roles,
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .set_user_roles(
+                &session::call_context(&headers, Some(&session.token)),
+                &pb::SetUserRolesRequest {
+                    user_id: id,
+                    roles: payload.roles,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let Some(user) = response.user else {
         return error_response(

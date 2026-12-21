@@ -12,7 +12,7 @@ use http::{StatusCode, header::CONTENT_TYPE};
 use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use payments_shared::platform::{
-    AppError,
+    AppError, ErrorCode,
     authn::{self, Role, Verifier},
     http::{self as api, decode_json, error_response, json_response, query_int},
 };
@@ -195,7 +195,7 @@ fn invalid_tokens_are_unauthenticated() {
     for (name, token) in cases {
         let error = verifier.verify(&token).expect_err(name);
         assert_eq!(error.status(), 401, "{name}");
-        assert_eq!(error.code(), "unauthenticated", "{name}");
+        assert_eq!(error.code(), ErrorCode::Unauthenticated.code(), "{name}");
         assert_eq!(
             error.message(),
             "unauthenticated: invalid or expired access token",
@@ -208,7 +208,7 @@ fn invalid_tokens_are_unauthenticated() {
 fn missing_tokens_say_so() {
     let error = authn::missing_token();
     assert_eq!(error.status(), 401);
-    assert_eq!(error.code(), "unauthenticated");
+    assert_eq!(error.code(), ErrorCode::Unauthenticated.code());
     assert_eq!(error.message(), "unauthenticated: missing bearer token");
 }
 
@@ -240,26 +240,30 @@ fn decode_json_is_strict() {
     );
 
     let cases = [
-        ("", 400, "bad_request"),
-        ("{", 400, "bad_request"),
-        (r#"{"name":"alice","count":2} trailing"#, 400, "bad_request"),
+        ("", 400, ErrorCode::BadRequest),
+        ("{", 400, ErrorCode::BadRequest),
+        (
+            r#"{"name":"alice","count":2} trailing"#,
+            400,
+            ErrorCode::BadRequest,
+        ),
         (
             r#"{"name":"alice","count":2,"extra":true}"#,
             400,
-            "bad_request",
+            ErrorCode::BadRequest,
         ),
-        (r#"{"name":7,"count":2}"#, 400, "bad_request"),
+        (r#"{"name":7,"count":2}"#, 400, ErrorCode::BadRequest),
     ];
     for (body, status, code) in cases {
         let error = decode_json::<Payload>(body.as_bytes()).expect_err(body);
         assert_eq!(error.status(), status, "{body}");
-        assert_eq!(error.code(), code, "{body}");
+        assert_eq!(error.code(), code.code(), "{body}");
     }
 
     let oversized = vec![b' '; api::MAX_BODY_BYTES + 1];
     let error = decode_json::<Payload>(&oversized).unwrap_err();
     assert_eq!(error.status(), 413);
-    assert_eq!(error.code(), "body_too_large");
+    assert_eq!(error.code(), ErrorCode::BodyTooLarge.code());
 }
 
 async fn read_error(response: Response) -> (StatusCode, String, serde_json::Value) {
@@ -286,49 +290,49 @@ async fn errors_map_to_the_go_http_contract() {
         (
             AppError::not_found().context("account 42"),
             StatusCode::NOT_FOUND,
-            "not_found",
+            ErrorCode::NotFound,
             "account 42: not found",
         ),
         (
             AppError::conflict().context("wallet exists"),
             StatusCode::CONFLICT,
-            "conflict",
+            ErrorCode::Conflict,
             "wallet exists: conflict",
         ),
         (
             AppError::unauthenticated().detail("bad token"),
             StatusCode::UNAUTHORIZED,
-            "unauthenticated",
+            ErrorCode::Unauthenticated,
             "unauthenticated: bad token",
         ),
         (
             invalid,
             StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_input",
+            ErrorCode::InvalidInput,
             "invalid input: amount",
         ),
         (
-            AppError::rule("insufficient_funds", "insufficient funds").context("wallet 42"),
+            AppError::new(ErrorCode::InsufficientFunds, "insufficient funds").context("wallet 42"),
             StatusCode::UNPROCESSABLE_ENTITY,
-            "insufficient_funds",
+            ErrorCode::InsufficientFunds,
             "wallet 42: insufficient funds",
         ),
         (
             AppError::internal(std::io::Error::other("boom")),
             StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
+            ErrorCode::Internal,
             "internal server error",
         ),
     ];
 
     for (error, status, code, message) in cases {
         let (got_status, content_type, body) = read_error(error_response(&error, None)).await;
-        assert_eq!(got_status, status, "{code}");
-        assert_eq!(content_type, "application/json", "{code}");
-        assert_eq!(body["error"]["code"], code);
+        assert_eq!(got_status, status, "{code:?}");
+        assert_eq!(content_type, "application/json", "{code:?}");
+        assert_eq!(body["error"]["code"], code.code());
         assert_eq!(body["error"]["message"], message);
         assert!(body["error"].get("request_id").is_none());
-        assert!(body["error"].get("fields").is_none() || code == "invalid_input");
+        assert!(body["error"].get("fields").is_none() || code == ErrorCode::InvalidInput);
     }
 }
 

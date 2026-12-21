@@ -7,9 +7,12 @@ import '../../core/idempotency.dart';
 import '../../core/localization/app_strings.dart';
 import '../../core/money.dart';
 import '../../core/widgets/amount_field.dart';
+import '../../core/widgets/app_card.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../core/widgets/focus_ornaments.dart';
 import '../../core/widgets/info_note.dart';
 import '../../core/widgets/primary_button.dart';
+import '../../theme.dart';
 import 'models.dart';
 
 class DepositSheet extends StatefulWidget {
@@ -81,7 +84,6 @@ class _DepositSheetState extends State<DepositSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final currency = widget.wallet.currency;
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -95,11 +97,11 @@ class _DepositSheetState extends State<DepositSheet> {
             children: [
               Center(
                 child: Container(
-                  width: 40,
+                  width: 44,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: scheme.outlineVariant,
-                    borderRadius: BorderRadius.circular(2),
+                    color: FocusColors.lineStrong,
+                    borderRadius: BorderRadius.circular(FocusRadii.pill),
                   ),
                 ),
               ),
@@ -109,42 +111,51 @@ class _DepositSheetState extends State<DepositSheet> {
                   Expanded(
                     child: Text(
                       context.tr('充值', 'Deposit'),
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.headlineMedium,
                     ),
                   ),
-                  IconButton(
+                  SoftIconButton(
                     tooltip: context.tr('关闭', 'Close'),
                     onPressed:
                         _submitting ? null : () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close),
+                    icon: Icons.close_rounded,
                   ),
                 ],
               ),
               Text(
                 context.tr('充值到 $currency 钱包 · ${shortId(widget.wallet.id)}',
                     'Deposit to $currency wallet · ${shortId(widget.wallet.id)}'),
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),
-              AmountField(
-                key: const Key('deposit-amount'),
-                controller: _amountController,
-                currency: currency,
-                label: context.tr('充值金额', 'Deposit amount'),
-                validator: (value) => validateAmountText(value, currency),
-                enabled: !_submitting,
-                onChanged: (_) {
-                  if (_error.isNotEmpty) {
-                    setState(() => _error = '');
-                  }
-                },
-              ),
-              const SizedBox(height: 12),
-              InfoNote(
-                message: context.tr(
-                    '单笔金额上限为 100,000,000 个最小货币单位。相同金额的重试会复用幂等键，避免重复入账。',
-                    'Maximum 100,000,000 minor units per deposit. Retrying the same amount reuses the idempotency key.'),
+              AppCard(
+                padding: const EdgeInsets.all(18),
+                borderRadius: 24,
+                shadow: FocusShadows.subtle,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AmountField(
+                      key: const Key('deposit-amount'),
+                      controller: _amountController,
+                      currency: currency,
+                      label: context.tr('充值金额', 'Deposit amount'),
+                      validator: (value) => validateAmountText(value, currency),
+                      enabled: !_submitting,
+                      onChanged: (_) {
+                        if (_error.isNotEmpty) {
+                          setState(() => _error = '');
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    InfoNote(
+                      message: context.tr(
+                          '单笔金额上限为 100,000,000 个最小货币单位。相同金额的重试会复用幂等键，避免重复入账。',
+                          'Maximum 100,000,000 minor units per deposit. Retrying the same amount reuses the idempotency key.'),
+                    ),
+                  ],
+                ),
               ),
               if (_error.isNotEmpty) ...[
                 const SizedBox(height: 14),

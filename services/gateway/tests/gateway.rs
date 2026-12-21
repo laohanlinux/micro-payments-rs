@@ -21,10 +21,15 @@ use axum::{
 };
 use base64::Engine as _;
 use chrono::Utc;
-use gateway::{self, GatewayConfig, Limiter, from_rpc, ratelimit};
+use gateway::{self, GatewayConfig, Limiter, ratelimit};
 use http_body_util::BodyExt;
 use payments_shared::{
-    platform::{authn::Verifier, config::Env, errors::AppError},
+    platform::{
+        authn::Verifier,
+        config::Env,
+        errors::{AppError, ErrorCode},
+        rpc,
+    },
     proto::generated::{
         auth::v1 as pb,
         services::{
@@ -97,91 +102,47 @@ fn config_reports_every_invalid_value() {
 
 #[test]
 fn service_errors_map_to_http_contracts() {
-    let cases = [
-        (
-            rust_micro::Error::with_code("wallet", 422, "invalid input: amount"),
-            422,
-            "invalid_input",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 422, "wallet 1: insufficient funds"),
-            422,
-            "insufficient_funds",
-        ),
-        (
-            rust_micro::Error::with_code(
-                "wallet",
-                422,
-                "quote 1: quote expired: ask for a new one",
-            ),
-            422,
-            "quote_expired",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 404, "wallet not found"),
-            404,
-            "not_found",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 409, "conflict: hold 1 has different terms"),
-            409,
-            "conflict",
-        ),
-        (
-            rust_micro::Error::with_code(
-                "wallet",
-                409,
-                "a request with this Idempotency-Key is still in progress, retry later",
-            ),
-            409,
-            "request_in_progress",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 401, "unauthenticated: bad token"),
-            401,
-            "unauthenticated",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 403, "forbidden"),
-            403,
-            "forbidden",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 503, "down"),
-            502,
-            "upstream_unavailable",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 504, "slow"),
-            504,
-            "upstream_timeout",
-        ),
-        (
-            rust_micro::Error::with_code(
-                "transfer",
-                400,
-                "requests that move money need an Idempotency-Key header, of 1 to 255 characters",
-            ),
-            400,
-            "idempotency_key_required",
-        ),
-        (
-            rust_micro::Error::with_code("wallet", 500, "boom"),
-            500,
-            "internal",
-        ),
-    ];
-    for (error, status, code) in cases {
-        let mapped = from_rpc(error);
-        assert_eq!(mapped.status(), status, "{code}");
-        assert_eq!(mapped.code(), code);
-    }
-    let mapped = from_rpc(rust_micro::Error::with_code(
-        "wallet",
-        422,
-        "invalid input: amount",
-    ));
-    assert_eq!(mapped.fields().unwrap()["amount"], "is invalid");
+    let response = |code: ErrorCode, message: &str| wallet_pb::CreateWalletResponse {
+        wallet: None,
+        result: Some(payments_shared::platform::rpc::RpcResult {
+            err_code: code.code(),
+            message: message.to_owned(),
+            fields: Default::default(),
+        }),
+    };
+    let mapped = rpc::check(Ok::<_, rust_micro::Error>(response(
+        ErrorCode::InsufficientFunds,
+        "wallet 1: insufficient funds",
+    )))
+    .unwrap_err();
+    assert_eq!(mapped.status(), 422);
+    assert_eq!(mapped.code(), ErrorCode::InsufficientFunds.code());
+
+    let mut fields = BTreeMap::new();
+    fields.insert("currency".to_owned(), "must be a currency code".to_owned());
+    let invalid = rpc::check(Ok::<_, rust_micro::Error>(
+        wallet_pb::CreateWalletResponse {
+            wallet: None,
+            result: Some(payments_shared::platform::rpc::RpcResult {
+                err_code: ErrorCode::InvalidInput.code(),
+                message: "invalid input: currency".to_owned(),
+                fields: fields.into_iter().collect(),
+            }),
+        },
+    ))
+    .unwrap_err();
+    assert_eq!(invalid.status(), 422);
+    assert_eq!(
+        invalid.fields().unwrap()["currency"],
+        "must be a currency code"
+    );
+
+    let mapped = rpc::check::<wallet_pb::CreateWalletResponse>(Err(rust_micro::Error::with_code(
+        "wallet", 503, "down",
+    )))
+    .unwrap_err();
+    assert_eq!(mapped.status(), 502);
+    assert_eq!(mapped.code(), ErrorCode::UpstreamUnavailable.code());
 }
 
 // ---------- CORS and headers ----------
@@ -395,14 +356,14 @@ async fn private_routes_require_auth_and_limit_bodies() {
     assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
         read_body(oversized).await["error"]["code"],
-        "body_too_large"
+        ErrorCode::BodyTooLarge.code()
     );
 }
 
 struct FakeAuth;
 
-fn auth_error(error: AppError) -> rust_micro::Error {
-    error.to_micro_error("auth")
+fn auth_error<T: rpc::HasResult + Default>(error: AppError) -> rust_micro::Result<T> {
+    rpc::finish(Err(error), "auth")
 }
 
 fn fake_tokens(seed: &str) -> pb::Tokens {
@@ -432,12 +393,11 @@ impl AuthServiceService for FakeAuth {
         request: pb::RegisterRequest,
     ) -> rust_micro::Result<pb::RegisterResponse> {
         if request.email == "taken@example.com" {
-            return Err(auth_error(
-                AppError::conflict().detail("email already registered"),
-            ));
+            return auth_error(AppError::conflict().detail("email already registered"));
         }
         Ok(pb::RegisterResponse {
             user: Some(fake_user(request.email)),
+            result: None,
         })
     }
 
@@ -447,12 +407,11 @@ impl AuthServiceService for FakeAuth {
         request: pb::LoginRequest,
     ) -> rust_micro::Result<pb::LoginResponse> {
         if request.email == "bad@example.com" {
-            return Err(auth_error(
-                AppError::unauthenticated().detail("invalid credentials"),
-            ));
+            return auth_error(AppError::unauthenticated().detail("invalid credentials"));
         }
         Ok(pb::LoginResponse {
             tokens: Some(fake_tokens("login")),
+            result: None,
         })
     }
 
@@ -463,6 +422,7 @@ impl AuthServiceService for FakeAuth {
     ) -> rust_micro::Result<pb::RefreshResponse> {
         Ok(pb::RefreshResponse {
             tokens: Some(fake_tokens("refresh")),
+            result: None,
         })
     }
 
@@ -471,7 +431,7 @@ impl AuthServiceService for FakeAuth {
         _ctx: rust_micro::Context,
         _request: pb::LogoutRequest,
     ) -> rust_micro::Result<pb::LogoutResponse> {
-        Ok(pb::LogoutResponse {})
+        Ok(pb::LogoutResponse { result: None })
     }
 
     async fn me(
@@ -481,10 +441,11 @@ impl AuthServiceService for FakeAuth {
     ) -> rust_micro::Result<pb::MeResponse> {
         let header = ctx.value("authorization").unwrap_or("").to_owned();
         if header.is_empty() {
-            return Err(auth_error(payments_shared::platform::authn::missing_token()));
+            return auth_error(payments_shared::platform::authn::missing_token());
         }
         Ok(pb::MeResponse {
             user: Some(fake_user(header)),
+            result: None,
         })
     }
 
@@ -502,6 +463,7 @@ impl AuthServiceService for FakeAuth {
                     nanos: 0,
                 }),
             }),
+            result: None,
         })
     }
 
@@ -584,7 +546,10 @@ async fn gateway_auth_routes_translate_rust_micro_grpc() {
         .await
         .unwrap();
     assert_eq!(taken.status(), StatusCode::CONFLICT);
-    assert_eq!(read_body(taken).await["error"]["code"], "conflict");
+    assert_eq!(
+        read_body(taken).await["error"]["code"],
+        ErrorCode::Conflict.code()
+    );
 
     let login = gateway
         .clone()
@@ -624,7 +589,7 @@ async fn gateway_auth_routes_translate_rust_micro_grpc() {
         .unwrap();
     assert_eq!(bad_login.status(), StatusCode::UNAUTHORIZED);
     let body = read_body(bad_login).await;
-    assert_eq!(body["error"]["code"], "unauthenticated");
+    assert_eq!(body["error"]["code"], ErrorCode::Unauthenticated.code());
 
     let refreshed = gateway
         .clone()
@@ -711,7 +676,10 @@ impl WalletServiceService for FakeWallet {
         _ctx: rust_micro::Context,
         _request: wallet_pb::CreateWalletRequest,
     ) -> rust_micro::Result<wallet_pb::CreateWalletResponse> {
-        Ok(wallet_pb::CreateWalletResponse { wallet: None })
+        Ok(wallet_pb::CreateWalletResponse {
+            wallet: None,
+            result: None,
+        })
     }
 
     async fn get_wallet(
@@ -719,7 +687,10 @@ impl WalletServiceService for FakeWallet {
         _ctx: rust_micro::Context,
         _request: wallet_pb::GetWalletRequest,
     ) -> rust_micro::Result<wallet_pb::GetWalletResponse> {
-        Ok(wallet_pb::GetWalletResponse { wallet: None })
+        Ok(wallet_pb::GetWalletResponse {
+            wallet: None,
+            result: None,
+        })
     }
 
     async fn get_balance(
@@ -730,6 +701,7 @@ impl WalletServiceService for FakeWallet {
         Ok(wallet_pb::GetBalanceResponse {
             wallet_id: String::new(),
             balance: None,
+            result: None,
         })
     }
 
@@ -743,6 +715,7 @@ impl WalletServiceService for FakeWallet {
             wallet_id: String::new(),
             amount: None,
             create_time: None,
+            result: None,
         })
     }
 
@@ -757,6 +730,7 @@ impl WalletServiceService for FakeWallet {
             to_wallet_id: String::new(),
             amount: None,
             create_time: None,
+            result: None,
         })
     }
 
@@ -777,6 +751,7 @@ impl WalletServiceService for FakeWallet {
                 }),
             }],
             next_cursor: "next".to_owned(),
+            result: None,
         })
     }
 
@@ -797,6 +772,7 @@ impl WalletServiceService for FakeWallet {
                 balance_minor: 1500,
                 currency: "USD".to_owned(),
             }],
+            result: None,
         })
     }
 
@@ -807,6 +783,7 @@ impl WalletServiceService for FakeWallet {
     ) -> rust_micro::Result<wallet_pb::QuoteResponse> {
         Ok(wallet_pb::QuoteResponse {
             quote: Some(wallet_quote("")),
+            result: None,
         })
     }
 
@@ -820,6 +797,7 @@ impl WalletServiceService for FakeWallet {
         }
         Ok(wallet_pb::ConvertResponse {
             quote: Some(wallet_quote("tx-2")),
+            result: None,
         })
     }
 
@@ -843,6 +821,7 @@ impl WalletServiceService for FakeWallet {
                 }),
             }],
             next_cursor: "next-conversion".to_owned(),
+            result: None,
         })
     }
 }
@@ -1035,8 +1014,8 @@ fn fake_transfer() -> (Arc<FakeTransfer>, Arc<Mutex<TransferSeen>>) {
     )
 }
 
-fn transfer_error(error: AppError) -> rust_micro::Error {
-    error.to_micro_error("transfer")
+fn transfer_error<T: rpc::HasResult + Default>(error: AppError) -> rust_micro::Result<T> {
+    rpc::finish(Err(error), "transfer")
 }
 
 fn transfer_message(
@@ -1085,7 +1064,7 @@ impl TransferServiceService for FakeTransfer {
         if request.currency == "bad" {
             let mut fields = BTreeMap::new();
             fields.insert("currency".to_owned(), "must be a currency code".to_owned());
-            return Err(transfer_error(AppError::validation(fields)));
+            return transfer_error(AppError::validation(fields));
         }
         if request.idempotency_key == "replay" {
             ctx.set_response_value("Idempotent-Replayed", "true");
@@ -1105,6 +1084,7 @@ impl TransferServiceService for FakeTransfer {
                 "pending",
                 "",
             )),
+            result: None,
         })
     }
 
@@ -1114,9 +1094,7 @@ impl TransferServiceService for FakeTransfer {
         request: transfer_pb::GetTransferRequest,
     ) -> rust_micro::Result<transfer_pb::GetTransferResponse> {
         if request.transfer_id == "missing" {
-            return Err(transfer_error(AppError::not_found_message(
-                "transfer not found",
-            )));
+            return transfer_error(AppError::not_found_message("transfer not found"));
         }
         Ok(transfer_pb::GetTransferResponse {
             transfer: Some(transfer_message(
@@ -1128,6 +1106,7 @@ impl TransferServiceService for FakeTransfer {
                 "in_review",
                 "review_rejected",
             )),
+            result: None,
         })
     }
 
@@ -1146,6 +1125,7 @@ impl TransferServiceService for FakeTransfer {
                 "funds_held",
                 "",
             )),
+            result: None,
         })
     }
 
@@ -1164,6 +1144,7 @@ impl TransferServiceService for FakeTransfer {
                 "compensating",
                 "review_rejected",
             )),
+            result: None,
         })
     }
 
@@ -1308,7 +1289,7 @@ async fn gateway_transfer_routes_translate_rust_micro_grpc() {
     assert_eq!(missing_key.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         read_body(missing_key).await["error"]["code"],
-        "idempotency_key_required"
+        ErrorCode::IdempotencyKeyRequired.code()
     );
 
     let invalid = gateway
@@ -1335,7 +1316,10 @@ async fn gateway_transfer_routes_translate_rust_micro_grpc() {
         .unwrap();
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = read_body(invalid).await;
-    assert_eq!(body["error"]["fields"]["currency"], "is invalid");
+    assert_eq!(
+        body["error"]["fields"]["currency"],
+        "must be a currency code"
+    );
 
     let got = gateway
         .clone()
@@ -1365,13 +1349,16 @@ async fn gateway_transfer_routes_translate_rust_micro_grpc() {
         .await
         .unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    assert_eq!(read_body(missing).await["error"]["code"], "not_found");
+    assert_eq!(
+        read_body(missing).await["error"]["code"],
+        ErrorCode::NotFound.code()
+    );
 
     rpc.stop().await.unwrap();
 }
 
-fn webhook_error(error: AppError) -> rust_micro::Error {
-    error.to_micro_error("webhook")
+fn webhook_error<T: rpc::HasResult + Default>(error: AppError) -> rust_micro::Result<T> {
+    rpc::finish(Err(error), "webhook")
 }
 
 fn webhook_timestamp() -> prost_types::Timestamp {
@@ -1397,7 +1384,7 @@ impl WebhookServiceService for FakeWebhook {
                 "event_types".to_owned(),
                 "must list one or more event types".to_owned(),
             );
-            return Err(webhook_error(AppError::validation(fields)));
+            return webhook_error(AppError::validation(fields));
         }
         Ok(webhook_pb::CreateEndpointResponse {
             endpoint: Some(webhook_pb::WebhookEndpoint {
@@ -1408,6 +1395,7 @@ impl WebhookServiceService for FakeWebhook {
                 secret: "whsec_test".to_owned(),
                 created_at: Some(webhook_timestamp()),
             }),
+            result: None,
         })
     }
 
@@ -1423,6 +1411,7 @@ impl WebhookServiceService for FakeWebhook {
                 event_types: vec!["transfer.completed.v1".to_owned()],
                 created_at: Some(webhook_timestamp()),
             }],
+            result: None,
         })
     }
 
@@ -1432,11 +1421,9 @@ impl WebhookServiceService for FakeWebhook {
         request: webhook_pb::DeleteEndpointRequest,
     ) -> rust_micro::Result<webhook_pb::DeleteEndpointResponse> {
         if request.endpoint_id == "missing" {
-            return Err(webhook_error(AppError::not_found_message(
-                "webhook endpoint not found",
-            )));
+            return webhook_error(AppError::not_found_message("webhook endpoint not found"));
         }
-        Ok(webhook_pb::DeleteEndpointResponse {})
+        Ok(webhook_pb::DeleteEndpointResponse { result: None })
     }
 
     async fn list_deliveries(
@@ -1457,6 +1444,7 @@ impl WebhookServiceService for FakeWebhook {
                 next_attempt_at: Some(webhook_timestamp()),
                 created_at: Some(webhook_timestamp()),
             }],
+            result: None,
         })
     }
 
@@ -1466,13 +1454,12 @@ impl WebhookServiceService for FakeWebhook {
         request: webhook_pb::ReplayDeliveryRequest,
     ) -> rust_micro::Result<webhook_pb::ReplayDeliveryResponse> {
         if request.delivery_id == "missing" {
-            return Err(webhook_error(AppError::not_found_message(
-                "webhook delivery not found",
-            )));
+            return webhook_error(AppError::not_found_message("webhook delivery not found"));
         }
         Ok(webhook_pb::ReplayDeliveryResponse {
             id: request.delivery_id,
             state: "pending".to_owned(),
+            result: None,
         })
     }
 }
@@ -1535,8 +1522,11 @@ async fn gateway_webhook_routes_translate_rust_micro_grpc() {
         .unwrap();
     assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = read_body(bad).await;
-    assert_eq!(body["error"]["fields"]["url"], "is invalid");
-    assert_eq!(body["error"]["fields"]["event_types"], "is invalid");
+    assert_eq!(body["error"]["fields"]["url"], "must be an absolute URL");
+    assert_eq!(
+        body["error"]["fields"]["event_types"],
+        "must list one or more event types"
+    );
 
     let listed = gateway
         .clone()

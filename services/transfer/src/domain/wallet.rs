@@ -4,7 +4,10 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use payments_shared::{
-    platform::{errors::AppError, request_context},
+    platform::{
+        errors::{AppError, ErrorCode},
+        request_context, rpc,
+    },
     proto::generated::{services::HoldServiceClient, wallet::v1 as pb},
 };
 
@@ -60,28 +63,19 @@ fn call_context() -> rust_micro::Context {
 }
 
 /// Turns the wallet's final answers into rejections.
-pub fn classify_wallet_error(error: rust_micro::Error) -> AppError {
-    match error.code {
+pub fn classify_wallet_error(error: AppError) -> AppError {
+    match error.status() {
         404 => rejection("wallet_not_found"),
         409 => rejection("failed_precondition"),
-        422 => {
-            let detail = &error.detail;
-            if detail.starts_with("invalid input") {
-                rejection("invalid_request")
-            } else if detail.contains("insufficient funds") {
-                rejection("insufficient_funds")
-            } else if detail.contains("wallet is frozen") {
-                rejection("wallet_frozen")
-            } else if detail.contains("hold was already captured or released") {
-                rejection("hold_settled")
-            } else if detail.contains("wallets have different currencies") {
-                rejection("currency_mismatch")
-            } else if detail.contains("open a wallet in that currency first") {
-                rejection("wallet_required")
-            } else {
-                rejection("failed_precondition")
-            }
-        }
+        422 => match error.error_code() {
+            ErrorCode::InvalidInput => rejection("invalid_request"),
+            ErrorCode::InsufficientFunds => rejection("insufficient_funds"),
+            ErrorCode::WalletFrozen => rejection("wallet_frozen"),
+            ErrorCode::HoldSettled => rejection("hold_settled"),
+            ErrorCode::CurrencyMismatch => rejection("currency_mismatch"),
+            ErrorCode::WalletRequired => rejection("wallet_required"),
+            _ => rejection("failed_precondition"),
+        },
         _ => AppError::internal(std::io::Error::other(error.to_string())),
     }
 }
@@ -98,9 +92,7 @@ impl Wallet for HoldServiceWallet {
                 currency: transfer.currency.clone(),
             }),
         };
-        self.client
-            .hold(&call_context(), &request)
-            .await
+        rpc::check(self.client.hold(&call_context(), &request).await)
             .map(|_| ())
             .map_err(classify_wallet_error)
     }
@@ -110,9 +102,7 @@ impl Wallet for HoldServiceWallet {
             hold_id: transfer.id.to_string(),
             to_wallet_id: transfer.to.to_string(),
         };
-        self.client
-            .capture(&call_context(), &request)
-            .await
+        rpc::check(self.client.capture(&call_context(), &request).await)
             .map(|_| ())
             .map_err(classify_wallet_error)
     }
@@ -121,9 +111,7 @@ impl Wallet for HoldServiceWallet {
         let request = pb::ReleaseRequest {
             hold_id: transfer.id.to_string(),
         };
-        self.client
-            .release(&call_context(), &request)
-            .await
+        rpc::check(self.client.release(&call_context(), &request).await)
             .map(|_| ())
             .map_err(classify_wallet_error)
     }
@@ -132,16 +120,17 @@ impl Wallet for HoldServiceWallet {
 #[rust_micro::async_trait]
 impl WalletInfo for HoldServiceWallet {
     async fn describe_wallet(&self, id: Uuid) -> Result<WalletDetails, AppError> {
-        let response = self
-            .client
-            .describe_wallet(
-                &call_context(),
-                &pb::DescribeWalletRequest {
-                    wallet_id: id.to_string(),
-                },
-            )
-            .await
-            .map_err(classify_wallet_error)?;
+        let response = rpc::check(
+            self.client
+                .describe_wallet(
+                    &call_context(),
+                    &pb::DescribeWalletRequest {
+                        wallet_id: id.to_string(),
+                    },
+                )
+                .await,
+        )
+        .map_err(classify_wallet_error)?;
         let wallet = response
             .wallet
             .ok_or_else(|| AppError::internal(std::io::Error::other("wallet is missing")))?;

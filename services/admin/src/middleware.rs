@@ -14,7 +14,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use payments_shared::platform::errors::AppError;
+use payments_shared::platform::errors::{AppError, ErrorCode};
 
 /// Request bodies for admin actions are tiny.
 pub const BODY_LIMIT: usize = 64 * 1024;
@@ -49,9 +49,8 @@ impl LoginLimiter {
             *entry = (now, 0);
         }
         if entry.1 >= self.limit {
-            return Err(AppError::request(
-                429,
-                "rate_limited",
+            return Err(AppError::new(
+                ErrorCode::RateLimited,
                 "too many login attempts, try again later",
             ));
         }
@@ -84,7 +83,7 @@ pub fn client_ip(
 pub async fn read_body(body: Body) -> Result<axum::body::Bytes, AppError> {
     to_bytes(body, BODY_LIMIT)
         .await
-        .map_err(|_| AppError::request(413, "body_too_large", "request body too large"))
+        .map_err(|_| AppError::new(ErrorCode::BodyTooLarge, "request body too large"))
 }
 
 pub async fn secure_headers(request: Request, next: Next) -> Response {

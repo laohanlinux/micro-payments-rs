@@ -16,9 +16,10 @@ pub mod postgres;
 pub mod profiling;
 pub mod redis;
 pub mod request_context;
+pub mod rpc;
 pub mod runtime;
 pub mod telemetry;
 
 pub use config::{ConfigError, Env, InvalidValue, parse_bool, parse_duration};
-pub use errors::{AppError, ErrorKind, Validation};
+pub use errors::{AppError, ErrorCode, Validation};
 pub use postgres::{MAX_ATTEMPTS, Retryable, connect, retry};

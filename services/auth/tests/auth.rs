@@ -31,7 +31,14 @@ use http_body_util::BodyExt;
 use notification::{AuthRpcUsers, Users as _, is_permanent};
 use payments_shared::{
     db::migrations,
-    platform::{authn::Verifier, config::Env, micro, postgres::connect},
+    platform::{
+        authn::Verifier,
+        config::Env,
+        errors::{AppError, ErrorCode},
+        micro,
+        postgres::connect,
+        rpc,
+    },
 };
 use rust_micro::{
     broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
@@ -292,7 +299,7 @@ async fn register_validates_the_email_and_password_length() {
         .await
         .unwrap_err();
     assert_eq!(error.status(), 422);
-    assert_eq!(error.code(), "invalid_input");
+    assert_eq!(error.code(), ErrorCode::InvalidInput.code());
     assert_eq!(
         error.fields().unwrap()["email"],
         "must be an email address, like alice@example.com"
@@ -329,7 +336,7 @@ async fn register_keeps_emails_unique_without_regard_to_case() {
         .await
         .unwrap_err();
     assert_eq!(error.status(), 409);
-    assert_eq!(error.code(), "conflict");
+    assert_eq!(error.code(), ErrorCode::Conflict.code());
     assert_eq!(error.message(), "conflict: email already registered");
 
     database.cleanup().await;
@@ -1082,6 +1089,10 @@ fn bearer_ctx(token: &str) -> rust_micro::Context {
     ctx
 }
 
+fn check<T: rpc::HasResult>(result: rust_micro::Result<T>) -> Result<T, AppError> {
+    rpc::check(result)
+}
+
 #[tokio::test]
 async fn admin_rpcs_require_current_admin_role() {
     let Some(database) = TestSchema::new("admin-rpc").await else {
@@ -1136,11 +1147,14 @@ async fn admin_rpcs_require_current_admin_role() {
         ..Default::default()
     };
 
-    let denied = client
-        .list_users(&bearer_ctx(&target_tokens.access), &list())
-        .await
-        .unwrap_err();
-    assert_eq!(denied.code, 403);
+    let denied = check(
+        client
+            .list_users(&bearer_ctx(&target_tokens.access), &list())
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(denied.status(), 403);
+    assert_eq!(denied.code(), ErrorCode::Forbidden.code());
 
     let found = client
         .list_users(&bearer_ctx(&admin_tokens.access), &list())
@@ -1148,17 +1162,20 @@ async fn admin_rpcs_require_current_admin_role() {
         .unwrap();
     assert_eq!(found.users.len(), 2);
 
-    let self_change = client
-        .set_user_roles(
-            &bearer_ctx(&admin_tokens.access),
-            &payments_shared::proto::generated::auth::v1::SetUserRolesRequest {
-                user_id: admin.id.to_string(),
-                roles: vec!["reviewer".to_owned()],
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(self_change.code, 403);
+    let self_change = check(
+        client
+            .set_user_roles(
+                &bearer_ctx(&admin_tokens.access),
+                &payments_shared::proto::generated::auth::v1::SetUserRolesRequest {
+                    user_id: admin.id.to_string(),
+                    roles: vec!["reviewer".to_owned()],
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(self_change.status(), 403);
+    assert_eq!(self_change.code(), ErrorCode::Forbidden.code());
 
     let updated = client
         .set_user_roles(
@@ -1183,27 +1200,39 @@ async fn admin_rpcs_require_current_admin_role() {
         .unwrap();
     assert_eq!(reviewer_only.users.len(), 1);
     assert_eq!(reviewer_only.users[0].id, target.id.to_string());
-    let bad_role = client
-        .list_users(
-            &bearer_ctx(&admin_tokens.access),
-            &payments_shared::proto::generated::auth::v1::ListUsersRequest {
-                role: "ops".to_owned(),
-                ..list()
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad_role.code, 422);
-    assert!(bad_role.detail.contains("role"), "{}", bad_role.detail);
+    let bad_role = check(
+        client
+            .list_users(
+                &bearer_ctx(&admin_tokens.access),
+                &payments_shared::proto::generated::auth::v1::ListUsersRequest {
+                    role: "ops".to_owned(),
+                    ..list()
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad_role.status(), 422);
+    assert_eq!(bad_role.code(), ErrorCode::InvalidInput.code());
+    assert!(
+        bad_role
+            .fields()
+            .is_some_and(|fields| fields.contains_key("role")),
+        "{}",
+        bad_role.message()
+    );
 
     let audit_req = payments_shared::proto::generated::auth::v1::ListAuditLogRequest {
         ..Default::default()
     };
-    let audit_denied = client
-        .list_audit_log(&bearer_ctx(&target_tokens.access), &audit_req)
-        .await
-        .unwrap_err();
-    assert_eq!(audit_denied.code, 403);
+    let audit_denied = check(
+        client
+            .list_audit_log(&bearer_ctx(&target_tokens.access), &audit_req)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(audit_denied.status(), 403);
+    assert_eq!(audit_denied.code(), ErrorCode::Forbidden.code());
     let audit = client
         .list_audit_log(&bearer_ctx(&admin_tokens.access), &audit_req)
         .await
@@ -1240,16 +1269,22 @@ async fn admin_rpcs_require_current_admin_role() {
         .set_roles_by_email("admin@example.com", &[])
         .await
         .unwrap();
-    let revoked = client
-        .list_users(&bearer_ctx(&admin_tokens.access), &list())
-        .await
-        .unwrap_err();
-    assert_eq!(revoked.code, 403);
-    let revoked_audit = client
-        .list_audit_log(&bearer_ctx(&admin_tokens.access), &audit_req)
-        .await
-        .unwrap_err();
-    assert_eq!(revoked_audit.code, 403);
+    let revoked = check(
+        client
+            .list_users(&bearer_ctx(&admin_tokens.access), &list())
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(revoked.status(), 403);
+    assert_eq!(revoked.code(), ErrorCode::Forbidden.code());
+    let revoked_audit = check(
+        client
+            .list_audit_log(&bearer_ctx(&admin_tokens.access), &audit_req)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(revoked_audit.status(), 403);
+    assert_eq!(revoked_audit.code(), ErrorCode::Forbidden.code());
 
     rpc.stop().await.unwrap();
     database.cleanup().await;

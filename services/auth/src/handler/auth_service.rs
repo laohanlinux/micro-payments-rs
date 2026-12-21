@@ -6,7 +6,7 @@ use payments_shared::{
     platform::{
         authn::{self, Verifier},
         errors::{AppError, Validation},
-        micro,
+        rpc,
     },
     proto::generated::services::{AuthServiceService, register_auth_service},
 };
@@ -43,17 +43,20 @@ pub fn register(
     )
 }
 
-fn micro(error: AppError) -> rust_micro::Error {
-    micro::app_error(error, "auth")
-}
-
-fn caller(ctx: &Context, verifier: &Verifier) -> Result<Uuid, rust_micro::Error> {
+fn caller(ctx: &Context, verifier: &Verifier) -> Result<Uuid, AppError> {
     let value = ctx.value("authorization").unwrap_or("");
     let token = authn::bearer(value);
     if token.is_empty() {
-        return Err(micro(authn::missing_token()));
+        return Err(authn::missing_token());
     }
-    verifier.verify(token).map(|user| user.id).map_err(micro)
+    verifier.verify(token).map(|user| user.id)
+}
+
+fn finish<T>(result: Result<T, AppError>) -> rust_micro::Result<T>
+where
+    T: rpc::HasResult + Default,
+{
+    rpc::finish(result, "auth")
 }
 
 fn timestamp(value: chrono::DateTime<chrono::Utc>) -> Timestamp {
@@ -96,11 +99,9 @@ fn tokens_pb(tokens: Tokens) -> pb::Tokens {
     }
 }
 
-fn audit_entry_pb(
-    entry: crate::domain::audit::Entry,
-) -> Result<pb::AuditLogEntry, rust_micro::Error> {
+fn audit_entry_pb(entry: crate::domain::audit::Entry) -> Result<pb::AuditLogEntry, AppError> {
     let details = serde_json::to_string(&entry.details)
-        .map_err(|error| micro(AppError::internal(error).context("encode audit details")))?;
+        .map_err(|error| AppError::internal(error).context("encode audit details"))?;
     Ok(pb::AuditLogEntry {
         id: entry.id,
         at: Some(timestamp(entry.at)),
@@ -115,15 +116,13 @@ fn audit_entry_pb(
 }
 
 impl AuthServiceHandler {
-    async fn require_admin(&self, ctx: &Context) -> Result<Uuid, rust_micro::Error> {
+    async fn require_admin(&self, ctx: &Context) -> Result<Uuid, AppError> {
         let id = caller(ctx, &self.verifier)?;
-        let is_admin = self.service.is_admin(id).await.map_err(micro)?;
+        let is_admin = self.service.is_admin(id).await?;
         if is_admin {
             Ok(id)
         } else {
-            Err(micro(
-                AppError::forbidden().detail("only an admin may do this"),
-            ))
+            Err(AppError::forbidden().detail("only an admin may do this"))
         }
     }
 }
@@ -135,14 +134,19 @@ impl AuthServiceService for AuthServiceHandler {
         _ctx: Context,
         request: pb::RegisterRequest,
     ) -> rust_micro::Result<pb::RegisterResponse> {
-        let user = self
-            .service
-            .register(&request.email, &request.password)
-            .await
-            .map_err(micro)?;
-        Ok(pb::RegisterResponse {
-            user: Some(user_pb(user)),
-        })
+        finish(
+            async {
+                let user = self
+                    .service
+                    .register(&request.email, &request.password)
+                    .await?;
+                Ok(pb::RegisterResponse {
+                    user: Some(user_pb(user)),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 
     async fn login(
@@ -150,14 +154,19 @@ impl AuthServiceService for AuthServiceHandler {
         _ctx: Context,
         request: pb::LoginRequest,
     ) -> rust_micro::Result<pb::LoginResponse> {
-        let tokens = self
-            .service
-            .login(&request.email, &request.password)
-            .await
-            .map_err(micro)?;
-        Ok(pb::LoginResponse {
-            tokens: Some(tokens_pb(tokens)),
-        })
+        finish(
+            async {
+                let tokens = self
+                    .service
+                    .login(&request.email, &request.password)
+                    .await?;
+                Ok(pb::LoginResponse {
+                    tokens: Some(tokens_pb(tokens)),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 
     async fn refresh(
@@ -165,14 +174,16 @@ impl AuthServiceService for AuthServiceHandler {
         _ctx: Context,
         request: pb::RefreshRequest,
     ) -> rust_micro::Result<pb::RefreshResponse> {
-        let tokens = self
-            .service
-            .refresh(&request.refresh_token)
-            .await
-            .map_err(micro)?;
-        Ok(pb::RefreshResponse {
-            tokens: Some(tokens_pb(tokens)),
-        })
+        finish(
+            async {
+                let tokens = self.service.refresh(&request.refresh_token).await?;
+                Ok(pb::RefreshResponse {
+                    tokens: Some(tokens_pb(tokens)),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 
     async fn logout(
@@ -180,11 +191,13 @@ impl AuthServiceService for AuthServiceHandler {
         _ctx: Context,
         request: pb::LogoutRequest,
     ) -> rust_micro::Result<pb::LogoutResponse> {
-        self.service
-            .logout(&request.refresh_token)
-            .await
-            .map_err(micro)?;
-        Ok(pb::LogoutResponse {})
+        finish(
+            async {
+                self.service.logout(&request.refresh_token).await?;
+                Ok(pb::LogoutResponse::default())
+            }
+            .await,
+        )
     }
 
     async fn me(
@@ -192,11 +205,17 @@ impl AuthServiceService for AuthServiceHandler {
         ctx: Context,
         _request: pb::MeRequest,
     ) -> rust_micro::Result<pb::MeResponse> {
-        let id = caller(&ctx, &self.verifier)?;
-        let user = self.service.user(id).await.map_err(micro)?;
-        Ok(pb::MeResponse {
-            user: Some(user_pb(user)),
-        })
+        finish(
+            async {
+                let id = caller(&ctx, &self.verifier)?;
+                let user = self.service.user(id).await?;
+                Ok(pb::MeResponse {
+                    user: Some(user_pb(user)),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 
     async fn get_user(
@@ -204,12 +223,18 @@ impl AuthServiceService for AuthServiceHandler {
         _ctx: Context,
         request: pb::GetUserRequest,
     ) -> rust_micro::Result<pb::GetUserResponse> {
-        let id =
-            Uuid::parse_str(&request.id).map_err(|_| micro(crate::domain::user_not_found()))?;
-        let user = self.service.user(id).await.map_err(micro)?;
-        Ok(pb::GetUserResponse {
-            user: Some(user_pb(user)),
-        })
+        finish(
+            async {
+                let id =
+                    Uuid::parse_str(&request.id).map_err(|_| crate::domain::user_not_found())?;
+                let user = self.service.user(id).await?;
+                Ok(pb::GetUserResponse {
+                    user: Some(user_pb(user)),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 
     async fn list_users(
@@ -217,22 +242,27 @@ impl AuthServiceService for AuthServiceHandler {
         ctx: Context,
         request: pb::ListUsersRequest,
     ) -> rust_micro::Result<pb::ListUsersResponse> {
-        self.require_admin(&ctx).await?;
-        let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
-        let page = self
-            .service
-            .list_users(
-                &request.query,
-                &request.role,
-                cursor,
-                i64::from(request.limit),
-            )
-            .await
-            .map_err(micro)?;
-        Ok(pb::ListUsersResponse {
-            users: page.users.into_iter().map(admin_user_pb).collect(),
-            next_cursor: page.next_cursor.unwrap_or_default(),
-        })
+        finish(
+            async {
+                self.require_admin(&ctx).await?;
+                let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+                let page = self
+                    .service
+                    .list_users(
+                        &request.query,
+                        &request.role,
+                        cursor,
+                        i64::from(request.limit),
+                    )
+                    .await?;
+                Ok(pb::ListUsersResponse {
+                    users: page.users.into_iter().map(admin_user_pb).collect(),
+                    next_cursor: page.next_cursor.unwrap_or_default(),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 
     async fn set_user_roles(
@@ -240,20 +270,25 @@ impl AuthServiceService for AuthServiceHandler {
         ctx: Context,
         request: pb::SetUserRolesRequest,
     ) -> rust_micro::Result<pb::SetUserRolesResponse> {
-        let actor = self.require_admin(&ctx).await?;
-        let target = Uuid::parse_str(&request.user_id).map_err(|_| {
-            let mut validation = Validation::new();
-            validation.add("user_id", "must be a user ID");
-            micro(validation.finish().expect("a recorded field"))
-        })?;
-        let updated = self
-            .service
-            .set_roles(actor, target, &request.roles)
-            .await
-            .map_err(micro)?;
-        Ok(pb::SetUserRolesResponse {
-            user: Some(admin_user_pb(updated)),
-        })
+        finish(
+            async {
+                let actor = self.require_admin(&ctx).await?;
+                let target = Uuid::parse_str(&request.user_id).map_err(|_| {
+                    let mut validation = Validation::new();
+                    validation.add("user_id", "must be a user ID");
+                    validation.finish().expect("a recorded field")
+                })?;
+                let updated = self
+                    .service
+                    .set_roles(actor, target, &request.roles)
+                    .await?;
+                Ok(pb::SetUserRolesResponse {
+                    user: Some(admin_user_pb(updated)),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 
     async fn list_audit_log(
@@ -261,51 +296,56 @@ impl AuthServiceService for AuthServiceHandler {
         ctx: Context,
         request: pb::ListAuditLogRequest,
     ) -> rust_micro::Result<pb::ListAuditLogResponse> {
-        self.require_admin(&ctx).await?;
-        let mut validation = Validation::new();
-        let from = match request.from {
-            Some(value) => match datetime_from_pb(Some(value)) {
-                Some(time) => Some(time),
-                None => {
-                    validation.add("from", "must be a valid timestamp");
-                    None
+        finish(
+            async {
+                self.require_admin(&ctx).await?;
+                let mut validation = Validation::new();
+                let from = match request.from {
+                    Some(value) => match datetime_from_pb(Some(value)) {
+                        Some(time) => Some(time),
+                        None => {
+                            validation.add("from", "must be a valid timestamp");
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                let to = match request.to {
+                    Some(value) => match datetime_from_pb(Some(value)) {
+                        Some(time) => Some(time),
+                        None => {
+                            validation.add("to", "must be a valid timestamp");
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                if let Some(error) = validation.finish() {
+                    return Err(error);
                 }
-            },
-            None => None,
-        };
-        let to = match request.to {
-            Some(value) => match datetime_from_pb(Some(value)) {
-                Some(time) => Some(time),
-                None => {
-                    validation.add("to", "must be a valid timestamp");
-                    None
-                }
-            },
-            None => None,
-        };
-        if let Some(error) = validation.finish() {
-            return Err(micro(error));
-        }
-        let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
-        let filter = crate::domain::audit::Filter {
-            query: request.query,
-            action: request.action,
-            from,
-            to,
-        };
-        let page = self
-            .service
-            .list_audit(filter, cursor, i64::from(request.limit))
-            .await
-            .map_err(micro)?;
-        let entries = page
-            .entries
-            .into_iter()
-            .map(audit_entry_pb)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(pb::ListAuditLogResponse {
-            entries,
-            next_cursor: page.next_cursor.unwrap_or_default(),
-        })
+                let cursor = (!request.cursor.trim().is_empty()).then_some(request.cursor.as_str());
+                let filter = crate::domain::audit::Filter {
+                    query: request.query,
+                    action: request.action,
+                    from,
+                    to,
+                };
+                let page = self
+                    .service
+                    .list_audit(filter, cursor, i64::from(request.limit))
+                    .await?;
+                let entries = page
+                    .entries
+                    .into_iter()
+                    .map(audit_entry_pb)
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(pb::ListAuditLogResponse {
+                    entries,
+                    next_cursor: page.next_cursor.unwrap_or_default(),
+                    result: None,
+                })
+            }
+            .await,
+        )
     }
 }

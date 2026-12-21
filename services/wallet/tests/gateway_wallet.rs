@@ -21,7 +21,7 @@ use http_body_util::BodyExt;
 use payments_shared::{
     db::migrations,
     money::provider::Static,
-    platform::{authn::Verifier, idempotency::Store as KeyStore},
+    platform::{authn::Verifier, errors::ErrorCode, idempotency::Store as KeyStore},
 };
 use rust_micro::{
     broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
@@ -295,7 +295,7 @@ async fn gateway_wallet_routes_translate_rust_micro_grpc() {
         .unwrap();
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = read_body(invalid).await;
-    assert_eq!(body["error"]["code"], "invalid_input");
+    assert_eq!(body["error"]["code"], ErrorCode::InvalidInput.code());
     assert!(body["error"]["fields"]["wallet_id"].is_string());
 
     let hidden = gateway
@@ -304,7 +304,10 @@ async fn gateway_wallet_routes_translate_rust_micro_grpc() {
         .await
         .unwrap();
     assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
-    assert_eq!(read_body(hidden).await["error"]["code"], "not_found");
+    assert_eq!(
+        read_body(hidden).await["error"]["code"],
+        ErrorCode::NotFound.code()
+    );
 
     let anonymous = gateway
         .oneshot(request("GET", &location, None, None, json!({})))

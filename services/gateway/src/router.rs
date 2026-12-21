@@ -27,7 +27,7 @@ use crate::{
 use payments_shared::{
     platform::{
         authn::{self, User, Verifier},
-        errors::AppError,
+        errors::{AppError, ErrorCode},
         http::{self as platform_http, error_response},
     },
     proto::generated::services::{
@@ -323,7 +323,7 @@ async fn limit_body(request: Request, next: Next) -> Response {
                 .await
         }
         Err(_) => error_response(
-            &AppError::request(413, "body_too_large", "request body too large"),
+            &AppError::new(ErrorCode::BodyTooLarge, "request body too large"),
             None,
         ),
     }

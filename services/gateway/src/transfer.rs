@@ -13,12 +13,12 @@ use chrono::{DateTime, Utc};
 use prost_types::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::errors::from_rpc;
+use crate::errors::rpc_error;
 use payments_shared::{
     platform::{
         errors::AppError,
         http::{decode_json, error_response, json_response},
-        idempotency, request_context,
+        idempotency, request_context, rpc,
     },
     proto::generated::{services::TransferServiceClient, transfer::v1 as pb},
 };
@@ -83,33 +83,6 @@ fn call_context(headers: &HeaderMap) -> rust_micro::Context {
     }
     ctx.set_deadline(TRANSFER_DEADLINE);
     ctx
-}
-
-fn unauthorized(error: rust_micro::Error) -> Response {
-    let status = error.code;
-    let detail = error.detail.clone();
-    let error = from_rpc(error);
-    let mut response = error_response(&error, None);
-    if status == 401 {
-        let challenge = if detail.contains("missing bearer token") {
-            "Bearer"
-        } else {
-            "Bearer error=\"invalid_token\""
-        };
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static(challenge),
-        );
-    }
-    response
-}
-
-fn rpc_error(error: rust_micro::Error) -> Response {
-    if error.code == 401 {
-        unauthorized(error)
-    } else {
-        error_response(&from_rpc(error), None)
-    }
 }
 
 fn with_replay(mut response: Response, ctx: &rust_micro::Context) -> Response {
@@ -187,19 +160,20 @@ pub async fn create(
         Err(error) => return error_response(&error, None),
     };
     let ctx = call_context(&headers);
-    let response = match client
-        .create_transfer(
-            &ctx,
-            &pb::CreateTransferRequest {
-                idempotency_key: key,
-                from_wallet_id: request.from,
-                to_wallet_id: request.to,
-                amount: request.amount,
-                currency: request.currency,
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .create_transfer(
+                &ctx,
+                &pb::CreateTransferRequest {
+                    idempotency_key: key,
+                    from_wallet_id: request.from,
+                    to_wallet_id: request.to,
+                    amount: request.amount,
+                    currency: request.currency,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
         Err(error) => return rpc_error(error),
     };
@@ -215,13 +189,14 @@ pub async fn get(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .get_transfer(
-            &call_context(&headers),
-            &pb::GetTransferRequest { transfer_id: id },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .get_transfer(
+                &call_context(&headers),
+                &pb::GetTransferRequest { transfer_id: id },
+            )
+            .await,
+    ) {
         Ok(response) => response,
         Err(error) => return rpc_error(error),
     };

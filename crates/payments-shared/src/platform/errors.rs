@@ -2,48 +2,165 @@
 
 use std::{collections::BTreeMap, error::Error, fmt};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ErrorKind {
-    NotFound,
-    Conflict,
-    Unauthenticated,
-    Forbidden,
-    Validation(BTreeMap<String, String>),
-    Rule { code: String, message: String },
-    Request { status: u16, code: String },
-    Internal,
+/// Built-in public business error codes.
+///
+/// The first three digits are the HTTP status and the last two identify the
+/// business condition within that status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum ErrorCode {
+    BadRequest = 40000,
+    IdempotencyKeyRequired = 40001,
+    Unauthenticated = 40100,
+    Forbidden = 40300,
+    NotFound = 40400,
+    Conflict = 40900,
+    RequestInProgress = 40901,
+    BodyTooLarge = 41300,
+    InvalidInput = 42200,
+    FailedPrecondition = 42201,
+    IdempotencyKeyReused = 42202,
+    InsufficientFunds = 42203,
+    WalletFrozen = 42204,
+    HoldSettled = 42205,
+    CurrencyMismatch = 42206,
+    WalletRequired = 42207,
+    QuoteExpired = 42208,
+    QuoteUsed = 42209,
+    Stale = 42210,
+    Rejected = 42211,
+    Permanent = 42212,
+    Undecodable = 42213,
+    Webhook = 42214,
+    RateLimited = 42900,
+    Internal = 50000,
+    UpstreamUnavailable = 50200,
+    Transient = 50300,
+    Unavailable = 50301,
+    UpstreamTimeout = 50400,
+}
+
+impl ErrorCode {
+    pub const fn code(self) -> i32 {
+        self as i32
+    }
+
+    pub const fn status(self) -> u16 {
+        (self as u16) / 100
+    }
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::BadRequest => "bad request",
+            Self::IdempotencyKeyRequired => {
+                "requests that move money need an Idempotency-Key header, of 1 to 255 characters"
+            }
+            Self::Unauthenticated => "unauthenticated",
+            Self::Forbidden => "forbidden",
+            Self::NotFound => "not found",
+            Self::Conflict => "conflict",
+            Self::RequestInProgress => {
+                "a request with this Idempotency-Key is still in progress, retry later"
+            }
+            Self::BodyTooLarge => "request body too large",
+            Self::InvalidInput => "invalid input",
+            Self::FailedPrecondition => "failed precondition",
+            Self::IdempotencyKeyReused => {
+                "this Idempotency-Key was already used for a different request"
+            }
+            Self::InsufficientFunds => "insufficient funds",
+            Self::WalletFrozen => "wallet is frozen",
+            Self::HoldSettled => "hold was already captured or released",
+            Self::CurrencyMismatch => "wallets have different currencies",
+            Self::WalletRequired => "open a wallet in that currency first",
+            Self::QuoteExpired => "quote expired: ask for a new one",
+            Self::QuoteUsed => "quote was already used",
+            Self::Stale => "transfer changed since it was read",
+            Self::Rejected => "rejected",
+            Self::Permanent => "permanent error",
+            Self::Undecodable => "undecodable message",
+            Self::Webhook => "webhook delivery failed",
+            Self::RateLimited => "too many requests, try again later",
+            Self::Internal => "internal error",
+            Self::UpstreamUnavailable => "the service is unavailable, try again later",
+            Self::Transient => "temporary failure, try again later",
+            Self::Unavailable => "service unavailable",
+            Self::UpstreamTimeout => "the service took too long to answer",
+        }
+    }
+
+    pub const fn from_code(value: i32) -> Option<Self> {
+        Some(match value {
+            40000 => Self::BadRequest,
+            40001 => Self::IdempotencyKeyRequired,
+            40100 => Self::Unauthenticated,
+            40300 => Self::Forbidden,
+            40400 => Self::NotFound,
+            40900 => Self::Conflict,
+            40901 => Self::RequestInProgress,
+            41300 => Self::BodyTooLarge,
+            42200 => Self::InvalidInput,
+            42201 => Self::FailedPrecondition,
+            42202 => Self::IdempotencyKeyReused,
+            42203 => Self::InsufficientFunds,
+            42204 => Self::WalletFrozen,
+            42205 => Self::HoldSettled,
+            42206 => Self::CurrencyMismatch,
+            42207 => Self::WalletRequired,
+            42208 => Self::QuoteExpired,
+            42209 => Self::QuoteUsed,
+            42210 => Self::Stale,
+            42211 => Self::Rejected,
+            42212 => Self::Permanent,
+            42213 => Self::Undecodable,
+            42214 => Self::Webhook,
+            42900 => Self::RateLimited,
+            50000 => Self::Internal,
+            50200 => Self::UpstreamUnavailable,
+            50300 => Self::Transient,
+            50301 => Self::Unavailable,
+            50400 => Self::UpstreamTimeout,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug)]
 pub struct AppError {
-    kind: ErrorKind,
+    code: ErrorCode,
     message: String,
+    fields: Option<BTreeMap<String, String>>,
     source: Option<Box<dyn Error + Send + Sync>>,
 }
 
 impl AppError {
-    pub fn not_found() -> Self {
-        Self::plain(ErrorKind::NotFound, "not found")
-    }
-
-    pub fn not_found_message(message: impl Into<String>) -> Self {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
-            kind: ErrorKind::NotFound,
+            code,
             message: message.into(),
+            fields: None,
             source: None,
         }
     }
 
+    pub fn not_found() -> Self {
+        Self::from(ErrorCode::NotFound)
+    }
+
+    pub fn not_found_message(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, message)
+    }
+
     pub fn conflict() -> Self {
-        Self::plain(ErrorKind::Conflict, "conflict")
+        Self::from(ErrorCode::Conflict)
     }
 
     pub fn unauthenticated() -> Self {
-        Self::plain(ErrorKind::Unauthenticated, "unauthenticated")
+        Self::from(ErrorCode::Unauthenticated)
     }
 
     pub fn forbidden() -> Self {
-        Self::plain(ErrorKind::Forbidden, "forbidden")
+        Self::from(ErrorCode::Forbidden)
     }
 
     pub fn validation(fields: BTreeMap<String, String>) -> Self {
@@ -51,40 +168,26 @@ impl AppError {
             "invalid input: {}",
             fields.keys().cloned().collect::<Vec<_>>().join(", ")
         );
-        Self {
-            kind: ErrorKind::Validation(fields),
-            message,
-            source: None,
-        }
+        Self::validation_with_message(fields, message)
     }
 
-    pub fn rule(code: impl Into<String>, message: impl Into<String>) -> Self {
-        let message = message.into();
+    pub fn validation_with_message(
+        fields: BTreeMap<String, String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
-            kind: ErrorKind::Rule {
-                code: code.into(),
-                message: message.clone(),
-            },
-            message,
-            source: None,
-        }
-    }
-
-    pub fn request(status: u16, code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            kind: ErrorKind::Request {
-                status,
-                code: code.into(),
-            },
+            code: ErrorCode::InvalidInput,
             message: message.into(),
+            fields: Some(fields),
             source: None,
         }
     }
 
     pub fn internal(source: impl Error + Send + Sync + 'static) -> Self {
         Self {
-            kind: ErrorKind::Internal,
-            message: "internal error".to_owned(),
+            code: ErrorCode::Internal,
+            message: ErrorCode::Internal.message().to_owned(),
+            fields: None,
             source: Some(Box::new(source)),
         }
     }
@@ -99,8 +202,12 @@ impl AppError {
         self
     }
 
-    pub fn kind(&self) -> &ErrorKind {
-        &self.kind
+    pub fn error_code(&self) -> ErrorCode {
+        self.code
+    }
+
+    pub fn code(&self) -> i32 {
+        self.code.code()
     }
 
     pub fn message(&self) -> &str {
@@ -115,39 +222,16 @@ impl AppError {
         }
     }
 
-    pub fn code(&self) -> &str {
-        match &self.kind {
-            ErrorKind::NotFound => "not_found",
-            ErrorKind::Conflict => "conflict",
-            ErrorKind::Unauthenticated => "unauthenticated",
-            ErrorKind::Forbidden => "forbidden",
-            ErrorKind::Validation(_) => "invalid_input",
-            ErrorKind::Rule { code, .. } | ErrorKind::Request { code, .. } => code,
-            ErrorKind::Internal => "internal",
-        }
-    }
-
     pub fn status(&self) -> u16 {
-        match &self.kind {
-            ErrorKind::NotFound => 404,
-            ErrorKind::Conflict => 409,
-            ErrorKind::Unauthenticated => 401,
-            ErrorKind::Forbidden => 403,
-            ErrorKind::Validation(_) | ErrorKind::Rule { .. } => 422,
-            ErrorKind::Request { status, .. } => *status,
-            ErrorKind::Internal => 500,
-        }
+        self.code.status()
     }
 
     pub fn fields(&self) -> Option<&BTreeMap<String, String>> {
-        match &self.kind {
-            ErrorKind::Validation(fields) => Some(fields),
-            _ => None,
-        }
+        self.fields.as_ref()
     }
 
     pub fn is_internal(&self) -> bool {
-        matches!(self.kind, ErrorKind::Internal)
+        self.code == ErrorCode::Internal
     }
 
     pub fn to_micro_error(&self, id: impl Into<String>) -> rust_micro::Error {
@@ -161,12 +245,27 @@ impl AppError {
         rust_micro::Error::new(id, status, self.client_message().to_owned(), status_text)
     }
 
-    fn plain(kind: ErrorKind, message: &str) -> Self {
-        Self {
-            kind,
-            message: message.to_owned(),
-            source: None,
+    pub fn from_micro_error(error: rust_micro::Error) -> Self {
+        let message = error.detail;
+        match error.code {
+            400 => Self::new(ErrorCode::BadRequest, message),
+            401 => Self::new(ErrorCode::Unauthenticated, message),
+            403 => Self::new(ErrorCode::Forbidden, message),
+            404 => Self::new(ErrorCode::NotFound, message),
+            409 => Self::new(ErrorCode::Conflict, message),
+            413 => Self::new(ErrorCode::BodyTooLarge, message),
+            422 => Self::new(ErrorCode::FailedPrecondition, message),
+            429 => Self::new(ErrorCode::RateLimited, message),
+            502 | 503 => Self::from(ErrorCode::UpstreamUnavailable),
+            504 => Self::from(ErrorCode::UpstreamTimeout),
+            _ => Self::internal(std::io::Error::other(message)),
         }
+    }
+}
+
+impl From<ErrorCode> for AppError {
+    fn from(code: ErrorCode) -> Self {
+        Self::new(code, code.message())
     }
 }
 

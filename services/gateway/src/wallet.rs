@@ -14,13 +14,13 @@ use prost_types::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::errors::from_rpc;
+use crate::errors::rpc_error;
 use payments_shared::{
     money::{Currency, Money as FxMoney, format as fx_format},
     platform::{
         errors::AppError,
         http::{csv_response, decode_json, error_response, json_response, query_int},
-        idempotency, request_context,
+        idempotency, request_context, rpc,
     },
     proto::generated::{services::WalletServiceClient, wallet::v1 as pb},
 };
@@ -312,17 +312,18 @@ pub async fn create(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .create_wallet(
-            &call_context(&headers, WALLET_DEADLINE),
-            &pb::CreateWalletRequest {
-                currency: request.currency,
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .create_wallet(
+                &call_context(&headers, WALLET_DEADLINE),
+                &pb::CreateWalletRequest {
+                    currency: request.currency,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     let wallet = to_wallet(response.wallet);
     let mut response = json_response(StatusCode::CREATED, &wallet);
@@ -341,15 +342,16 @@ pub async fn get(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .get_wallet(
-            &call_context(&headers, WALLET_DEADLINE),
-            &pb::GetWalletRequest { wallet_id: id },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .get_wallet(
+                &call_context(&headers, WALLET_DEADLINE),
+                &pb::GetWalletRequest { wallet_id: id },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     json_response(StatusCode::OK, &to_wallet(response.wallet))
 }
@@ -363,15 +365,16 @@ pub async fn balance(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .get_balance(
-            &call_context(&headers, WALLET_DEADLINE),
-            &pb::GetBalanceRequest { wallet_id: id },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .get_balance(
+                &call_context(&headers, WALLET_DEADLINE),
+                &pb::GetBalanceRequest { wallet_id: id },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     json_response(
         StatusCode::OK,
@@ -402,22 +405,23 @@ pub async fn deposit(
         .unwrap_or("")
         .to_owned();
     let ctx = call_context(&headers, WALLET_DEADLINE);
-    let response = match client
-        .deposit(
-            &ctx,
-            &pb::DepositRequest {
-                idempotency_key,
-                wallet_id: id,
-                amount: Some(pb::Money {
-                    amount_minor: amount.amount,
-                    currency: amount.currency,
-                }),
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .deposit(
+                &ctx,
+                &pb::DepositRequest {
+                    idempotency_key,
+                    wallet_id: id,
+                    amount: Some(pb::Money {
+                        amount_minor: amount.amount,
+                        currency: amount.currency,
+                    }),
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     let response = json_response(
         StatusCode::CREATED,
@@ -450,19 +454,20 @@ pub async fn entries(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .list_entries(
-            &call_context(&headers, WALLET_DEADLINE),
-            &pb::ListEntriesRequest {
-                wallet_id: id,
-                cursor,
-                limit,
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .list_entries(
+                &call_context(&headers, WALLET_DEADLINE),
+                &pb::ListEntriesRequest {
+                    wallet_id: id,
+                    cursor,
+                    limit,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     json_response(
         StatusCode::OK,
@@ -485,19 +490,20 @@ pub async fn statement(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .get_statement(
-            &call_context(&headers, REPORT_DEADLINE),
-            &pb::GetStatementRequest {
-                wallet_id: id,
-                from: from.clone(),
-                to: to.clone(),
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .get_statement(
+                &call_context(&headers, REPORT_DEADLINE),
+                &pb::GetStatementRequest {
+                    wallet_id: id,
+                    from: from.clone(),
+                    to: to.clone(),
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     let mut records = vec![
         STATEMENT_HEADER
@@ -523,20 +529,21 @@ pub async fn quote(State(api): State<Arc<WalletAPI>>, headers: HeaderMap, body: 
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .quote(
-            &call_context(&headers, WALLET_DEADLINE),
-            &pb::QuoteRequest {
-                from_currency: request.from,
-                to_currency: request.to,
-                sell_amount_minor: request.sell_amount,
-                buy_amount_minor: request.buy_amount,
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .quote(
+                &call_context(&headers, WALLET_DEADLINE),
+                &pb::QuoteRequest {
+                    from_currency: request.from,
+                    to_currency: request.to,
+                    sell_amount_minor: request.sell_amount,
+                    buy_amount_minor: request.buy_amount,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     json_response(StatusCode::CREATED, &to_quote(response.quote))
 }
@@ -560,18 +567,19 @@ pub async fn convert(
         .unwrap_or("")
         .to_owned();
     let ctx = call_context(&headers, WALLET_DEADLINE);
-    let response = match client
-        .convert(
-            &ctx,
-            &pb::ConvertRequest {
-                idempotency_key,
-                quote_id: request.quote_id.to_string(),
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .convert(
+                &ctx,
+                &pb::ConvertRequest {
+                    idempotency_key,
+                    quote_id: request.quote_id.to_string(),
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     let response = json_response(StatusCode::CREATED, &to_quote(response.quote));
     with_replay(response, &ctx)
@@ -595,15 +603,16 @@ pub async fn conversions(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .list_conversions(
-            &call_context(&headers, WALLET_DEADLINE),
-            &pb::ListConversionsRequest { cursor, limit },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .list_conversions(
+                &call_context(&headers, WALLET_DEADLINE),
+                &pb::ListConversionsRequest { cursor, limit },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return rpc_error(error),
     };
     json_response(
         StatusCode::OK,

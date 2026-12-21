@@ -13,13 +13,14 @@ use payments_shared::{
         authn::Role,
         errors::{AppError, Validation},
         http::{error_response, query_int},
+        rpc,
     },
     proto::generated::{auth::v1 as auth_pb, transfer::v1 as transfer_pb},
 };
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{app::AppState, errors::from_rpc, session};
+use crate::{app::AppState, session};
 
 #[derive(Serialize)]
 struct AuditListResponse {
@@ -143,22 +144,23 @@ pub async fn list(
             Ok(client) => client,
             Err(error) => return error_response(&error, None),
         };
-        let response = match client
-            .list_audit_log(
-                &context,
-                &auth_pb::ListAuditLogRequest {
-                    query: text,
-                    cursor,
-                    limit,
-                    action,
-                    from,
-                    to,
-                },
-            )
-            .await
-        {
+        let response = match rpc::check(
+            client
+                .list_audit_log(
+                    &context,
+                    &auth_pb::ListAuditLogRequest {
+                        query: text,
+                        cursor,
+                        limit,
+                        action,
+                        from,
+                        to,
+                    },
+                )
+                .await,
+        ) {
             Ok(response) => response,
-            Err(error) => return error_response(&from_rpc(error), None),
+            Err(error) => return error_response(&error, None),
         };
         (
             response.entries.into_iter().map(auth_entry).collect(),
@@ -169,22 +171,23 @@ pub async fn list(
             Ok(client) => client,
             Err(error) => return error_response(&error, None),
         };
-        let response = match client
-            .list_audit_log(
-                &context,
-                &transfer_pb::ListAuditLogRequest {
-                    query: text,
-                    cursor,
-                    limit,
-                    action,
-                    from,
-                    to,
-                },
-            )
-            .await
-        {
+        let response = match rpc::check(
+            client
+                .list_audit_log(
+                    &context,
+                    &transfer_pb::ListAuditLogRequest {
+                        query: text,
+                        cursor,
+                        limit,
+                        action,
+                        from,
+                        to,
+                    },
+                )
+                .await,
+        ) {
             Ok(response) => response,
-            Err(error) => return error_response(&from_rpc(error), None),
+            Err(error) => return error_response(&error, None),
         };
         (
             response.entries.into_iter().map(transfer_entry).collect(),

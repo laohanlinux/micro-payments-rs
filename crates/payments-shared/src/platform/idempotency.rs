@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row, postgres::PgRow, postgres::Postgres};
 
 use crate::platform::{
-    errors::AppError,
+    errors::{AppError, ErrorCode},
     postgres::{self, Retryable as _},
 };
 
@@ -26,27 +26,15 @@ const LEASE_SECONDS: i64 = 60;
 const CACHE_TTL_SECONDS: i64 = 60 * 60;
 
 pub fn key_required() -> AppError {
-    AppError::request(
-        400,
-        "idempotency_key_required",
-        "requests that move money need an Idempotency-Key header, of 1 to 255 characters",
-    )
+    AppError::from(ErrorCode::IdempotencyKeyRequired)
 }
 
 pub fn key_reused() -> AppError {
-    AppError::request(
-        422,
-        "idempotency_key_reused",
-        "this Idempotency-Key was already used for a different request",
-    )
+    AppError::from(ErrorCode::IdempotencyKeyReused)
 }
 
 pub fn in_progress() -> AppError {
-    AppError::request(
-        409,
-        "request_in_progress",
-        "a request with this Idempotency-Key is still in progress, retry later",
-    )
+    AppError::from(ErrorCode::RequestInProgress)
 }
 
 /// One operation: the key a client sent, the caller that sent it, and a

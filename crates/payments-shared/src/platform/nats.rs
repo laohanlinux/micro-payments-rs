@@ -6,11 +6,11 @@
 
 use std::time::Duration;
 
-use async_nats::jetstream::{self, ErrorCode, context::GetStreamErrorKind};
+use async_nats::jetstream::{self, ErrorCode as JetStreamErrorCode, context::GetStreamErrorKind};
 use tokio::{sync::watch, task::JoinHandle};
 
 use crate::platform::{
-    errors::AppError,
+    errors::{AppError, ErrorCode},
     request_context::{self, RequestContext},
     telemetry::SpanContext,
 };
@@ -25,7 +25,10 @@ pub async fn connect(url: &str, name: &str) -> Result<async_nats::Client, AppErr
         .connect(url)
         .await
         .map_err(|error| {
-            AppError::request(503, "transient", format!("nats: connect to {url}: {error}"))
+            AppError::new(
+                ErrorCode::Transient,
+                format!("nats: connect to {url}: {error}"),
+            )
         })
 }
 
@@ -42,12 +45,11 @@ pub async fn wait_for_stream(
                 let not_found = matches!(
                     error.kind(),
                     GetStreamErrorKind::JetStream(inner)
-                        if inner.error_code() == ErrorCode::STREAM_NOT_FOUND
+                        if inner.error_code() == JetStreamErrorCode::STREAM_NOT_FOUND
                 );
                 if !not_found {
-                    return Err(AppError::request(
-                        503,
-                        "transient",
+                    return Err(AppError::new(
+                        ErrorCode::Transient,
                         format!("nats: stream {name}: {error}"),
                     ));
                 }

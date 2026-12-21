@@ -17,7 +17,7 @@ use tower::ServiceBuilder;
 use tracing::Instrument as _;
 
 use crate::platform::{
-    errors::{AppError, ErrorKind},
+    errors::{AppError, ErrorCode},
     request_context::{self, RequestContext},
     telemetry::{self, SpanContext, SpanKind, SpanStatus},
 };
@@ -33,7 +33,7 @@ struct ErrorBody<'a> {
 
 #[derive(Serialize)]
 struct ErrorDetail<'a> {
-    code: &'a str,
+    code: i32,
     message: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     request_id: Option<&'a str>,
@@ -94,7 +94,7 @@ fn csv_field(field: &str) -> String {
 /// The JSON error response every service sends.
 pub fn error_response(error: &AppError, request_id: Option<&str>) -> Response {
     let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let message = if matches!(error.kind(), ErrorKind::Internal) {
+    let message = if error.is_internal() {
         tracing::error!(error = %error, "request failed");
         "internal server error"
     } else {
@@ -129,9 +129,8 @@ fn build(status: StatusCode, body: Vec<u8>) -> Response {
 /// Decodes one strict JSON value: at most 1 MiB, no unknown fields, no trailing data.
 pub fn decode_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
     if body.len() > MAX_BODY_BYTES {
-        return Err(AppError::request(
-            413,
-            "body_too_large",
+        return Err(AppError::new(
+            ErrorCode::BodyTooLarge,
             format!("body must be at most {MAX_BODY_BYTES} bytes"),
         ));
     }
@@ -214,7 +213,7 @@ fn byte_offset(body: &[u8], line: usize, column: usize) -> usize {
 }
 
 fn bad_request(message: &str) -> AppError {
-    AppError::request(400, "bad_request", message)
+    AppError::new(ErrorCode::BadRequest, message)
 }
 
 /// A whole-number query parameter, or a validation error naming it.

@@ -12,13 +12,13 @@ use payments_shared::{
         authn::Role,
         errors::Validation,
         http::{error_response, query_int},
+        rpc,
     },
     proto::generated::transfer::v1 as pb,
 };
 
 use crate::{
     app::AppState,
-    errors::from_rpc,
     reviews::{ReviewListResponse, from_pb_review},
     session,
 };
@@ -48,20 +48,21 @@ pub async fn list(
         validation.add("limit", "must be between 1 and 100");
         return error_response(&validation.finish().expect("a recorded field"), None);
     };
-    let response = match client
-        .list_transfers(
-            &session::call_context(&headers, Some(&session.token)),
-            &pb::ListTransfersRequest {
-                cursor: query.get("cursor").cloned().unwrap_or_default(),
-                limit,
-                state: query.get("state").cloned().unwrap_or_default(),
-                user_id: query.get("user_id").cloned().unwrap_or_default(),
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .list_transfers(
+                &session::call_context(&headers, Some(&session.token)),
+                &pb::ListTransfersRequest {
+                    cursor: query.get("cursor").cloned().unwrap_or_default(),
+                    limit,
+                    state: query.get("state").cloned().unwrap_or_default(),
+                    user_id: query.get("user_id").cloned().unwrap_or_default(),
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
-        Err(error) => return error_response(&from_rpc(error), None),
+        Err(error) => return error_response(&error, None),
     };
     let transfers = match response
         .transfers
