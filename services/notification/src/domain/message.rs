@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use payments_shared::{
     events::{self, transfer as transfer_events, wallet as wallet_events},
+    money::format_minor_units,
     platform::errors::{AppError, ErrorCode},
 };
 
@@ -48,7 +49,7 @@ pub fn compose(event: &events::Envelope) -> Result<Option<Message>, AppError> {
             let transfer: transfer_events::Transfer = serde_json::from_value(event.data.clone())
                 .map_err(|error| permanent(format!("decode {}: {error}", event.event_type)))?;
             message.user_id = transfer.user_id;
-            let amount = money(transfer.amount, transfer.currency.as_str());
+            let amount = money(transfer.amount, transfer.currency.as_str())?;
             if event.event_type == transfer_events::COMPLETED {
                 message.subject = format!("You sent {amount}");
                 message.body = format!("Your transfer went through. Transfer ID: {}", transfer.id);
@@ -71,7 +72,7 @@ pub fn compose(event: &events::Envelope) -> Result<Option<Message>, AppError> {
             message.user_id = transfer.to.owner_id;
             message.subject = format!(
                 "You received {}",
-                money(transfer.amount, transfer.to.currency.as_str())
+                money(transfer.amount, transfer.to.currency.as_str())?
             );
             message.body = "It's in your wallet, ready to spend.".to_owned();
         }
@@ -80,11 +81,10 @@ pub fn compose(event: &events::Envelope) -> Result<Option<Message>, AppError> {
     Ok(Some(message))
 }
 
-/// Formats minor units for people: 1500 USD is 15.00 USD. The yen has no
-/// minor units.
-pub fn money(amount: i64, currency: &str) -> String {
-    if currency == "JPY" {
-        return format!("{amount} JPY");
-    }
-    format!("{}.{:02} {currency}", amount / 100, amount % 100)
+/// Formats minor units for people using the shared currency contract: 1500 USD
+/// is 15.00 USD, 1500 JPY is 1500 JPY, and 1500 KWD is 1.500 KWD.
+pub fn money(amount: i64, currency: &str) -> Result<String, AppError> {
+    let formatted = format_minor_units(amount, currency)
+        .map_err(|error| permanent(format!("format {currency}: {error}")))?;
+    Ok(format!("{formatted} {currency}"))
 }

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use payments_shared::{
-    money::{Currency, Money as FxMoney, Rate, format as fx_format},
+    money::{Currency, Money as FxMoney, Rate, format_minor_units},
     platform::errors::AppError,
 };
 
@@ -182,8 +182,9 @@ pub const STATEMENT_HEADER: [&str; 6] = [
 impl StatementLine {
     /// The line as a CSV record, with amounts in the currency's own minor units.
     pub fn record(&self) -> Result<Vec<String>, AppError> {
-        let amount = formatted(self.amount, &self.currency)?;
-        let balance = formatted(self.balance, &self.currency)?;
+        let amount = format_minor_units(self.amount, &self.currency).map_err(AppError::internal)?;
+        let balance =
+            format_minor_units(self.balance, &self.currency).map_err(AppError::internal)?;
         Ok(vec![
             self.posted_at.to_rfc3339_opts(SecondsFormat::Secs, true),
             cell(&self.description),
@@ -193,13 +194,6 @@ impl StatementLine {
             self.transaction_id.to_string(),
         ])
     }
-}
-
-fn formatted(amount: i64, currency: &str) -> Result<String, AppError> {
-    let currency = Currency::try_from(currency)
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
-    fx_format(FxMoney::new(amount, currency))
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))
 }
 
 /// A spreadsheet runs a cell that starts with `=`, `+`, `-`, `@`, a tab or

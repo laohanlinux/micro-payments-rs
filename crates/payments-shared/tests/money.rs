@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
+
 use payments_shared::money::{
-    Currency, FxError, Money, MoneyError, Provider as _, Rate, Rounding, Static, convert, cost,
-    dev_rates, fee, format as format_money,
+    Currency, FxError, Money, MoneyError, MoneyFormatError, Provider as _, Rate, Rounding, Static,
+    convert, cost, dev_rates, fee, format as format_money, format_minor_units,
 };
 
 fn currency(code: &str) -> Currency {
@@ -35,6 +37,27 @@ fn currency_validates_shape_and_exposes_minor_units() {
         currency("EUR")
     );
     assert!(serde_json::from_str::<Currency>("\"eur\"").is_err());
+}
+
+#[test]
+fn currency_contract_is_the_single_source_of_minor_exponents() {
+    let contract: BTreeMap<String, u32> =
+        serde_json::from_str(include_str!("../../../contracts/currencies.json"))
+            .expect("valid currency contract");
+    assert_eq!(
+        contract,
+        BTreeMap::from([
+            ("EUR".to_owned(), 2),
+            ("GBP".to_owned(), 2),
+            ("JPY".to_owned(), 0),
+            ("KWD".to_owned(), 3),
+            ("USD".to_owned(), 2),
+        ])
+    );
+    for (code, exponent) in &contract {
+        assert_eq!(currency(code).minor_exponent(), Some(*exponent));
+    }
+    assert_eq!(currency("CAD").minor_exponent(), None);
 }
 
 #[test]
@@ -196,8 +219,19 @@ fn formatting_uses_each_currencys_minor_units() {
     );
     assert_eq!(
         format_money(money(100, "CAD")),
-        Err(FxError::UnsupportedCurrency(currency("CAD")))
+        Err(MoneyFormatError::UnsupportedCurrency(currency("CAD")))
     );
+    assert_eq!(format_minor_units(1_500, "JPY").unwrap(), "1500");
+    assert_eq!(format_minor_units(1_500, "KWD").unwrap(), "1.500");
+    assert_eq!(format_minor_units(-5, "USD").unwrap(), "-0.05");
+    assert_eq!(
+        format_minor_units(100, "CAD"),
+        Err(MoneyFormatError::UnsupportedCurrency(currency("CAD")))
+    );
+    assert!(matches!(
+        format_minor_units(100, "usd"),
+        Err(MoneyFormatError::InvalidCurrency(_))
+    ));
 }
 
 #[test]

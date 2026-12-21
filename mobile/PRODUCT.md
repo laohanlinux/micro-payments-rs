@@ -56,8 +56,8 @@ locale unless the user chooses a language.
 ## Brand Commitments
 
 - Name: 微付钱包 / Micro Pay.
-- Visual direction is pinned by the Focus Walk — Cozy Diorama Style design
-  note: warm paper surfaces, rounded geometric type, 24–28pt cards, feather
+- Visual direction: Focus Walk — Cozy Diorama Style with warm paper surfaces,
+  rounded geometric type, 24–28pt cards, feather
   shadows, vermilion + sky accents, black pill primary actions, and travel
   journal keepsakes (stamps, postcards, routes, tickets) doing real UI work.
 

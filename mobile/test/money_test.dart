@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:payments_mobile/core/currency_contract.g.dart';
 import 'package:payments_mobile/core/money.dart';
 
 void main() {
@@ -87,4 +91,40 @@ void main() {
       expect(() => Money.fromJson(null), throwsFormatException);
     });
   });
+
+  group('Currency contract', () {
+    test('generated constants match contracts/currencies.json', () {
+      final decoded = jsonDecode(_contractFile().readAsStringSync());
+      final expected = (decoded as Map<String, dynamic>).map(
+        (key, value) => MapEntry(key, value as int),
+      );
+      expect(currencyMinorExponents, expected);
+    });
+
+    test('rejects currencies outside the contract', () {
+      expect(() => minorExponentFor('CAD'), throwsFormatException);
+      expect(
+        () => formatMoney(const Money(amountMinor: 100, currency: 'CAD')),
+        throwsFormatException,
+      );
+      expect(
+        () => parseMoneyInput('10.00', 'CAD'),
+        throwsFormatException,
+      );
+    });
+  });
+}
+
+File _contractFile() {
+  var current = Directory.current.absolute;
+  while (true) {
+    final candidate = File('${current.path}/contracts/currencies.json');
+    if (candidate.existsSync()) {
+      return candidate;
+    }
+    if (current.parent.path == current.path) {
+      throw StateError('Could not find contracts/currencies.json');
+    }
+    current = current.parent;
+  }
 }

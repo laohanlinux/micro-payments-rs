@@ -203,26 +203,39 @@ export default function Audit() {
 
   return (
     <section className="panel">
-      <div className="toolbar">
-        <h2>审计日志</h2>
-        <div className="tabs" role="group" aria-label="审计来源">
-          {SOURCES.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className={option.value === source ? '' : 'secondary'}
-              aria-pressed={option.value === source}
-              onClick={() => selectSource(option.value)}
-            >
-              {option.label}
-            </button>
-          ))}
+      <header className="page-head">
+        <div className="page-head-copy">
+          <p className="eyebrow">Audit trail</p>
+          <h2>审计日志</h2>
+          <p className="page-subtitle">
+            查看用户角色变更与转账审核动作，支持按来源、动作与日期范围筛选。
+          </p>
         </div>
-        <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>
-          刷新
-        </button>
-      </div>
-      <div className="toolbar">
+        <div className="page-head-actions">
+          <span className="meta-chip">本页 {entries.length} 条</span>
+          <div className="tabs" role="group" aria-label="审计来源">
+            {SOURCES.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={option.value === source ? 'tab active' : 'tab'}
+                aria-pressed={option.value === source}
+                onClick={() => selectSource(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setReloadKey((key) => key + 1)}
+          >
+            刷新
+          </button>
+        </div>
+      </header>
+      <div className="filter-bar" aria-label="审计筛选">
         <div className="search-field">
           <label htmlFor="audit-search">搜索</label>
           <input
@@ -266,9 +279,11 @@ export default function Audit() {
             onChange={(event) => changeToDate(event.target.value)}
           />
         </div>
-        <button type="button" className="secondary" onClick={clearFilters}>
-          清空筛选
-        </button>
+        <div className="filter-actions">
+          <button type="button" className="secondary" onClick={clearFilters}>
+            清空筛选
+          </button>
+        </div>
       </div>
       {error && (
         <p role="alert" className="error">
@@ -276,9 +291,9 @@ export default function Audit() {
         </p>
       )}
       {loading && entries.length === 0 ? (
-        <p className="muted">加载中…</p>
+        <p className="muted empty-state">加载中…</p>
       ) : entries.length === 0 ? (
-        <p className="muted">暂无审计记录</p>
+        <p className="muted empty-state">暂无审计记录</p>
       ) : (
         <div className="table-scroll">
           <table>
@@ -297,8 +312,8 @@ export default function Audit() {
             <tbody>
               {entries.map((entry) => (
                 <tr key={entry.id}>
-                  <td>{formatTime(entry.at)}</td>
-                  <td>{entry.client || '—'}</td>
+                  <td className="cell-time">{formatTime(entry.at)}</td>
+                  <td className="nowrap">{entry.client || '—'}</td>
                   <td>
                     <code>{entry.request_id || '—'}</code>
                   </td>
@@ -306,8 +321,10 @@ export default function Audit() {
                     <code>{entry.trace_id || '—'}</code>
                   </td>
                   <td>{entry.actor}</td>
-                  <td title={entry.action}>{actionLabel(entry.action)}</td>
-                  <td>{entry.target}</td>
+                  <td className="nowrap" title={entry.action}>
+                    {actionLabel(entry.action)}
+                  </td>
+                  <td className="cell-id">{entry.target}</td>
                   <td>
                     <code className="details">{formatDetails(entry.details)}</code>
                   </td>
@@ -318,17 +335,20 @@ export default function Audit() {
         </div>
       )}
       <div className="pagination">
-        <button
-          type="button"
-          className="secondary"
-          onClick={previousPage}
-          disabled={pageIndex === 0}
-        >
-          上一页
-        </button>
-        <button type="button" className="secondary" onClick={nextPage} disabled={!nextCursor}>
-          下一页
-        </button>
+        <span className="page-index">第 {pageIndex + 1} 页</span>
+        <div className="pager-actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={previousPage}
+            disabled={pageIndex === 0}
+          >
+            上一页
+          </button>
+          <button type="button" className="secondary" onClick={nextPage} disabled={!nextCursor}>
+            下一页
+          </button>
+        </div>
       </div>
     </section>
   );

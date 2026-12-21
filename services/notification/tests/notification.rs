@@ -146,6 +146,14 @@ fn config_reports_every_invalid_value() {
 // ---------- composition ----------
 
 fn transfer_event(event_type: &str, failure_reason: &str) -> events::Envelope {
+    transfer_event_in_currency(event_type, failure_reason, Currency::USD)
+}
+
+fn transfer_event_in_currency(
+    event_type: &str,
+    failure_reason: &str,
+    currency: Currency,
+) -> events::Envelope {
     Event::new(
         event_type,
         Uuid::new_v4(),
@@ -155,7 +163,7 @@ fn transfer_event(event_type: &str, failure_reason: &str) -> events::Envelope {
             from_wallet_id: Uuid::new_v4(),
             to_wallet_id: Uuid::new_v4(),
             amount: 1500,
-            currency: Currency::USD,
+            currency,
             state: "completed".to_owned(),
             failure_reason: failure_reason.to_owned(),
         },
@@ -165,11 +173,25 @@ fn transfer_event(event_type: &str, failure_reason: &str) -> events::Envelope {
 }
 
 #[test]
-fn money_formats_like_go() {
-    assert_eq!(money(1500, "USD"), "15.00 USD");
-    assert_eq!(money(5, "USD"), "0.05 USD");
-    assert_eq!(money(1500, "JPY"), "1500 JPY");
-    assert_eq!(money(0, "EUR"), "0.00 EUR");
+fn money_formats_with_the_currency_contract() {
+    assert_eq!(money(1500, "USD").unwrap(), "15.00 USD");
+    assert_eq!(money(5, "USD").unwrap(), "0.05 USD");
+    assert_eq!(money(1500, "JPY").unwrap(), "1500 JPY");
+    assert_eq!(money(1500, "KWD").unwrap(), "1.500 KWD");
+    assert_eq!(money(0, "EUR").unwrap(), "0.00 EUR");
+    assert!(money(1500, "CAD").is_err());
+}
+
+#[test]
+fn compose_formats_zero_and_three_decimal_currencies() {
+    for (currency, expected) in [
+        (Currency::JPY, "You sent 1500 JPY"),
+        (Currency::KWD, "You sent 1.500 KWD"),
+    ] {
+        let event = transfer_event_in_currency(transfer_events::COMPLETED, "", currency);
+        let message = compose(&event).unwrap().unwrap();
+        assert_eq!(message.subject, expected);
+    }
 }
 
 #[test]

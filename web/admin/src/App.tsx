@@ -73,7 +73,7 @@ function RequireRole({ role, children }: { role: 'admin' | 'reviewer'; children:
   const allowed = role === 'admin' ? canAdmin(user) : canReview(user);
   if (!allowed) {
     return (
-      <section className="panel">
+      <section className="panel permission-panel">
         <p role="alert">当前账号没有访问此页面的权限。</p>
       </section>
     );

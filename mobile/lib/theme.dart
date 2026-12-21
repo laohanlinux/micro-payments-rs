@@ -2,9 +2,8 @@ import 'package:flutter/material.dart';
 
 /// Focus Walk — Cozy Diorama Style tokens for Micro Pay.
 ///
-/// The palette follows the design note: white/cream paper surfaces, ink text,
-/// one warm vermilion accent, calm sky blue, and pastel currency colours used
-/// in small doses.
+/// The palette uses white/cream paper surfaces, ink text, one warm vermilion
+/// accent, calm sky blue, and pastel currency colours used in small doses.
 class FocusColors {
   const FocusColors._();
 

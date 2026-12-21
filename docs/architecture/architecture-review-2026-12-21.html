@@ -1,0 +1,804 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Architecture review for micro-payments-rs</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: "base",
+        securityLevel: "loose",
+        themeVariables: {
+          fontFamily: "ui-sans-serif, system-ui, sans-serif",
+          primaryColor: "#ffffff",
+          primaryTextColor: "#0f172a",
+          primaryBorderColor: "#cbd5e1",
+          lineColor: "#64748b",
+          secondaryColor: "#f1f5f9",
+          tertiaryColor: "#f8fafc",
+        },
+      });
+    </script>
+    <style>
+      body {
+        background: #fafaf9;
+      }
+      .eyebrow {
+        font-size: 0.66rem;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #64748b;
+      }
+      .diagram-card {
+        min-height: 300px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 1rem;
+        padding: 1rem;
+      }
+      .diagram {
+        display: flex;
+        flex-direction: column;
+        gap: 0.55rem;
+        justify-content: center;
+        min-height: 240px;
+      }
+      .node {
+        border: 1.5px solid #cbd5e1;
+        background: #ffffff;
+        border-radius: 0.65rem;
+        padding: 0.5rem 0.6rem;
+        font-size: 0.68rem;
+        line-height: 1.25;
+        color: #334155;
+        text-align: center;
+      }
+      .node.deep {
+        border-color: #0f172a;
+        background: linear-gradient(135deg, #0f172a, #1e293b);
+        color: #f8fafc;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
+        font-weight: 600;
+      }
+      .node.leak {
+        border-color: #fca5a5;
+        background: #fef2f2;
+        color: #b91c1c;
+      }
+      .node.ghost {
+        border-style: dashed;
+        background: transparent;
+        color: #64748b;
+        font-size: 0.64rem;
+      }
+      .node.accent {
+        border-color: #99f6e4;
+        background: #f0fdfa;
+        color: #0f766e;
+      }
+      .connector {
+        text-align: center;
+        color: #94a3b8;
+        font-size: 0.8rem;
+        line-height: 1;
+        margin: -0.15rem 0;
+      }
+      .seam-box {
+        border: 2px dashed #64748b;
+        border-radius: 0.75rem;
+        padding: 0.45rem 0.6rem;
+        background: #f8fafc;
+        text-align: center;
+        font-size: 0.68rem;
+        font-weight: 600;
+        color: #334155;
+      }
+      .leak-label {
+        color: #b91c1c;
+        font-weight: 700;
+      }
+      .adr-note {
+        border-left: 4px solid #f59e0b;
+        background: #fffbeb;
+        border-radius: 0.5rem;
+        padding: 0.7rem 0.85rem;
+        font-size: 0.76rem;
+        line-height: 1.4;
+        color: #78350f;
+      }
+      .adr-note.aligned {
+        border-left-color: #10b981;
+        background: #ecfdf5;
+        color: #065f46;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid transparent;
+        border-radius: 999px;
+        padding: 0.25rem 0.6rem;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      .badge-strong {
+        background: #ecfdf5;
+        color: #047857;
+        border-color: #a7f3d0;
+      }
+      .badge-worth {
+        background: #fffbeb;
+        color: #b45309;
+        border-color: #fde68a;
+      }
+      .badge-cat {
+        background: #f1f5f9;
+        color: #475569;
+        border-color: #cbd5e1;
+      }
+      .legend-box,
+      .legend-seam,
+      .legend-leak,
+      .legend-deep {
+        display: inline-block;
+        width: 1rem;
+        height: 0.75rem;
+        vertical-align: middle;
+        margin-right: 0.35rem;
+        border-radius: 0.2rem;
+      }
+      .legend-box { border: 1.5px solid #94a3b8; background: #fff; }
+      .legend-seam { border-top: 2px dashed #64748b; height: 0; }
+      .legend-leak { border: 1.5px solid #dc2626; background: #fee2e2; }
+      .legend-deep { background: #0f172a; }
+      .mermaid {
+        display: flex;
+        justify-content: center;
+        margin: 0;
+        background: #fff;
+        border-radius: 0.65rem;
+        padding: 0.5rem;
+      }
+    </style>
+  </head>
+  <body class="bg-stone-50 text-slate-900 antialiased">
+    <main class="mx-auto max-w-5xl px-5 py-10 md:px-6 md:py-14 space-y-10">
+      <header class="space-y-5">
+        <p class="eyebrow">Architecture review</p>
+        <div class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <h1 class="font-serif text-4xl leading-none tracking-tight text-slate-950 md:text-5xl">
+            micro-payments-rs
+          </h1>
+          <div class="flex flex-wrap gap-2 text-xs text-slate-500">
+            <span class="rounded-full border border-slate-200 bg-white px-3 py-1">2026-12-21</span>
+            <span class="rounded-full border border-slate-200 bg-white px-3 py-1">7 candidates</span>
+            <span class="rounded-full border border-slate-200 bg-white px-3 py-1">3 Strong · 4 Worth exploring</span>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-500">
+          <span><i class="legend-box"></i>module</span>
+          <span><i class="legend-seam"></i>seam</span>
+          <span><i class="legend-leak"></i>leakage</span>
+          <span><i class="legend-deep"></i>deep module</span>
+        </div>
+        <div class="flex flex-wrap gap-2 text-[11px] text-slate-500">
+          <span class="rounded-md bg-slate-100 px-2 py-1">scope: recent hot spots</span>
+          <span class="rounded-md bg-slate-100 px-2 py-1">domain: GLOSSARY.md</span>
+          <span class="rounded-md bg-slate-100 px-2 py-1">decisions: ADR 0001–0002</span>
+          <span class="rounded-md bg-slate-100 px-2 py-1">RPC Result · currency precision · admin redesign</span>
+        </div>
+      </header>
+
+      <section id="candidates" class="space-y-8">
+        <article id="c1" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
+          <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p class="eyebrow">Candidate 01</p>
+              <h2 class="font-serif text-2xl leading-tight text-slate-950 md:text-3xl">Collapse the server request-context seam</h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="badge badge-strong">Strong</span>
+              <span class="badge badge-cat">in-process</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-50 p-4">
+            <p class="eyebrow mb-2">Files</p>
+            <ul class="grid gap-x-4 gap-y-1 font-mono text-[11px] leading-relaxed text-slate-600 md:grid-cols-2">
+              <li>crates/payments-shared/src/platform/micro.rs</li>
+              <li>services/wallet/src/handler/common.rs</li>
+              <li>services/transfer/src/handler/common.rs</li>
+              <li>services/webhook/src/handler/common.rs</li>
+              <li>services/auth/src/server.rs</li>
+              <li>services/wallet/src/server.rs</li>
+              <li>services/transfer/src/server.rs</li>
+              <li>services/webhook/src/server.rs</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">Before</p>
+              <div class="diagram">
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="node">wallet handler</div>
+                  <div class="node">transfer handler</div>
+                  <div class="node">webhook handler</div>
+                </div>
+                <p class="connector">↓</p>
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="node leak">scoped(context_from)<br />copy</div>
+                  <div class="node leak">scoped(context_from)<br />copy</div>
+                  <div class="node leak">scoped(context_from)<br />copy</div>
+                </div>
+                <p class="connector">↓</p>
+                <div class="node">finish(response)</div>
+                <div class="node ghost">auth alone installs micro::context_wrapper()</div>
+              </div>
+            </div>
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">After</p>
+              <div class="diagram">
+                <div class="seam-box">server.wrap_handler(micro::context_wrapper())</div>
+                <p class="connector">↓</p>
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="node deep">wallet handler<br />logic + finish</div>
+                  <div class="node deep">transfer handler<br />logic + finish</div>
+                  <div class="node deep">webhook handler<br />logic + finish</div>
+                </div>
+                <div class="node ghost">one seam: request id, trace, span</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div>
+              <p class="eyebrow mb-1">Problem</p>
+              <p class="text-sm leading-relaxed text-slate-700">The shared <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">context_wrapper</code> seam exists, but wallet, transfer, and webhook each copy <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">context_from</code>/<code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">scoped</code> into every handler while auth alone installs the shared wrapper, so context and tracing semantics live in two implementations across six files.</p>
+            </div>
+            <div>
+              <p class="eyebrow mb-1">Solution</p>
+              <p class="text-sm leading-relaxed text-slate-700">Install <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">micro::context_wrapper()</code> in every server builder and delete the copied <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">context_from</code>/<code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">scoped</code> blocks; handlers keep only their business logic and <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">finish</code>.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="eyebrow mb-2">Wins</p>
+            <ul class="grid gap-2 text-sm text-slate-700 md:grid-cols-5">
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Locality: context in one module</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Leverage: every handler gets tracing</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Delete three copied blocks</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Tests call handlers directly</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">One seam test covers all</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-3 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600 md:grid-cols-2">
+            <p><span class="font-semibold text-slate-800">Deletion test:</span> deleting the three local copies removes ~180 lines with no behavior loss; deleting <code class="font-mono">context_wrapper</code> would leave three drifting copies.</p>
+            <p><span class="font-semibold text-slate-800">Adapters:</span> four server adapters (auth, wallet, transfer, webhook) and two implementations → real seam.</p>
+          </div>
+        </article>
+
+        <article id="c2" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
+          <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p class="eyebrow">Candidate 02</p>
+              <h2 class="font-serif text-2xl leading-tight text-slate-950 md:text-3xl">Collapse client call-context and replay plumbing</h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="badge badge-strong">Strong</span>
+              <span class="badge badge-cat">in-process</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-50 p-4">
+            <p class="eyebrow mb-2">Files</p>
+            <ul class="grid gap-x-4 gap-y-1 font-mono text-[11px] leading-relaxed text-slate-600 md:grid-cols-2">
+              <li>crates/payments-shared/src/platform/micro.rs</li>
+              <li>services/gateway/src/auth.rs</li>
+              <li>services/gateway/src/transfer.rs</li>
+              <li>services/gateway/src/wallet.rs</li>
+              <li>services/gateway/src/webhook.rs</li>
+              <li>services/admin/src/session.rs</li>
+              <li>services/admin/src/health.rs</li>
+              <li>services/transfer/src/domain/wallet.rs</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="diagram-card">
+              <p class="eyebrow mb-2">Before</p>
+              <pre class="mermaid">
+flowchart LR
+  F[front doors + internal clients] --> C1[call_context copy]
+  F --> C2[with_replay copy]
+  C1 --> X[headers + trace + deadline]
+  C2 --> Y[replay marker]
+  classDef leak fill:#fee2e2,stroke:#dc2626,color:#7f1d1d;
+  class C1,C2 leak
+              </pre>
+            </div>
+            <div class="diagram-card">
+              <p class="eyebrow mb-2">After</p>
+              <pre class="mermaid">
+flowchart LR
+  F2[front doors + internal clients] --> P[platform call-context module]
+  P --> X2[headers + trace + deadline + replay]
+  classDef deep fill:#0f172a,stroke:#0f172a,color:#f8fafc,stroke-width:3px;
+  class P deep
+              </pre>
+            </div>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div>
+              <p class="eyebrow mb-1">Problem</p>
+              <p class="text-sm leading-relaxed text-slate-700">Every HTTP front door re-implements <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">call_context</code> and <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">with_replay</code>, and <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">transfer/src/domain/wallet.rs</code> holds a near-verbatim copy of <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">micro::call_context</code>, so header, deadline, and replay rules change in seven modules at once.</p>
+            </div>
+            <div>
+              <p class="eyebrow mb-1">Solution</p>
+              <p class="text-sm leading-relaxed text-slate-700">Deepen the shared platform caller interface to build the call context from token, headers, and deadline and own replay-marker propagation; front doors pass only their deadline or explicit token.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="eyebrow mb-2">Wins</p>
+            <ul class="grid gap-2 text-sm text-slate-700 md:grid-cols-5">
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Locality: context rules in one module</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Leverage: five front doors share it</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Replay marker tested once</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Deadline stays a parameter</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Delete seven local helpers</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-3 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600 md:grid-cols-2">
+            <p><span class="font-semibold text-slate-800">Deletion test:</span> each local <code class="font-mono">call_context</code>/<code class="font-mono">with_replay</code> has no external caller; replacing them with the shared builder removes no behavior.</p>
+            <p><span class="font-semibold text-slate-800">Adapters:</span> five front-door adapters plus internal clients across one context contract → real seam.</p>
+          </div>
+        </article>
+
+        <article id="c3" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
+          <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p class="eyebrow">Candidate 03</p>
+              <h2 class="font-serif text-2xl leading-tight text-slate-950 md:text-3xl">Give mobile's ErrorCode enough depth to stop reading messages</h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="badge badge-strong">Strong</span>
+              <span class="badge badge-cat">in-process</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-50 p-4">
+            <p class="eyebrow mb-2">Files</p>
+            <ul class="grid gap-x-4 gap-y-1 font-mono text-[11px] leading-relaxed text-slate-600 md:grid-cols-2">
+              <li>crates/payments-shared/src/platform/errors.rs</li>
+              <li>services/auth/src/domain/service.rs</li>
+              <li>services/wallet/src/domain/service.rs</li>
+              <li>mobile/lib/core/api/api_exception.dart</li>
+              <li>mobile/test/api_client_test.dart</li>
+              <li>mobile/test/support/fake_gateway.dart</li>
+              <li>docs/adr/0001-rpc-result-envelope.md</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">Before</p>
+              <div class="diagram">
+                <div class="node">Rust <strong>ErrorCode</strong><br />40100 Unauthenticated · 40900 Conflict</div>
+                <p class="connector">↓</p>
+                <div class="node leak">one generic code covers several cases</div>
+                <p class="connector">↓</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="node leak">invalid email or password<br />session expired</div>
+                  <div class="node leak">email already registered<br />wallet already exists</div>
+                </div>
+                <p class="text-center text-[10px] font-semibold text-red-600">mobile calls message.contains('invalid email') and similar</p>
+              </div>
+            </div>
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">After</p>
+              <div class="diagram">
+                <div class="node deep">ErrorCode registry<br />one classification per case</div>
+                <p class="connector">↓</p>
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="node accent">Rust<br />distinct codes</div>
+                  <div class="node accent">HTTP<br />int32 code</div>
+                  <div class="node accent">Dart<br />numeric switch</div>
+                </div>
+                <div class="node ghost">no message matching; tests assert codes</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div>
+              <p class="eyebrow mb-1">Problem</p>
+              <p class="text-sm leading-relaxed text-slate-700">Mobile parses the numeric <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">err_code</code> correctly and its 29 constants currently match Rust, but <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">ApiException.displayMessage</code> still classifies <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">40100 Unauthenticated</code> and <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">40900 Conflict</code> cases by matching English <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">message</code> substrings (<code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">'invalid email'</code>, <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">'email already registered'</code>, <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">'already has a wallet'</code>) because the registry has no distinct codes for those cases.</p>
+            </div>
+            <div>
+              <p class="eyebrow mb-1">Solution</p>
+              <p class="text-sm leading-relaxed text-slate-700">Either add distinct <strong>ErrorCode</strong> entries for those cases and switch mobile to numeric classification, or consciously accept generic localized copy and delete the message matching; generate the mobile constants from the shared registry to remove the hand-copied mirror.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="eyebrow mb-2">Wins</p>
+            <ul class="grid gap-2 text-sm text-slate-700 md:grid-cols-5">
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Locality: classification in one registry</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Leverage: one code, server and mobile</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Delete four message checks</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Mobile stops parsing English</li>
+              <li class="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2">Tests assert stable err_codes</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-3 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600 md:grid-cols-2">
+            <p><span class="font-semibold text-slate-800">Deletion test:</span> deleting mobile's message matching loses only distinctions that should be codes; deleting its hand-copied constants needs generated constants. The text matching currently violates ADR 0001's no-guessing rule.</p>
+            <p><span class="font-semibold text-slate-800">Adapters:</span> Rust registry and Dart adapter across the wire → real seam; generated constants add leverage.</p>
+          </div>
+
+          <div class="adr-note aligned">
+            <strong>ADR 0001 alignment:</strong> the decision forbids guessing business codes from message text and already allows new <strong>ErrorCode</strong> entries. Distinct codes for invalid credentials, duplicate email, and duplicate wallet close the remaining gap; the alternative is explicit generic copy with the message checks deleted.
+          </div>
+        </article>
+
+        <article id="c4" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
+          <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p class="eyebrow">Candidate 04</p>
+              <h2 class="font-serif text-2xl leading-tight text-slate-950 md:text-3xl">Type admin errors with the real numeric code</h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="badge badge-worth">Worth exploring</span>
+              <span class="badge badge-cat">in-process</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-50 p-4">
+            <p class="eyebrow mb-2">Files</p>
+            <ul class="grid gap-x-4 gap-y-1 font-mono text-[11px] leading-relaxed text-slate-600 md:grid-cols-2">
+              <li>web/admin/src/api.ts</li>
+              <li>web/admin/src/api.test.ts</li>
+              <li>web/admin/src/App.test.tsx</li>
+              <li>crates/payments-shared/src/platform/http.rs</li>
+              <li>services/admin/tests/admin.rs</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">Before</p>
+              <div class="diagram">
+                <div class="node">Rust <strong>ErrorDetail</strong><br />code: i32</div>
+                <p class="connector">↓</p>
+                <div class="node leak">web/admin <strong>ApiError</strong><br />code: string + 'request_failed'</div>
+                <p class="connector">↓</p>
+                <div class="node leak">admin test fixtures<br />'unauthenticated' · 'invalid_input'</div>
+                <div class="node ghost">production never reads .code</div>
+              </div>
+            </div>
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">After</p>
+              <div class="diagram">
+                <div class="node">Rust <strong>ErrorDetail</strong><br />code: i32</div>
+                <p class="connector">↓</p>
+                <div class="node deep">web/admin <strong>ApiError</strong><br />code: number</div>
+                <p class="connector">↓</p>
+                <div class="node accent">fixtures use 40100 · 42200</div>
+                <div class="node ghost">optional: generated TypeScript constants</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div>
+              <p class="eyebrow mb-1">Problem</p>
+              <p class="text-sm leading-relaxed text-slate-700"><code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">web/admin</code> declares <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">ApiError.code: string</code> with a <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">'request_failed'</code> fallback while the server sends <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">code: i32</code>, and admin tests stub <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">'unauthenticated'</code>/<code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">'invalid_input'</code>; production never reads <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">.code</code>, so the mismatch is hidden in types and fixtures rather than exercised at runtime.</p>
+            </div>
+            <div>
+              <p class="eyebrow mb-1">Solution</p>
+              <p class="text-sm leading-relaxed text-slate-700">Type <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">ApiError.code</code> as a number with a numeric fallback, update the admin test fixtures to real numeric wire codes, and optionally generate TypeScript constants from the shared <strong>ErrorCode</strong> registry.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="eyebrow mb-2">Wins</p>
+            <ul class="grid gap-2 text-sm text-slate-700 md:grid-cols-5">
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Locality: type matches wire</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Leverage: fixtures cover real shape</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Delete string fallback</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Production code stays unchanged</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Tests catch future drift</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-3 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600 md:grid-cols-2">
+            <p><span class="font-semibold text-slate-800">Deletion test:</span> deleting the string fallback and string fixtures removes misleading data; production behavior does not change, which proves this is a type and test-surface correction rather than a runtime rewrite.</p>
+            <p><span class="font-semibold text-slate-800">Adapters:</span> Rust wire adapter and TypeScript adapter share one contract; the two representations currently disagree → real seam.</p>
+          </div>
+        </article>
+
+        <article id="c5" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
+          <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p class="eyebrow">Candidate 05</p>
+              <h2 class="font-serif text-2xl leading-tight text-slate-950 md:text-3xl">Put a narrow interface at front-door seams</h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="badge badge-worth">Worth exploring</span>
+              <span class="badge badge-cat">ports &amp; adapters</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-50 p-4">
+            <p class="eyebrow mb-2">Files</p>
+            <ul class="grid gap-x-4 gap-y-1 font-mono text-[11px] leading-relaxed text-slate-600 md:grid-cols-2">
+              <li>services/gateway/src/router.rs</li>
+              <li>services/gateway/src/auth.rs</li>
+              <li>services/gateway/src/wallet.rs</li>
+              <li>services/gateway/src/transfer.rs</li>
+              <li>services/gateway/src/webhook.rs</li>
+              <li>services/admin/src/lib.rs</li>
+              <li>services/gateway/tests/gateway.rs</li>
+              <li>services/admin/tests/admin.rs</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="diagram-card">
+              <p class="eyebrow mb-2">Before</p>
+              <pre class="mermaid">
+flowchart LR
+  H[front-door handler] --> C[concrete generated client]
+  C --> T[rust-micro transport]
+  T -.-> F[FakeAuth / FakeWallet<br/>FakeTransfer / FakeWebhook]
+  classDef leak fill:#fee2e2,stroke:#dc2626,color:#7f1d1d;
+  class F leak
+              </pre>
+            </div>
+            <div class="diagram-card">
+              <p class="eyebrow mb-2">After</p>
+              <pre class="mermaid">
+flowchart LR
+  H2[front-door handler] --> I[narrow interface at seam]
+  I --> G[generated client adapter]
+  G --> T2[rust-micro transport]
+  I --> M[in-memory test adapter]
+  classDef deep fill:#0f172a,stroke:#0f172a,color:#f8fafc,stroke-width:3px;
+  class I deep
+              </pre>
+            </div>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div>
+              <p class="eyebrow mb-1">Problem</p>
+              <p class="text-sm leading-relaxed text-slate-700">Front-door modules hold concrete generated clients in <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">GatewayConfig</code>/<code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">AdminConfig</code>, so the interface's test surface is the generated trait and transport; tests implement whole upstream fakes and start rust-micro servers just to exercise front-door logic.</p>
+            </div>
+            <div>
+              <p class="eyebrow mb-1">Solution</p>
+              <p class="text-sm leading-relaxed text-slate-700">Put a narrow interface at each front door's seam over only the upstream operations it calls; the generated client is the production adapter and an in-memory module is the test adapter, while transport tests remain separate.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="eyebrow mb-2">Wins</p>
+            <ul class="grid gap-2 text-sm text-slate-700 md:grid-cols-5">
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Locality: one tiny test fake</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Leverage: one interface per front door</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Delete fake trait surfaces</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Validation tested without transport</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Wire tests stay focused</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-3 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600 md:grid-cols-2">
+            <p><span class="font-semibold text-slate-800">Deletion test:</span> replacing concrete client fields with the narrow interface removes client-guard duplication and most fake trait code; keep a few transport tests for wire coverage.</p>
+            <p><span class="font-semibold text-slate-800">Adapters:</span> generated client adapter + in-memory test adapter → real seam.</p>
+          </div>
+        </article>
+
+        <article id="c6" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
+          <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p class="eyebrow">Candidate 06</p>
+              <h2 class="font-serif text-2xl leading-tight text-slate-950 md:text-3xl">Unify the Idempotency-Key seam</h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="badge badge-worth">Worth exploring</span>
+              <span class="badge badge-cat">in-process</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-50 p-4">
+            <p class="eyebrow mb-2">Files</p>
+            <ul class="grid gap-x-4 gap-y-1 font-mono text-[11px] leading-relaxed text-slate-600 md:grid-cols-2">
+              <li>crates/payments-shared/src/platform/idempotency.rs</li>
+              <li>services/gateway/src/transfer.rs</li>
+              <li>services/transfer/src/domain/service.rs</li>
+              <li>services/wallet/src/handler/wallet_service.rs</li>
+              <li>services/gateway/src/wallet.rs</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">Before</p>
+              <div class="diagram">
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="node leak">gateway transfer<br />pre-check 1–255</div>
+                  <div class="node leak">transfer domain<br />key check 1–255</div>
+                  <div class="node leak">wallet handler<br />request_key 1–255</div>
+                  <div class="node leak">shared Key::from_header<br />tests only</div>
+                </div>
+                <p class="connector">↓</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="node">transfer: 40001<br />no field</div>
+                  <div class="node">deposit: 42200<br />idempotency_key field</div>
+                </div>
+                <div class="node ghost">one rule, two error contracts</div>
+              </div>
+            </div>
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">After</p>
+              <div class="diagram">
+                <div class="node deep">idempotency module<br />one key parser + one error contract</div>
+                <p class="connector">↓</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="node accent">gateway transfer</div>
+                  <div class="node accent">transfer domain</div>
+                  <div class="node accent">wallet handler</div>
+                  <div class="node accent">webhook path</div>
+                </div>
+                <div class="node ghost">same rejection on every money path</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div>
+              <p class="eyebrow mb-1">Problem</p>
+              <p class="text-sm leading-relaxed text-slate-700">The <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">Idempotency-Key</code> 1–255 character rule is copied across the shared helper, gateway transfer pre-check, transfer domain, and wallet handler, and missing keys return <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">40001 IdempotencyKeyRequired</code> on transfers but <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">42200 InvalidInput</code> with an <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">idempotency_key</code> field on deposits.</p>
+            </div>
+            <div>
+              <p class="eyebrow mb-1">Solution</p>
+              <p class="text-sm leading-relaxed text-slate-700">Let the shared idempotency module own one key-parsing interface that both front doors and handlers call, and delete the gateway pre-check and duplicate checks so every path emits one error contract.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="eyebrow mb-2">Wins</p>
+            <ul class="grid gap-2 text-sm text-slate-700 md:grid-cols-5">
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Locality: key rule defined once</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Leverage: every money path shares it</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">One rejection, one err_code</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Key edge cases tested once</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Delete four copied checks</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-3 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600 md:grid-cols-2">
+            <p><span class="font-semibold text-slate-800">Deletion test:</span> deleting the gateway pre-check loses nothing; the transfer domain still rejects immediately. Deleting <code class="font-mono">Key::from_header</code> is currently safe because only its own tests call it, proof the shared helper is not leveraged.</p>
+            <p><span class="font-semibold text-slate-800">Adapters:</span> four call sites implement one rule → real seam.</p>
+          </div>
+        </article>
+
+        <article id="c7" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm md:p-8">
+          <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p class="eyebrow">Candidate 07</p>
+              <h2 class="font-serif text-2xl leading-tight text-slate-950 md:text-3xl">Bring supported currencies into the contract</h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="badge badge-worth">Worth exploring</span>
+              <span class="badge badge-cat">local-substitutable</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-50 p-4">
+            <p class="eyebrow mb-2">Files</p>
+            <ul class="grid gap-x-4 gap-y-1 font-mono text-[11px] leading-relaxed text-slate-600 md:grid-cols-2">
+              <li>contracts/currencies.json</li>
+              <li>services/wallet/db/migrations/000002_wallets.up.sql</li>
+              <li>services/wallet/db/migrations/000007_fx.up.sql</li>
+              <li>services/wallet/src/domain/service.rs</li>
+              <li>services/transfer/src/domain/service.rs</li>
+              <li>mobile/lib/core/money.dart</li>
+              <li>mobile/lib/features/wallet/wallet_sheets.dart</li>
+              <li>mobile/test/localization_test.dart</li>
+              <li>web/admin/src/format.ts</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">Before</p>
+              <div class="diagram">
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="node">currencies.json<br />precision incl. KWD</div>
+                  <div class="node">000002 + 000007 migrations<br />supported EUR GBP JPY USD</div>
+                  <div class="node leak">wallet/transfer<br />valid_currency copy</div>
+                  <div class="node leak">mobile money.dart<br />hardcoded supported list</div>
+                </div>
+                <div class="node ghost">manual sync; KWD formats but cannot open a wallet</div>
+              </div>
+            </div>
+            <div class="diagram-card">
+              <p class="eyebrow mb-3">After</p>
+              <div class="diagram">
+                <div class="node deep">Currency contract<br />precision + supported currencies</div>
+                <p class="connector">↓</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="node accent">Rust validation<br />wallet + transfer</div>
+                  <div class="node accent">ledger seed data</div>
+                  <div class="node accent">generated Dart picker</div>
+                  <div class="node accent">admin formatter</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-4 md:grid-cols-2">
+            <div>
+              <p class="eyebrow mb-1">Problem</p>
+              <p class="text-sm leading-relaxed text-slate-700">ADR 0002 centralizes minor-unit precision, but whether a currency is supported is defined by seeded system accounts in two migrations and then hard-coded again in mobile, so <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">KWD</code> is in <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">currencies.json</code> and every formatter yet rejected by wallet validation and absent from the mobile picker.</p>
+            </div>
+            <div>
+              <p class="eyebrow mb-1">Solution</p>
+              <p class="text-sm leading-relaxed text-slate-700">Add the supported-currency set to the shared contract or a companion contract and generate the mobile constants from it; wallet and transfer validation query that module instead of copying <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">valid_currency</code>.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="eyebrow mb-2">Wins</p>
+            <ul class="grid gap-2 text-sm text-slate-700 md:grid-cols-5">
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Locality: precision and support together</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Leverage: one contract drives Rust and Dart</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Delete two valid_currency copies</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Picker matches ledger seeds</li>
+              <li class="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2">Tests share one currency fixture</li>
+            </ul>
+          </div>
+
+          <div class="grid gap-3 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-600 md:grid-cols-2">
+            <p><span class="font-semibold text-slate-800">Deletion test:</span> deleting mobile's <code class="font-mono">supportedCurrencies</code> and both <code class="font-mono">valid_currency</code> helpers loses no behavior once the contract carries support; the migration rows remain ledger data, so the rule currently lives in two worlds.</p>
+            <p><span class="font-semibold text-slate-800">Adapters:</span> contract, DB seed, and mobile constant are three representations of one set → real seam.</p>
+          </div>
+
+          <div class="adr-note">
+            <strong>Contradicts ADR 0002's scope:</strong> the decision limits <code>currencies.json</code> to minor-unit precision (<code>Currency::minor_exponent</code> only). Reopening that scope is required before extending the contract to support.
+          </div>
+        </article>
+      </section>
+
+      <section id="top-recommendation" class="rounded-2xl bg-slate-900 p-7 text-stone-50 shadow-xl md:p-9">
+        <p class="eyebrow !text-slate-400">Top recommendation</p>
+        <div class="mt-3 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+          <div class="max-w-2xl space-y-3">
+            <h2 class="font-serif text-3xl leading-tight">Start with mobile's ErrorCode classification</h2>
+            <p class="text-sm leading-relaxed text-slate-300">
+              It is live behavior against ADR 0001: mobile matches English server messages because 40100 and 40900 conflate cases. Add distinct codes or consciously accept generic copy and delete the matching; pair it with Candidate 04's numeric admin cleanup so Rust, TypeScript, and Dart share one contract.
+            </p>
+          </div>
+          <a href="#c3" class="inline-flex shrink-0 items-center justify-center rounded-full bg-emerald-400 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-300">
+            Jump to candidate 03 →
+          </a>
+        </div>
+      </section>
+
+      <footer class="flex flex-col gap-2 border-t border-slate-200 pt-5 text-xs text-slate-500 md:flex-row md:justify-between">
+        <span>Generated from recent repository hot spots; no files were modified.</span>
+        <span class="font-mono">vocabulary: module · interface · implementation · depth · seam · adapter · leverage · locality</span>
+      </footer>
+    </main>
+  </body>
+</html>

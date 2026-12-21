@@ -1,20 +1,13 @@
+import 'currency_contract.g.dart';
 import 'json_helpers.dart';
 import 'localization/app_strings.dart';
-
-const Map<String, int> _minorExponents = {
-  'USD': 2,
-  'EUR': 2,
-  'GBP': 2,
-  'JPY': 0,
-  'KWD': 3,
-};
 
 const List<String> supportedCurrencies = ['USD', 'EUR', 'GBP', 'JPY'];
 const List<String> fxCurrencies = ['USD', 'EUR', 'GBP', 'JPY'];
 const int maxAmountMinor = 100000000;
 
 int minorExponentFor(String currency) {
-  final exponent = _minorExponents[currency];
+  final exponent = currencyMinorExponents[currency];
   if (exponent == null) {
     throw FormatException(AppStrings.current
         .t('不支持的币种：$currency', 'Unsupported currency: $currency'));
@@ -81,7 +74,7 @@ String _currencyPrefix(String currency) {
 }
 
 String formatMoney(Money money, {bool showCurrencyCode = false}) {
-  final exponent = _minorExponents[money.currency] ?? 2;
+  final exponent = minorExponentFor(money.currency);
   final negative = money.amountMinor < 0;
   final digits = money.amountMinor.abs().toString().padLeft(exponent + 1, '0');
   final whole = _groupThousands(digits.substring(0, digits.length - exponent));

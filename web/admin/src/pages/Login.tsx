@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { login } from '../api';
 import { canAdmin, canReview, useSession } from '../App';
+import BrandMark from '../components/BrandMark';
 import type { User } from '../types';
 
 function landingPath(user: User): string {
@@ -35,36 +36,53 @@ export default function Login() {
 
   return (
     <main className="login-page">
-      <form className="login-card" onSubmit={submit}>
-        <h1>支付后台管理</h1>
-        <p className="hint">仅限内部运营和风控人员登录</p>
-        <label htmlFor="email">邮箱</label>
-        <input
-          id="email"
-          type="email"
-          autoComplete="username"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          required
-        />
-        <label htmlFor="password">密码</label>
-        <input
-          id="password"
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          required
-        />
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        <button type="submit" disabled={pending}>
-          {pending ? '登录中…' : '登录'}
-        </button>
-      </form>
+      <section className="login-panel" aria-label="后台登录">
+        <header className="login-header">
+          <div className="brand-lockup">
+            <BrandMark />
+            <span className="brand-wordmark">Micro Pay</span>
+            <span className="brand-chip">OPS</span>
+          </div>
+          <span className="eyebrow">Internal</span>
+        </header>
+
+        <div className="login-copy">
+          <p className="eyebrow">Operations console</p>
+          <h1>支付后台管理</h1>
+          <p className="hint">仅限内部运营和风控人员登录</p>
+        </div>
+
+        <form className="login-card" onSubmit={submit}>
+          <label htmlFor="email">邮箱</label>
+          <input
+            id="email"
+            type="email"
+            autoComplete="username"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+          />
+          <label htmlFor="password">密码</label>
+          <input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            required
+          />
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <button type="submit" disabled={pending}>
+            {pending ? '登录中…' : '登录'}
+          </button>
+        </form>
+
+        <p className="login-footnote">会话受服务端保护 · 页面可见性由账号角色决定</p>
+      </section>
     </main>
   );
 }
