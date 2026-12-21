@@ -18,6 +18,9 @@ cd web/admin && npm ci && npm run build
 - `crates/payments-shared`: shared platform, migration runner, proto
   contracts, event/money contracts, and integration tests; service domains live
   in `services/<name>`.
+- `contracts`: cross-language contracts; `currencies.json` is the single source
+  of truth for currency minor-unit precision. After changing it, run
+  `cd mobile && dart run tool/generate_currency_contract.dart`.
 - `services/<name>`: one crate and binary per service (`admin`, `auth`,
   `gateway`, `notification`, `transfer`, `wallet`, `webhook`), each scaffolded
   as a `micro-cli` rust-micro project with its own `AGENTS.md`,

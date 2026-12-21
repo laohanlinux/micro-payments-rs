@@ -45,29 +45,6 @@ pub fn fee(amount: Money, basis_points: i64) -> Result<Money, FxError> {
         .map_err(|_| FxError::AmountTooLarge)
 }
 
-pub fn format(amount: Money) -> Result<String, FxError> {
-    let minor = amount.minor();
-    let currency = amount.currency();
-    let exponent = currency
-        .minor_exponent()
-        .ok_or(FxError::UnsupportedCurrency(currency))? as usize;
-    let sign = if minor < 0 { "-" } else { "" };
-    let digits = minor.unsigned_abs().to_string();
-
-    if exponent == 0 {
-        return Ok(format!("{sign}{digits}"));
-    }
-
-    let digits = if digits.len() <= exponent {
-        format!("{}{}", "0".repeat(exponent + 1 - digits.len()), digits)
-    } else {
-        digits
-    };
-    let split = digits.len() - exponent;
-
-    Ok(format!("{sign}{}.{}", &digits[..split], &digits[split..]))
-}
-
 fn factor(from: Currency, to: Currency, rate: Rate) -> Result<(BigInt, BigInt), FxError> {
     let from_exponent = from
         .minor_exponent()

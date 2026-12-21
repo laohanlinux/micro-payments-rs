@@ -1,7 +1,14 @@
-use std::{fmt, str::FromStr};
+use std::{collections::HashMap, fmt, str::FromStr, sync::LazyLock};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use thiserror::Error;
+
+const CURRENCY_CONTRACT: &str = include_str!("../../../../contracts/currencies.json");
+
+static MINOR_EXPONENTS: LazyLock<HashMap<Currency, u32>> = LazyLock::new(|| {
+    serde_json::from_str(CURRENCY_CONTRACT)
+        .expect("contracts/currencies.json must map ISO currency codes to minor exponents")
+});
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Currency([u8; 3]);
@@ -18,12 +25,7 @@ impl Currency {
     }
 
     pub fn minor_exponent(self) -> Option<u32> {
-        match self.as_str() {
-            "EUR" | "GBP" | "USD" => Some(2),
-            "JPY" => Some(0),
-            "KWD" => Some(3),
-            _ => None,
-        }
+        MINOR_EXPONENTS.get(&self).copied()
     }
 }
 

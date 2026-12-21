@@ -761,17 +761,41 @@ impl WalletServiceService for FakeWallet {
         _request: wallet_pb::GetStatementRequest,
     ) -> rust_micro::Result<wallet_pb::GetStatementResponse> {
         Ok(wallet_pb::GetStatementResponse {
-            lines: vec![wallet_pb::StatementLine {
-                posted_at: Some(prost_types::Timestamp {
-                    seconds: 1_700_000_000,
-                    nanos: 0,
-                }),
-                transaction_id: "11111111-1111-4111-8111-111111111111".to_owned(),
-                description: "=HYPERLINK(evil)".to_owned(),
-                amount_minor: 1500,
-                balance_minor: 1500,
-                currency: "USD".to_owned(),
-            }],
+            lines: vec![
+                wallet_pb::StatementLine {
+                    posted_at: Some(prost_types::Timestamp {
+                        seconds: 1_700_000_000,
+                        nanos: 0,
+                    }),
+                    transaction_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+                    description: "=HYPERLINK(evil)".to_owned(),
+                    amount_minor: 1500,
+                    balance_minor: 1500,
+                    currency: "USD".to_owned(),
+                },
+                wallet_pb::StatementLine {
+                    posted_at: Some(prost_types::Timestamp {
+                        seconds: 1_700_000_000,
+                        nanos: 0,
+                    }),
+                    transaction_id: "22222222-2222-4222-8222-222222222222".to_owned(),
+                    description: "jpy deposit".to_owned(),
+                    amount_minor: 1500,
+                    balance_minor: 2500,
+                    currency: "JPY".to_owned(),
+                },
+                wallet_pb::StatementLine {
+                    posted_at: Some(prost_types::Timestamp {
+                        seconds: 1_700_000_000,
+                        nanos: 0,
+                    }),
+                    transaction_id: "33333333-3333-4333-8333-333333333333".to_owned(),
+                    description: "kwd deposit".to_owned(),
+                    amount_minor: 1500,
+                    balance_minor: 2500,
+                    currency: "KWD".to_owned(),
+                },
+            ],
             result: None,
         })
     }
@@ -910,7 +934,9 @@ async fn gateway_wallet_entries_statements_and_fx_translate_proto() {
     assert_eq!(
         text,
         "date,description,amount,balance,currency,transaction_id\n\
-         2023-11-14T22:13:20Z,'=HYPERLINK(evil),15.00,15.00,USD,11111111-1111-4111-8111-111111111111\n"
+         2023-11-14T22:13:20Z,'=HYPERLINK(evil),15.00,15.00,USD,11111111-1111-4111-8111-111111111111\n\
+         2023-11-14T22:13:20Z,jpy deposit,1500,2500,JPY,22222222-2222-4222-8222-222222222222\n\
+         2023-11-14T22:13:20Z,kwd deposit,1.500,2.500,KWD,33333333-3333-4333-8333-333333333333\n"
     );
 
     let quoted = gateway

@@ -8,7 +8,7 @@
 
 - **网关只做协议翻译**：`gateway` 负责公网 HTTP JSON/CSV 与内部 gRPC protobuf 之间的转换、JWT 校验、限流、CORS、超时和请求体限制；资金与业务规则全部留在各服务。
 - **服务边界清晰**：每个服务是一个独立 crate，拥有自己的 `domain`、`dao`、`handler`、`db/migrations` 和监听器。
-- **契约集中、实现分散**：`.proto` 契约和共享平台代码放在 `crates/payments-shared`；服务业务域不进入共享 crate。
+- **契约集中、实现分散**：`.proto` 契约、跨语言币种精度契约和共享平台代码集中维护；服务业务域不进入共享 crate。
 - **同步与异步解耦**：资金变更在同一 PostgreSQL 事务中写入业务表和 outbox，随后由 outbox relay 发布到 JetStream，消费者至少一次接收并自行保证幂等。
 - **零信任内部调用**：内部 gRPC 和 ops/internal 接口均使用 mTLS；gRPC 服务按调用方证书名称做端点级授权。
 - **可重试与幂等**：资金类写操作要求 `Idempotency-Key`；事件以 `event_id` 去重；数据库事务针对序列化失败/死锁重试。
@@ -18,6 +18,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `crates/payments-shared` | 共享平台与契约：proto 生成、事件契约与 JSON codec、money 类型、迁移运行器、HTTP/mTLS/telemetry/metrics/outbox 等基础设施、共享集成测试 |
+| `contracts` | 跨语言共享契约：`currencies.json` 是币种最小单位精度的唯一来源，被 Rust、Admin 前端和 Flutter 共用 |
 | `services/gateway` | 公网 HTTP 入口：鉴权、限流、CORS、超时、请求体限制以及到各服务 gRPC 客户端的翻译 |
 | `services/admin` | 内部后台 API 与前端静态托管：Cookie 会话、Origin/CSRF、登录限流、按角色转发到 auth/transfer 的审核、转账历史、角色与审计查询；无数据库 |
 | `web/admin` | React + TypeScript + Vite 后台前端：登录、转账审核（含详情与历史）、转账记录、用户角色管理、审计日志 |
@@ -86,6 +87,21 @@ flowchart LR
 跨服务 RPC 的预期 4xx 错误放在响应体的 `common.v1.Result` 中：`err_code` 是 `int32` 公共业务错误码（`HTTP status * 100 + subcode`），`message` 保存面向调用方的具体错误信息，`fields` 保存逐字段校验文案。每个响应消息都用字段号 `100` 携带可选的 `result`；未设置表示成功。
 
 5xx、内部错误、传输错误和框架错误继续使用 rust-micro 的 `Micro-Error`。这样正常的业务拒绝不会把节点标记为不健康，也避免前门通过匹配错误文案猜测业务码。`payments_shared::platform::rpc` 提供共享的 `HasResult`、服务端 `finish` 和客户端 `check`；`platform::errors::ErrorCode` 统一枚举内置公共业务错误、默认消息和 HTTP 状态推导。详细决策见 [`docs/adr/0001-rpc-result-envelope.md`](../adr/0001-rpc-result-envelope.md)。
+
+### 币种精度契约
+
+`contracts/currencies.json` 是币种到最小单位指数的唯一来源：`JPY=0`、
+`USD/EUR/GBP=2`、`KWD=3`。
+
+- `payments-shared` 在编译期内嵌该文件，`Currency::minor_exponent` 与
+  `money::{format, format_minor_units}` 供 notification、gateway 和 wallet
+  的邮件与 CSV 报表共用。
+- `web/admin/src/format.ts` 直接导入该 JSON，以整数和字符串运算格式化金额，
+  不再假设固定两位小数或使用浮点除法。
+- `mobile` 通过 `mobile/tool/generate_currency_contract.dart` 生成 Dart
+  常量；测试校验生成结果与 JSON 一致。
+- 未收录币种不会静默按两位小数处理；新增币种先修改契约，再重新生成移动端
+  常量。详细决策见 [`docs/adr/0002-currency-precision-contract.md`](../adr/0002-currency-precision-contract.md)。
 
 ### mTLS 与授权矩阵
 

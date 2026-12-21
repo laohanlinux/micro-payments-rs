@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::errors::rpc_error;
 use payments_shared::{
-    money::{Currency, Money as FxMoney, format as fx_format},
+    money::format_minor_units,
     platform::{
         errors::AppError,
         http::{csv_response, decode_json, error_response, json_response, query_int},
@@ -37,13 +37,6 @@ const STATEMENT_HEADER: [&str; 6] = [
     "transaction_id",
 ];
 
-fn formatted(amount: i64, currency: &str) -> Result<String, AppError> {
-    let currency = Currency::try_from(currency)
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
-    fx_format(FxMoney::new(amount, currency))
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))
-}
-
 fn cell(value: &str) -> String {
     match value.chars().next() {
         Some(first) if "=+-@\t\r".contains(first) => format!("'{value}"),
@@ -52,8 +45,10 @@ fn cell(value: &str) -> String {
 }
 
 fn statement_record(line: &pb::StatementLine) -> Result<Vec<String>, AppError> {
-    let amount = formatted(line.amount_minor, &line.currency)?;
-    let balance = formatted(line.balance_minor, &line.currency)?;
+    let amount =
+        format_minor_units(line.amount_minor, &line.currency).map_err(AppError::internal)?;
+    let balance =
+        format_minor_units(line.balance_minor, &line.currency).map_err(AppError::internal)?;
     Ok(vec![
         to_timestamp(line.posted_at).to_rfc3339_opts(SecondsFormat::Secs, true),
         cell(&line.description),

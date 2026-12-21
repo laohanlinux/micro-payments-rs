@@ -11,7 +11,7 @@ use axum::{
 use chrono::{NaiveDate, TimeZone as _, Utc};
 
 use payments_shared::{
-    money::{Currency, Money as FxMoney, format as fx_format},
+    money::format_minor_units,
     platform::{
         errors::{AppError, Validation},
         http::{csv_response, error_response},
@@ -62,9 +62,9 @@ async fn trial_balance(
     for row in rows {
         let mut record = vec![row.currency.clone(), row.account.clone()];
         for amount in [row.debits, row.credits, row.debits - row.credits] {
-            match formatted(amount, &row.currency) {
+            match format_minor_units(amount, &row.currency) {
                 Ok(value) => record.push(value),
-                Err(error) => return error_response(&error, None),
+                Err(error) => return error_response(&AppError::internal(error), None),
             }
         }
         records.push(record);
@@ -78,11 +78,4 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
 
 fn midnight(date: NaiveDate) -> chrono::DateTime<Utc> {
     Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight is a valid time"))
-}
-
-fn formatted(amount: i64, currency: &str) -> Result<String, AppError> {
-    let currency = Currency::try_from(currency)
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
-    fx_format(FxMoney::new(amount, currency))
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))
 }

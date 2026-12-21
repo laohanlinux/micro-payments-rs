@@ -9,6 +9,7 @@ WORKDIR /src/web/admin
 COPY web/admin/package.json web/admin/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/admin/ ./
+COPY contracts /src/contracts
 RUN npm run build
 
 # Stage 2 compiles every workspace binary. The toolchain stays here.
@@ -18,6 +19,7 @@ WORKDIR /src
 COPY .cargo ./.cargo
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY contracts ./contracts
 COPY services ./services
 COPY tools ./tools
 

@@ -1,3 +1,7 @@
+import currencies from '../../../contracts/currencies.json';
+
+const MINOR_EXPONENTS = currencies as Record<string, number>;
+
 const STATE_LABELS: Record<string, string> = {
   pending: '待处理',
   in_review: '待审核',
@@ -32,8 +36,25 @@ export const TRANSFER_STATES = [
   'reversed',
 ] as const;
 
+export function minorExponentFor(currency: string): number | undefined {
+  return MINOR_EXPONENTS[currency];
+}
+
 export function formatAmount(amount: number, currency: string): string {
-  return `${(amount / 100).toFixed(2)} ${currency}`;
+  const exponent = minorExponentFor(currency);
+  if (exponent === undefined || !Number.isSafeInteger(amount)) {
+    return `${amount} ${currency}`;
+  }
+
+  const sign = amount < 0 ? '-' : '';
+  const digits = Math.abs(amount).toString();
+  if (exponent === 0) {
+    return `${sign}${digits} ${currency}`;
+  }
+
+  const padded = digits.padStart(exponent + 1, '0');
+  const split = padded.length - exponent;
+  return `${sign}${padded.slice(0, split)}.${padded.slice(split)} ${currency}`;
 }
 
 export function formatTime(value: string): string {
