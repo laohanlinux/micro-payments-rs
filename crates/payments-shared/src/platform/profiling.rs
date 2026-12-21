@@ -115,7 +115,7 @@ fn try_cpu_profile() -> Option<CpuProfileGuard> {
 /// conflict error.
 pub async fn cpu_profile(seconds: u64) -> Result<Vec<u8>, AppError> {
     let guard = try_cpu_profile()
-        .ok_or_else(|| AppError::request(409, "conflict", "cpu profiling is already in use"))?;
+        .ok_or_else(|| AppError::request("conflict", "cpu profiling is already in use"))?;
     match tokio::task::spawn_blocking(move || {
         let _guard = guard;
         collect_cpu_profile(seconds)

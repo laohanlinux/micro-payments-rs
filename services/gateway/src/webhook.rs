@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use axum::{
     body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::Response,
 };
 use chrono::{DateTime, Utc};
@@ -14,12 +14,12 @@ use prost_types::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::errors::from_rpc;
+use crate::errors::rpc_error;
 use payments_shared::{
     platform::{
         errors::{AppError, Validation},
         http::{decode_json, error_response, json_response},
-        request_context,
+        request_context, rpc,
     },
     proto::generated::{services::WebhookServiceClient, webhook::v1 as pb},
 };
@@ -118,33 +118,6 @@ fn call_context(headers: &HeaderMap) -> rust_micro::Context {
     ctx
 }
 
-fn unauthorized(error: rust_micro::Error) -> Response {
-    let status = error.code;
-    let detail = error.detail.clone();
-    let error = from_rpc(error);
-    let mut response = error_response(&error, None);
-    if status == 401 {
-        let challenge = if detail.contains("missing bearer token") {
-            "Bearer"
-        } else {
-            "Bearer error=\"invalid_token\""
-        };
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static(challenge),
-        );
-    }
-    response
-}
-
-fn rpc_error(error: rust_micro::Error) -> Response {
-    if error.code == 401 {
-        unauthorized(error)
-    } else {
-        error_response(&from_rpc(error), None)
-    }
-}
-
 fn to_timestamp(value: Option<Timestamp>) -> DateTime<Utc> {
     value
         .and_then(|time| {
@@ -211,16 +184,17 @@ pub async fn create(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .create_endpoint(
-            &call_context(&headers),
-            &pb::CreateEndpointRequest {
-                url: request.url,
-                event_types: request.event_types,
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .create_endpoint(
+                &call_context(&headers),
+                &pb::CreateEndpointRequest {
+                    url: request.url,
+                    event_types: request.event_types,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
         Err(error) => return rpc_error(error),
     };
@@ -232,10 +206,11 @@ pub async fn list(State(api): State<Arc<WebhookAPI>>, headers: HeaderMap) -> Res
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .list_endpoints(&call_context(&headers), &pb::ListEndpointsRequest {})
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .list_endpoints(&call_context(&headers), &pb::ListEndpointsRequest {})
+            .await,
+    ) {
         Ok(response) => response,
         Err(error) => return rpc_error(error),
     };
@@ -256,13 +231,14 @@ pub async fn delete_endpoint(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    match client
-        .delete_endpoint(
-            &call_context(&headers),
-            &pb::DeleteEndpointRequest { endpoint_id: id },
-        )
-        .await
-    {
+    match rpc::check(
+        client
+            .delete_endpoint(
+                &call_context(&headers),
+                &pb::DeleteEndpointRequest { endpoint_id: id },
+            )
+            .await,
+    ) {
         Ok(_) => Response::builder()
             .status(StatusCode::NO_CONTENT)
             .body(Body::empty())
@@ -288,15 +264,16 @@ pub async fn deliveries(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .list_deliveries(
-            &call_context(&headers),
-            &pb::ListDeliveriesRequest {
-                endpoint_id: endpoint.to_string(),
-            },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .list_deliveries(
+                &call_context(&headers),
+                &pb::ListDeliveriesRequest {
+                    endpoint_id: endpoint.to_string(),
+                },
+            )
+            .await,
+    ) {
         Ok(response) => response,
         Err(error) => return rpc_error(error),
     };
@@ -317,13 +294,14 @@ pub async fn replay(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    let response = match client
-        .replay_delivery(
-            &call_context(&headers),
-            &pb::ReplayDeliveryRequest { delivery_id: id },
-        )
-        .await
-    {
+    let response = match rpc::check(
+        client
+            .replay_delivery(
+                &call_context(&headers),
+                &pb::ReplayDeliveryRequest { delivery_id: id },
+            )
+            .await,
+    ) {
         Ok(response) => response,
         Err(error) => return rpc_error(error),
     };

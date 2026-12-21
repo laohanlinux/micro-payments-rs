@@ -338,10 +338,7 @@ async fn debug_endpoints_report_process_info_and_profiler_status() {
         .await
         .unwrap();
     assert_eq!(bad_profile.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        read_body(bad_profile).await["error"]["code"],
-        "invalid_input"
-    );
+    assert_eq!(read_body(bad_profile).await["error"]["code"], "bad_request");
 
     let bad_trace = app
         .oneshot(
@@ -352,7 +349,7 @@ async fn debug_endpoints_report_process_info_and_profiler_status() {
         .await
         .unwrap();
     assert_eq!(bad_trace.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(read_body(bad_trace).await["error"]["code"], "invalid_input");
+    assert_eq!(read_body(bad_trace).await["error"]["code"], "bad_request");
 }
 #[tokio::test]
 async fn request_context_middleware_sets_ids_traces_and_error_ids() {

@@ -17,7 +17,8 @@ use payments_shared::{
 };
 
 use super::common::{
-    caller, decode_response, from_money, micro, money_pb, parse_id, pb, replayed, scoped, timestamp,
+    caller, decode_response, finish, from_money, money_pb, parse_id, pb, replayed, scoped,
+    timestamp,
 };
 use crate::domain::{
     model::{Account, Conversion, Entry, EntryPage, FxQuote, Money, StatementLine},
@@ -55,11 +56,11 @@ fn request_key(
     value: &str,
     method: &str,
     request: &impl prost::Message,
-) -> Result<Key, rust_micro::Error> {
+) -> Result<Key, AppError> {
     if value.is_empty() || value.len() > 255 {
         let mut validation = Validation::new();
         validation.add("idempotency_key", "must be 1 to 255 characters");
-        return Err(micro(validation.finish().expect("a recorded field")));
+        return Err(validation.finish().expect("a recorded field"));
     }
     let body = request.encode_to_vec();
     Ok(Key::new(
@@ -134,6 +135,7 @@ fn entries_pb(page: EntryPage) -> pb::ListEntriesResponse {
     pb::ListEntriesResponse {
         entries: page.entries.iter().map(entry_pb).collect(),
         next_cursor: page.next_cursor,
+        result: None,
     }
 }
 
@@ -195,18 +197,20 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::CreateWalletRequest,
     ) -> rust_micro::Result<pb::CreateWalletResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/CreateWallet", async {
-            let caller = caller(&ctx, &self.verifier)?;
-            let account = self
-                .service
-                .create_wallet(&caller.to_string(), &request.currency)
-                .await
-                .map_err(micro)?;
-            Ok(pb::CreateWalletResponse {
-                wallet: Some(wallet_pb(account)),
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/CreateWallet", async {
+                let caller = caller(&ctx, &self.verifier)?;
+                let account = self
+                    .service
+                    .create_wallet(&caller.to_string(), &request.currency)
+                    .await?;
+                Ok(pb::CreateWalletResponse {
+                    wallet: Some(wallet_pb(account)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn get_wallet(
@@ -214,20 +218,18 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::GetWalletRequest,
     ) -> rust_micro::Result<pb::GetWalletResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/GetWallet", async {
-            let caller = caller(&ctx, &self.verifier)?;
-            let id = parse_id("wallet_id", &request.wallet_id)?;
-            let account = self
-                .service
-                .as_user(caller)
-                .wallet(id)
-                .await
-                .map_err(micro)?;
-            Ok(pb::GetWalletResponse {
-                wallet: Some(wallet_pb(account)),
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/GetWallet", async {
+                let caller = caller(&ctx, &self.verifier)?;
+                let id = parse_id("wallet_id", &request.wallet_id)?;
+                let account = self.service.as_user(caller).wallet(id).await?;
+                Ok(pb::GetWalletResponse {
+                    wallet: Some(wallet_pb(account)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn get_balance(
@@ -235,24 +237,22 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::GetBalanceRequest,
     ) -> rust_micro::Result<pb::GetBalanceResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/GetBalance", async {
-            let caller = caller(&ctx, &self.verifier)?;
-            let id = parse_id("wallet_id", &request.wallet_id)?;
-            let balance = self
-                .service
-                .as_user(caller)
-                .balance(id)
-                .await
-                .map_err(micro)?;
-            Ok(pb::GetBalanceResponse {
-                wallet_id: balance.account_id.to_string(),
-                balance: Some(money_pb(&Money {
-                    amount: balance.balance,
-                    currency: balance.currency,
-                })),
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/GetBalance", async {
+                let caller = caller(&ctx, &self.verifier)?;
+                let id = parse_id("wallet_id", &request.wallet_id)?;
+                let balance = self.service.as_user(caller).balance(id).await?;
+                Ok(pb::GetBalanceResponse {
+                    wallet_id: balance.account_id.to_string(),
+                    balance: Some(money_pb(&Money {
+                        amount: balance.balance,
+                        currency: balance.currency,
+                    })),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn deposit(
@@ -260,41 +260,43 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::DepositRequest,
     ) -> rust_micro::Result<pb::DepositResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/Deposit", async {
-            let scope = caller(&ctx, &self.verifier)?;
-            let id = parse_id("wallet_id", &request.wallet_id)?;
-            let key = request_key(
-                scope,
-                &request.idempotency_key,
-                "/wallet.v1.WalletService/Deposit",
-                &request,
-            )?;
-            let amount = from_money(request.amount.as_ref());
-            let service = self.service.clone();
-            let stored = self
-                .keys
-                .run(&key, async move |transaction| {
-                    let posted = service
-                        .deposit_in(&mut *transaction, id, amount.clone())
-                        .await?;
-                    let response = pb::DepositResponse {
-                        transaction_id: posted.transaction.id.to_string(),
-                        wallet_id: id.to_string(),
-                        amount: Some(money_pb(&amount)),
-                        create_time: Some(timestamp(posted.transaction.created_at)),
-                    };
-                    Ok(idempotency::Response {
-                        status: 0,
-                        body: response.encode_to_vec(),
-                        replayed: false,
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/Deposit", async {
+                let scope = caller(&ctx, &self.verifier)?;
+                let id = parse_id("wallet_id", &request.wallet_id)?;
+                let key = request_key(
+                    scope,
+                    &request.idempotency_key,
+                    "/wallet.v1.WalletService/Deposit",
+                    &request,
+                )?;
+                let amount = from_money(request.amount.as_ref());
+                let service = self.service.clone();
+                let stored = self
+                    .keys
+                    .run(&key, async move |transaction| {
+                        let posted = service
+                            .deposit_in(&mut *transaction, id, amount.clone())
+                            .await?;
+                        let response = pb::DepositResponse {
+                            transaction_id: posted.transaction.id.to_string(),
+                            wallet_id: id.to_string(),
+                            amount: Some(money_pb(&amount)),
+                            create_time: Some(timestamp(posted.transaction.created_at)),
+                            result: None,
+                        };
+                        Ok(idempotency::Response {
+                            status: 0,
+                            body: response.encode_to_vec(),
+                            replayed: false,
+                        })
                     })
-                })
-                .await
-                .map_err(micro)?;
-            replayed(&ctx, stored.replayed);
-            decode_response(&stored.body)
-        })
-        .await
+                    .await?;
+                replayed(&ctx, stored.replayed);
+                decode_response(&stored.body)
+            })
+            .await,
+        )
     }
 
     async fn transfer(
@@ -302,43 +304,45 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::TransferRequest,
     ) -> rust_micro::Result<pb::TransferResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/Transfer", async {
-            let scope = caller(&ctx, &self.verifier)?;
-            let key = request_key(
-                scope,
-                &request.idempotency_key,
-                "/wallet.v1.WalletService/Transfer",
-                &request,
-            )?;
-            let amount = from_money(request.amount.as_ref());
-            let from = request.from_wallet_id.clone();
-            let to = request.to_wallet_id.clone();
-            let service = self.service.clone();
-            let stored = self
-                .keys
-                .run(&key, async move |transaction| {
-                    let transfer = service
-                        .transfer_in(&mut *transaction, &from, &to, amount.clone())
-                        .await?;
-                    let response = pb::TransferResponse {
-                        transaction_id: transfer.transaction_id.to_string(),
-                        from_wallet_id: transfer.from.to_string(),
-                        to_wallet_id: transfer.to.to_string(),
-                        amount: Some(money_pb(&transfer.amount)),
-                        create_time: Some(timestamp(transfer.created_at)),
-                    };
-                    Ok(idempotency::Response {
-                        status: 0,
-                        body: response.encode_to_vec(),
-                        replayed: false,
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/Transfer", async {
+                let scope = caller(&ctx, &self.verifier)?;
+                let key = request_key(
+                    scope,
+                    &request.idempotency_key,
+                    "/wallet.v1.WalletService/Transfer",
+                    &request,
+                )?;
+                let amount = from_money(request.amount.as_ref());
+                let from = request.from_wallet_id.clone();
+                let to = request.to_wallet_id.clone();
+                let service = self.service.clone();
+                let stored = self
+                    .keys
+                    .run(&key, async move |transaction| {
+                        let transfer = service
+                            .transfer_in(&mut *transaction, &from, &to, amount.clone())
+                            .await?;
+                        let response = pb::TransferResponse {
+                            transaction_id: transfer.transaction_id.to_string(),
+                            from_wallet_id: transfer.from.to_string(),
+                            to_wallet_id: transfer.to.to_string(),
+                            amount: Some(money_pb(&transfer.amount)),
+                            create_time: Some(timestamp(transfer.created_at)),
+                            result: None,
+                        };
+                        Ok(idempotency::Response {
+                            status: 0,
+                            body: response.encode_to_vec(),
+                            replayed: false,
+                        })
                     })
-                })
-                .await
-                .map_err(micro)?;
-            replayed(&ctx, stored.replayed);
-            decode_response(&stored.body)
-        })
-        .await
+                    .await?;
+                replayed(&ctx, stored.replayed);
+                decode_response(&stored.body)
+            })
+            .await,
+        )
     }
 
     async fn list_entries(
@@ -346,23 +350,24 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::ListEntriesRequest,
     ) -> rust_micro::Result<pb::ListEntriesResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/ListEntries", async {
-            let caller = caller(&ctx, &self.verifier)?;
-            let id = parse_id("wallet_id", &request.wallet_id)?;
-            let limit = if request.limit == 0 {
-                DEFAULT_PAGE_SIZE
-            } else {
-                request.limit
-            };
-            let page = self
-                .service
-                .as_user(caller)
-                .entries(id, &request.cursor, limit)
-                .await
-                .map_err(micro)?;
-            Ok(entries_pb(page))
-        })
-        .await
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/ListEntries", async {
+                let caller = caller(&ctx, &self.verifier)?;
+                let id = parse_id("wallet_id", &request.wallet_id)?;
+                let limit = if request.limit == 0 {
+                    DEFAULT_PAGE_SIZE
+                } else {
+                    request.limit
+                };
+                let page = self
+                    .service
+                    .as_user(caller)
+                    .entries(id, &request.cursor, limit)
+                    .await?;
+                Ok(entries_pb(page))
+            })
+            .await,
+        )
     }
 
     async fn get_statement(
@@ -370,21 +375,23 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::GetStatementRequest,
     ) -> rust_micro::Result<pb::GetStatementResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/GetStatement", async {
-            let caller = caller(&ctx, &self.verifier)?;
-            let id = parse_id("wallet_id", &request.wallet_id)?;
-            let (from, to) = period(&request.from, &request.to).map_err(micro)?;
-            let lines = self
-                .service
-                .as_user(caller)
-                .statement(id, midnight(from), midnight(to))
-                .await
-                .map_err(micro)?;
-            Ok(pb::GetStatementResponse {
-                lines: lines.iter().map(statement_line_pb).collect(),
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/GetStatement", async {
+                let caller = caller(&ctx, &self.verifier)?;
+                let id = parse_id("wallet_id", &request.wallet_id)?;
+                let (from, to) = period(&request.from, &request.to)?;
+                let lines = self
+                    .service
+                    .as_user(caller)
+                    .statement(id, midnight(from), midnight(to))
+                    .await?;
+                Ok(pb::GetStatementResponse {
+                    lines: lines.iter().map(statement_line_pb).collect(),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn quote(
@@ -392,26 +399,28 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::QuoteRequest,
     ) -> rust_micro::Result<pb::QuoteResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/Quote", async {
-            let caller = caller(&ctx, &self.verifier)?;
-            let quote = self
-                .service
-                .quote(
-                    caller,
-                    ServiceQuoteRequest {
-                        from: request.from_currency,
-                        to: request.to_currency,
-                        sell_amount: request.sell_amount_minor,
-                        buy_amount: request.buy_amount_minor,
-                    },
-                )
-                .await
-                .map_err(micro)?;
-            Ok(pb::QuoteResponse {
-                quote: Some(quote_pb(&quote)),
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/Quote", async {
+                let caller = caller(&ctx, &self.verifier)?;
+                let quote = self
+                    .service
+                    .quote(
+                        caller,
+                        ServiceQuoteRequest {
+                            from: request.from_currency,
+                            to: request.to_currency,
+                            sell_amount: request.sell_amount_minor,
+                            buy_amount: request.buy_amount_minor,
+                        },
+                    )
+                    .await?;
+                Ok(pb::QuoteResponse {
+                    quote: Some(quote_pb(&quote)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn convert(
@@ -419,35 +428,37 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::ConvertRequest,
     ) -> rust_micro::Result<pb::ConvertResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/Convert", async {
-            let scope = caller(&ctx, &self.verifier)?;
-            let id = parse_id("quote_id", &request.quote_id)?;
-            let key = request_key(
-                scope,
-                &request.idempotency_key,
-                "/wallet.v1.WalletService/Convert",
-                &request,
-            )?;
-            let service = self.service.clone();
-            let stored = self
-                .keys
-                .run(&key, async move |transaction| {
-                    let used = service.convert_in(&mut *transaction, scope, id).await?;
-                    let response = pb::ConvertResponse {
-                        quote: Some(quote_pb(&used)),
-                    };
-                    Ok(idempotency::Response {
-                        status: 0,
-                        body: response.encode_to_vec(),
-                        replayed: false,
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/Convert", async {
+                let scope = caller(&ctx, &self.verifier)?;
+                let id = parse_id("quote_id", &request.quote_id)?;
+                let key = request_key(
+                    scope,
+                    &request.idempotency_key,
+                    "/wallet.v1.WalletService/Convert",
+                    &request,
+                )?;
+                let service = self.service.clone();
+                let stored = self
+                    .keys
+                    .run(&key, async move |transaction| {
+                        let used = service.convert_in(&mut *transaction, scope, id).await?;
+                        let response = pb::ConvertResponse {
+                            quote: Some(quote_pb(&used)),
+                            result: None,
+                        };
+                        Ok(idempotency::Response {
+                            status: 0,
+                            body: response.encode_to_vec(),
+                            replayed: false,
+                        })
                     })
-                })
-                .await
-                .map_err(micro)?;
-            replayed(&ctx, stored.replayed);
-            decode_response(&stored.body)
-        })
-        .await
+                    .await?;
+                replayed(&ctx, stored.replayed);
+                decode_response(&stored.body)
+            })
+            .await,
+        )
     }
 
     async fn list_conversions(
@@ -455,23 +466,25 @@ impl WalletServiceService for WalletServiceHandler {
         ctx: Context,
         request: pb::ListConversionsRequest,
     ) -> rust_micro::Result<pb::ListConversionsResponse> {
-        scoped(&ctx, "/wallet.v1.WalletService/ListConversions", async {
-            let caller = caller(&ctx, &self.verifier)?;
-            let limit = if request.limit == 0 {
-                DEFAULT_PAGE_SIZE
-            } else {
-                request.limit
-            };
-            let page = self
-                .service
-                .conversions(caller, &request.cursor, limit)
-                .await
-                .map_err(micro)?;
-            Ok(pb::ListConversionsResponse {
-                conversions: page.conversions.iter().map(conversion_pb).collect(),
-                next_cursor: page.next_cursor,
+        finish(
+            scoped(&ctx, "/wallet.v1.WalletService/ListConversions", async {
+                let caller = caller(&ctx, &self.verifier)?;
+                let limit = if request.limit == 0 {
+                    DEFAULT_PAGE_SIZE
+                } else {
+                    request.limit
+                };
+                let page = self
+                    .service
+                    .conversions(caller, &request.cursor, limit)
+                    .await?;
+                Ok(pb::ListConversionsResponse {
+                    conversions: page.conversions.iter().map(conversion_pb).collect(),
+                    next_cursor: page.next_cursor,
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 }

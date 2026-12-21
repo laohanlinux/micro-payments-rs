@@ -4,6 +4,7 @@ syntax = "proto3";
 // wallet.v2, served next to this one until every client has moved.
 package wallet.v1;
 
+import "common/v1/result.proto";
 import "google/protobuf/timestamp.proto";
 
 // WalletService is the wallet's API for our other services. Clients outside
@@ -75,6 +76,7 @@ message CreateWalletRequest {
 
 message CreateWalletResponse {
   Wallet wallet = 1;
+  common.v1.Result result = 100;
 }
 
 message GetWalletRequest {
@@ -83,6 +85,7 @@ message GetWalletRequest {
 
 message GetWalletResponse {
   Wallet wallet = 1;
+  common.v1.Result result = 100;
 }
 
 message GetBalanceRequest {
@@ -92,6 +95,7 @@ message GetBalanceRequest {
 message GetBalanceResponse {
   string wallet_id = 1;
   Money balance = 2;
+  common.v1.Result result = 100;
 }
 
 message DepositRequest {
@@ -106,6 +110,7 @@ message DepositResponse {
   string wallet_id = 2;
   Money amount = 3;
   google.protobuf.Timestamp create_time = 4;
+  common.v1.Result result = 100;
 }
 
 message TransferRequest {
@@ -123,6 +128,7 @@ message TransferResponse {
   string to_wallet_id = 3;
   Money amount = 4;
   google.protobuf.Timestamp create_time = 5;
+  common.v1.Result result = 100;
 }
 
 message Entry {
@@ -146,6 +152,7 @@ message ListEntriesResponse {
   repeated Entry entries = 1;
   // Pass as cursor for the next page; empty on the last page.
   string next_cursor = 2;
+  common.v1.Result result = 100;
 }
 
 message StatementLine {
@@ -167,6 +174,7 @@ message GetStatementRequest {
 
 message GetStatementResponse {
   repeated StatementLine lines = 1;
+  common.v1.Result result = 100;
 }
 
 message Quote {
@@ -190,6 +198,7 @@ message QuoteRequest {
 
 message QuoteResponse {
   Quote quote = 1;
+  common.v1.Result result = 100;
 }
 
 message ConvertRequest {
@@ -199,6 +208,7 @@ message ConvertRequest {
 
 message ConvertResponse {
   Quote quote = 1;
+  common.v1.Result result = 100;
 }
 
 // Conversion is an executed quote: the ledger transaction that moved money.
@@ -228,6 +238,7 @@ message ListConversionsResponse {
   repeated Conversion conversions = 1;
   // Pass as cursor for the next page; empty on the last page.
   string next_cursor = 2;
+  common.v1.Result result = 100;
 }
 
 // Hold is money set aside, until it's captured or released.
@@ -250,6 +261,7 @@ message HoldRequest {
 
 message HoldResponse {
   Hold hold = 1;
+  common.v1.Result result = 100;
 }
 
 message CaptureRequest {
@@ -259,6 +271,7 @@ message CaptureRequest {
 
 message CaptureResponse {
   Hold hold = 1;
+  common.v1.Result result = 100;
 }
 
 message ReleaseRequest {
@@ -267,6 +280,7 @@ message ReleaseRequest {
 
 message ReleaseResponse {
   Hold hold = 1;
+  common.v1.Result result = 100;
 }
 
 message DescribeWalletRequest {
@@ -275,4 +289,5 @@ message DescribeWalletRequest {
 
 message DescribeWalletResponse {
   Wallet wallet = 1;
+  common.v1.Result result = 100;
 }

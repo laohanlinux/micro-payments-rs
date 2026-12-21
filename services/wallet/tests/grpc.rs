@@ -17,6 +17,7 @@ use payments_shared::{
     platform::{
         authn::Verifier,
         idempotency::{REPLAYED_HEADER, Store as KeyStore},
+        rpc,
     },
 };
 use rust_micro::{
@@ -253,44 +254,53 @@ async fn grpc_wallets_deposits_and_ids_round_trip() {
     assert_eq!(balance.wallet_id, wallet_id);
     assert_eq!(balance.balance.unwrap().amount_minor, 1050);
 
-    let unknown = harness
-        .wallet
-        .get_wallet(
-            &authorized(&harness.token),
-            &pb::GetWalletRequest {
-                wallet_id: "not-a-uuid".to_owned(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(unknown.code, 422);
-    assert_eq!(unknown.detail, "invalid input: wallet_id");
+    let unknown = rpc::check(
+        harness
+            .wallet
+            .get_wallet(
+                &authorized(&harness.token),
+                &pb::GetWalletRequest {
+                    wallet_id: "not-a-uuid".to_owned(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(unknown.status(), 422);
+    assert_eq!(unknown.code(), "invalid_input");
+    assert_eq!(unknown.fields().unwrap()["wallet_id"], "must be a UUID");
 
-    let missing = harness
-        .wallet
-        .get_wallet(
-            &anonymous(),
-            &pb::GetWalletRequest {
-                wallet_id: wallet_id.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(missing.code, 401);
-    assert_eq!(missing.detail, "unauthenticated: missing bearer token");
+    let missing = rpc::check(
+        harness
+            .wallet
+            .get_wallet(
+                &anonymous(),
+                &pb::GetWalletRequest {
+                    wallet_id: wallet_id.clone(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(missing.status(), 401);
+    assert_eq!(missing.code(), "unauthenticated");
+    assert_eq!(missing.message(), "unauthenticated: missing bearer token");
 
-    let absent = harness
-        .wallet
-        .get_wallet(
-            &authorized(&harness.token),
-            &pb::GetWalletRequest {
-                wallet_id: Uuid::new_v4().to_string(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(absent.code, 404);
-    assert_eq!(absent.detail, "wallet not found");
+    let absent = rpc::check(
+        harness
+            .wallet
+            .get_wallet(
+                &authorized(&harness.token),
+                &pb::GetWalletRequest {
+                    wallet_id: Uuid::new_v4().to_string(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(absent.status(), 404);
+    assert_eq!(absent.code(), "not_found");
+    assert_eq!(absent.message(), "wallet not found");
 
     harness.service.stop().await.unwrap();
     database.cleanup().await;
@@ -365,46 +375,55 @@ async fn grpc_transfers_are_idempotent_and_report_insufficient_funds() {
         .unwrap();
     assert_eq!(balance.balance.unwrap().amount_minor, 700);
 
-    let broke = harness
-        .wallet
-        .transfer(
-            &authorized(&harness.token),
-            &pb::TransferRequest {
-                idempotency_key: "transfer-2".to_owned(),
-                from_wallet_id: from.to_string(),
-                to_wallet_id: to.to_string(),
-                amount: Some(pb::Money {
-                    amount_minor: 5_000,
-                    currency: "USD".to_owned(),
-                }),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(broke.code, 422);
+    let broke = rpc::check(
+        harness
+            .wallet
+            .transfer(
+                &authorized(&harness.token),
+                &pb::TransferRequest {
+                    idempotency_key: "transfer-2".to_owned(),
+                    from_wallet_id: from.to_string(),
+                    to_wallet_id: to.to_string(),
+                    amount: Some(pb::Money {
+                        amount_minor: 5_000,
+                        currency: "USD".to_owned(),
+                    }),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(broke.status(), 422);
+    assert_eq!(broke.code(), "insufficient_funds");
     assert!(
-        broke.detail.contains("insufficient funds"),
+        broke.message().contains("insufficient funds"),
         "{}",
-        broke.detail
+        broke.message()
     );
 
-    let no_key = harness
-        .wallet
-        .deposit(
-            &authorized(&harness.token),
-            &pb::DepositRequest {
-                idempotency_key: String::new(),
-                wallet_id: from.to_string(),
-                amount: Some(pb::Money {
-                    amount_minor: 100,
-                    currency: "USD".to_owned(),
-                }),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(no_key.code, 422);
-    assert_eq!(no_key.detail, "invalid input: idempotency_key");
+    let no_key = rpc::check(
+        harness
+            .wallet
+            .deposit(
+                &authorized(&harness.token),
+                &pb::DepositRequest {
+                    idempotency_key: String::new(),
+                    wallet_id: from.to_string(),
+                    amount: Some(pb::Money {
+                        amount_minor: 100,
+                        currency: "USD".to_owned(),
+                    }),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(no_key.status(), 422);
+    assert_eq!(no_key.code(), "invalid_input");
+    assert_eq!(
+        no_key.fields().unwrap()["idempotency_key"],
+        "must be 1 to 255 characters"
+    );
 
     harness.service.stop().await.unwrap();
     database.cleanup().await;
@@ -515,23 +534,26 @@ async fn grpc_holds_capture_and_describe_wallets() {
         .unwrap();
     assert_eq!(balance.balance.unwrap().amount_minor, 7_000);
 
-    let released = harness
-        .holds
-        .release(
-            &anonymous(),
-            &pb::ReleaseRequest {
-                hold_id: hold.id.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(released.code, 422);
+    let released = rpc::check(
+        harness
+            .holds
+            .release(
+                &anonymous(),
+                &pb::ReleaseRequest {
+                    hold_id: hold.id.clone(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(released.status(), 422);
+    assert_eq!(released.code(), "hold_settled");
     assert!(
         released
-            .detail
+            .message()
             .contains("hold was already captured or released"),
         "{}",
-        released.detail
+        released.message()
     );
 
     harness.service.stop().await.unwrap();
@@ -567,17 +589,19 @@ async fn grpc_unary_handlers_return_request_id_response_metadata() {
 
     let mut missing = anonymous();
     missing.set_value("x-request-id", "grpc-req-2");
-    let error = harness
-        .wallet
-        .get_wallet(
-            &missing,
-            &pb::GetWalletRequest {
-                wallet_id: created.id,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, 401);
+    let error = rpc::check(
+        harness
+            .wallet
+            .get_wallet(
+                &missing,
+                &pb::GetWalletRequest {
+                    wallet_id: created.id,
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 401);
     assert_eq!(
         missing.response_value("x-request-id").as_deref(),
         Some("grpc-req-2")
@@ -682,20 +706,26 @@ async fn grpc_entries_and_statements_round_trip() {
     assert_eq!(statement.lines[1].amount_minor, 500);
     assert_eq!(statement.lines[1].balance_minor, 1500);
 
-    let invalid = harness
-        .wallet
-        .get_statement(
-            &authorized(&harness.token),
-            &pb::GetStatementRequest {
-                wallet_id,
-                from: "2026-12-19".to_owned(),
-                to: "2026-12-18".to_owned(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(invalid.code, 422);
-    assert_eq!(invalid.detail, "invalid input: to");
+    let invalid = rpc::check(
+        harness
+            .wallet
+            .get_statement(
+                &authorized(&harness.token),
+                &pb::GetStatementRequest {
+                    wallet_id,
+                    from: "2026-12-19".to_owned(),
+                    to: "2026-12-18".to_owned(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(invalid.status(), 422);
+    assert_eq!(invalid.code(), "invalid_input");
+    assert_eq!(
+        invalid.fields().unwrap()["to"],
+        "must be on or after from, and at most a year later"
+    );
 
     harness.service.stop().await.unwrap();
     database.cleanup().await;
@@ -908,18 +938,20 @@ async fn grpc_list_conversions_is_scoped_and_paginated() {
         .transaction_id
         .unwrap();
 
-    let anonymous_error = harness
-        .wallet
-        .list_conversions(
-            &anonymous(),
-            &pb::ListConversionsRequest {
-                cursor: String::new(),
-                limit: 20,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(anonymous_error.code, 401);
+    let anonymous_error = rpc::check(
+        harness
+            .wallet
+            .list_conversions(
+                &anonymous(),
+                &pb::ListConversionsRequest {
+                    cursor: String::new(),
+                    limit: 20,
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(anonymous_error.status(), 401);
 
     let first = harness
         .wallet
@@ -962,33 +994,42 @@ async fn grpc_list_conversions_is_scoped_and_paginated() {
     assert_eq!(second.conversions[0].transaction_id, converted[0].1);
     assert_ne!(second.conversions[0].transaction_id, other_tx.to_string());
 
-    let bad_cursor = harness
-        .wallet
-        .list_conversions(
-            &authorized(&harness.token),
-            &pb::ListConversionsRequest {
-                cursor: "not a cursor".to_owned(),
-                limit: 10,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad_cursor.code, 422);
-    assert_eq!(bad_cursor.detail, "invalid input: cursor");
+    let bad_cursor = rpc::check(
+        harness
+            .wallet
+            .list_conversions(
+                &authorized(&harness.token),
+                &pb::ListConversionsRequest {
+                    cursor: "not a cursor".to_owned(),
+                    limit: 10,
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad_cursor.status(), 422);
+    assert_eq!(bad_cursor.code(), "invalid_input");
+    assert_eq!(bad_cursor.fields().unwrap()["cursor"], "invalid cursor");
 
-    let bad_limit = harness
-        .wallet
-        .list_conversions(
-            &authorized(&harness.token),
-            &pb::ListConversionsRequest {
-                cursor: String::new(),
-                limit: 101,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad_limit.code, 422);
-    assert_eq!(bad_limit.detail, "invalid input: limit");
+    let bad_limit = rpc::check(
+        harness
+            .wallet
+            .list_conversions(
+                &authorized(&harness.token),
+                &pb::ListConversionsRequest {
+                    cursor: String::new(),
+                    limit: 101,
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad_limit.status(), 422);
+    assert_eq!(bad_limit.code(), "invalid_input");
+    assert_eq!(
+        bad_limit.fields().unwrap()["limit"],
+        "must be between 1 and 100"
+    );
 
     harness.service.stop().await.unwrap();
     database.cleanup().await;

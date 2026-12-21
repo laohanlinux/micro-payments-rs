@@ -50,7 +50,6 @@ impl LoginLimiter {
         }
         if entry.1 >= self.limit {
             return Err(AppError::request(
-                429,
                 "rate_limited",
                 "too many login attempts, try again later",
             ));
@@ -84,7 +83,7 @@ pub fn client_ip(
 pub async fn read_body(body: Body) -> Result<axum::body::Bytes, AppError> {
     to_bytes(body, BODY_LIMIT)
         .await
-        .map_err(|_| AppError::request(413, "body_too_large", "request body too large"))
+        .map_err(|_| AppError::request("body_too_large", "request body too large"))
 }
 
 pub async fn secure_headers(request: Request, next: Next) -> Response {

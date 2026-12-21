@@ -20,7 +20,7 @@ use payments_shared::{
     db::migrations,
     events::{self, Event, transfer as transfer_events, wallet as wallet_events},
     money::Currency,
-    platform::{config::Env, errors::AppError, micro},
+    platform::{config::Env, errors::AppError, micro, rpc},
     proto::generated::{
         auth::v1 as pb,
         services::{AuthServiceClient, AuthServiceService, register_auth_service},
@@ -681,12 +681,13 @@ impl AuthServiceService for FakeAuth {
                     email: "alice@example.com".to_owned(),
                     created_at: None,
                 }),
+                result: None,
             }),
-            Ok(id) if id == self.missing => Err(micro::app_error(AppError::not_found(), "auth")),
-            _ => Err(micro::app_error(
-                AppError::internal(std::io::Error::other("broken")),
+            Ok(id) if id == self.missing => rpc::finish(Err(AppError::not_found()), "auth"),
+            _ => rpc::finish(
+                Err(AppError::internal(std::io::Error::other("broken"))),
                 "auth",
-            )),
+            ),
         }
     }
 

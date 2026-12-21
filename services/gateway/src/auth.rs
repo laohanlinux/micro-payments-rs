@@ -13,12 +13,12 @@ use chrono::{DateTime, Utc};
 use prost_types::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::errors::from_rpc;
+use crate::errors::rpc_error;
 use payments_shared::{
     platform::{
         errors::AppError,
         http::{decode_json, error_response, json_response},
-        request_context,
+        request_context, rpc,
     },
     proto::generated::{auth::v1 as pb, services::AuthServiceClient},
 };
@@ -131,25 +131,6 @@ fn token_response(tokens: Option<pb::Tokens>) -> Response {
     response
 }
 
-fn unauthorized(error: rust_micro::Error) -> Response {
-    let status = error.code;
-    let detail = error.detail.clone();
-    let error = from_rpc(error);
-    let mut response = error_response(&error, None);
-    if status == 401 {
-        let challenge = if detail.contains("missing bearer token") {
-            "Bearer"
-        } else {
-            "Bearer error=\"invalid_token\""
-        };
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            header::HeaderValue::from_static(challenge),
-        );
-    }
-    response
-}
-
 pub async fn register(
     State(api): State<Arc<AuthAPI>>,
     headers: HeaderMap,
@@ -163,18 +144,19 @@ pub async fn register(
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    match client
-        .register(
-            &call_context(&headers),
-            &pb::RegisterRequest {
-                email: credentials.email,
-                password: credentials.password,
-            },
-        )
-        .await
-    {
+    match rpc::check(
+        client
+            .register(
+                &call_context(&headers),
+                &pb::RegisterRequest {
+                    email: credentials.email,
+                    password: credentials.password,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => json_response(StatusCode::CREATED, &to_user(response.user)),
-        Err(error) => error_response(&from_rpc(error), None),
+        Err(error) => rpc_error(error),
     }
 }
 
@@ -187,18 +169,19 @@ pub async fn login(State(api): State<Arc<AuthAPI>>, headers: HeaderMap, body: By
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    match client
-        .login(
-            &call_context(&headers),
-            &pb::LoginRequest {
-                email: credentials.email,
-                password: credentials.password,
-            },
-        )
-        .await
-    {
+    match rpc::check(
+        client
+            .login(
+                &call_context(&headers),
+                &pb::LoginRequest {
+                    email: credentials.email,
+                    password: credentials.password,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => token_response(response.tokens),
-        Err(error) => error_response(&from_rpc(error), None),
+        Err(error) => rpc_error(error),
     }
 }
 
@@ -211,17 +194,18 @@ pub async fn refresh(State(api): State<Arc<AuthAPI>>, headers: HeaderMap, body: 
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    match client
-        .refresh(
-            &call_context(&headers),
-            &pb::RefreshRequest {
-                refresh_token: request.refresh_token,
-            },
-        )
-        .await
-    {
+    match rpc::check(
+        client
+            .refresh(
+                &call_context(&headers),
+                &pb::RefreshRequest {
+                    refresh_token: request.refresh_token,
+                },
+            )
+            .await,
+    ) {
         Ok(response) => token_response(response.tokens),
-        Err(error) => error_response(&from_rpc(error), None),
+        Err(error) => rpc_error(error),
     }
 }
 
@@ -234,20 +218,21 @@ pub async fn logout(State(api): State<Arc<AuthAPI>>, headers: HeaderMap, body: B
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    match client
-        .logout(
-            &call_context(&headers),
-            &pb::LogoutRequest {
-                refresh_token: request.refresh_token,
-            },
-        )
-        .await
-    {
+    match rpc::check(
+        client
+            .logout(
+                &call_context(&headers),
+                &pb::LogoutRequest {
+                    refresh_token: request.refresh_token,
+                },
+            )
+            .await,
+    ) {
         Ok(_) => Response::builder()
             .status(StatusCode::NO_CONTENT)
             .body(axum::body::Body::empty())
             .expect("a valid response"),
-        Err(error) => error_response(&from_rpc(error), None),
+        Err(error) => rpc_error(error),
     }
 }
 
@@ -256,8 +241,8 @@ pub async fn me(State(api): State<Arc<AuthAPI>>, headers: HeaderMap) -> Response
         Ok(client) => client,
         Err(error) => return error_response(&error, None),
     };
-    match client.me(&call_context(&headers), &pb::MeRequest {}).await {
+    match rpc::check(client.me(&call_context(&headers), &pb::MeRequest {}).await) {
         Ok(response) => json_response(StatusCode::OK, &to_user(response.user)),
-        Err(error) => unauthorized(error),
+        Err(error) => rpc_error(error),
     }
 }

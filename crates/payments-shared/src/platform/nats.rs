@@ -24,9 +24,7 @@ pub async fn connect(url: &str, name: &str) -> Result<async_nats::Client, AppErr
         .reconnect_delay_callback(|_| Duration::from_secs(1))
         .connect(url)
         .await
-        .map_err(|error| {
-            AppError::request(503, "transient", format!("nats: connect to {url}: {error}"))
-        })
+        .map_err(|error| AppError::request("transient", format!("nats: connect to {url}: {error}")))
 }
 
 /// Waits until the stream called `name` exists. The service that publishes to
@@ -46,7 +44,6 @@ pub async fn wait_for_stream(
                 );
                 if !not_found {
                     return Err(AppError::request(
-                        503,
                         "transient",
                         format!("nats: stream {name}: {error}"),
                     ));

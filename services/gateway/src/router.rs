@@ -323,7 +323,7 @@ async fn limit_body(request: Request, next: Next) -> Response {
                 .await
         }
         Err(_) => error_response(
-            &AppError::request(413, "body_too_large", "request body too large"),
+            &AppError::request("body_too_large", "request body too large"),
             None,
         ),
     }

@@ -27,7 +27,6 @@ const CACHE_TTL_SECONDS: i64 = 60 * 60;
 
 pub fn key_required() -> AppError {
     AppError::request(
-        400,
         "idempotency_key_required",
         "requests that move money need an Idempotency-Key header, of 1 to 255 characters",
     )
@@ -35,7 +34,6 @@ pub fn key_required() -> AppError {
 
 pub fn key_reused() -> AppError {
     AppError::request(
-        422,
         "idempotency_key_reused",
         "this Idempotency-Key was already used for a different request",
     )
@@ -43,7 +41,6 @@ pub fn key_reused() -> AppError {
 
 pub fn in_progress() -> AppError {
     AppError::request(
-        409,
         "request_in_progress",
         "a request with this Idempotency-Key is still in progress, retry later",
     )

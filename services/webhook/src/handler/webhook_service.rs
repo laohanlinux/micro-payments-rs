@@ -11,7 +11,7 @@ use payments_shared::{
     proto::generated::services::{WebhookServiceService, register_webhook_service},
 };
 
-use super::common::{caller, micro, pb, scoped, timestamp};
+use super::common::{caller, finish, pb, scoped, timestamp};
 use crate::{
     dao::{DeliverySummary, EndpointSummary, WebhookEndpoint},
     domain::service::{Service, delivery_not_found, endpoint_not_found},
@@ -82,18 +82,20 @@ impl WebhookServiceService for WebhookServiceHandler {
         ctx: Context,
         request: pb::CreateEndpointRequest,
     ) -> rust_micro::Result<pb::CreateEndpointResponse> {
-        scoped(&ctx, "/webhook.v1.WebhookService/CreateEndpoint", async {
-            let user = caller(&ctx, &self.verifier)?;
-            let endpoint = self
-                .service
-                .create_endpoint(user, request.url, request.event_types)
-                .await
-                .map_err(micro)?;
-            Ok(pb::CreateEndpointResponse {
-                endpoint: Some(endpoint_pb(endpoint)),
+        finish(
+            scoped(&ctx, "/webhook.v1.WebhookService/CreateEndpoint", async {
+                let user = caller(&ctx, &self.verifier)?;
+                let endpoint = self
+                    .service
+                    .create_endpoint(user, request.url, request.event_types)
+                    .await?;
+                Ok(pb::CreateEndpointResponse {
+                    endpoint: Some(endpoint_pb(endpoint)),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn list_endpoints(
@@ -101,14 +103,17 @@ impl WebhookServiceService for WebhookServiceHandler {
         ctx: Context,
         _request: pb::ListEndpointsRequest,
     ) -> rust_micro::Result<pb::ListEndpointsResponse> {
-        scoped(&ctx, "/webhook.v1.WebhookService/ListEndpoints", async {
-            let user = caller(&ctx, &self.verifier)?;
-            let endpoints = self.service.list_endpoints(user).await.map_err(micro)?;
-            Ok(pb::ListEndpointsResponse {
-                endpoints: endpoints.into_iter().map(summary_pb).collect(),
+        finish(
+            scoped(&ctx, "/webhook.v1.WebhookService/ListEndpoints", async {
+                let user = caller(&ctx, &self.verifier)?;
+                let endpoints = self.service.list_endpoints(user).await?;
+                Ok(pb::ListEndpointsResponse {
+                    endpoints: endpoints.into_iter().map(summary_pb).collect(),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn delete_endpoint(
@@ -116,17 +121,15 @@ impl WebhookServiceService for WebhookServiceHandler {
         ctx: Context,
         request: pb::DeleteEndpointRequest,
     ) -> rust_micro::Result<pb::DeleteEndpointResponse> {
-        scoped(&ctx, "/webhook.v1.WebhookService/DeleteEndpoint", async {
-            let user = caller(&ctx, &self.verifier)?;
-            let id =
-                Uuid::parse_str(&request.endpoint_id).map_err(|_| micro(endpoint_not_found()))?;
-            self.service
-                .delete_endpoint(user, id)
-                .await
-                .map_err(micro)?;
-            Ok(pb::DeleteEndpointResponse {})
-        })
-        .await
+        finish(
+            scoped(&ctx, "/webhook.v1.WebhookService/DeleteEndpoint", async {
+                let user = caller(&ctx, &self.verifier)?;
+                let id = Uuid::parse_str(&request.endpoint_id).map_err(|_| endpoint_not_found())?;
+                self.service.delete_endpoint(user, id).await?;
+                Ok(pb::DeleteEndpointResponse { result: None })
+            })
+            .await,
+        )
     }
 
     async fn list_deliveries(
@@ -134,23 +137,22 @@ impl WebhookServiceService for WebhookServiceHandler {
         ctx: Context,
         request: pb::ListDeliveriesRequest,
     ) -> rust_micro::Result<pb::ListDeliveriesResponse> {
-        scoped(&ctx, "/webhook.v1.WebhookService/ListDeliveries", async {
-            let user = caller(&ctx, &self.verifier)?;
-            let endpoint = Uuid::parse_str(&request.endpoint_id).map_err(|_| {
-                let mut validation = Validation::new();
-                validation.add("endpoint", "must be the ID of one of your endpoints");
-                micro(validation.finish().expect("a recorded field"))
-            })?;
-            let deliveries = self
-                .service
-                .list_deliveries(user, endpoint)
-                .await
-                .map_err(micro)?;
-            Ok(pb::ListDeliveriesResponse {
-                deliveries: deliveries.into_iter().map(delivery_pb).collect(),
+        finish(
+            scoped(&ctx, "/webhook.v1.WebhookService/ListDeliveries", async {
+                let user = caller(&ctx, &self.verifier)?;
+                let endpoint = Uuid::parse_str(&request.endpoint_id).map_err(|_| {
+                    let mut validation = Validation::new();
+                    validation.add("endpoint", "must be the ID of one of your endpoints");
+                    validation.finish().expect("a recorded field")
+                })?;
+                let deliveries = self.service.list_deliveries(user, endpoint).await?;
+                Ok(pb::ListDeliveriesResponse {
+                    deliveries: deliveries.into_iter().map(delivery_pb).collect(),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 
     async fn replay_delivery(
@@ -158,16 +160,18 @@ impl WebhookServiceService for WebhookServiceHandler {
         ctx: Context,
         request: pb::ReplayDeliveryRequest,
     ) -> rust_micro::Result<pb::ReplayDeliveryResponse> {
-        scoped(&ctx, "/webhook.v1.WebhookService/ReplayDelivery", async {
-            let user = caller(&ctx, &self.verifier)?;
-            let id =
-                Uuid::parse_str(&request.delivery_id).map_err(|_| micro(delivery_not_found()))?;
-            self.service.replay(user, id).await.map_err(micro)?;
-            Ok(pb::ReplayDeliveryResponse {
-                id: id.to_string(),
-                state: "pending".to_owned(),
+        finish(
+            scoped(&ctx, "/webhook.v1.WebhookService/ReplayDelivery", async {
+                let user = caller(&ctx, &self.verifier)?;
+                let id = Uuid::parse_str(&request.delivery_id).map_err(|_| delivery_not_found())?;
+                self.service.replay(user, id).await?;
+                Ok(pb::ReplayDeliveryResponse {
+                    id: id.to_string(),
+                    state: "pending".to_owned(),
+                    result: None,
+                })
             })
-        })
-        .await
+            .await,
+        )
     }
 }

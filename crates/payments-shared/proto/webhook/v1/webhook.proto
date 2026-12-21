@@ -5,6 +5,7 @@ syntax = "proto3";
 // moved.
 package webhook.v1;
 
+import "common/v1/result.proto";
 import "google/protobuf/timestamp.proto";
 
 // WebhookService is the webhook API for the gateway. Clients outside the
@@ -48,19 +49,23 @@ message CreateEndpointRequest {
 
 message CreateEndpointResponse {
   WebhookEndpoint endpoint = 1;
+  common.v1.Result result = 100;
 }
 
 message ListEndpointsRequest {}
 
 message ListEndpointsResponse {
   repeated EndpointSummary endpoints = 1;
+  common.v1.Result result = 100;
 }
 
 message DeleteEndpointRequest {
   string endpoint_id = 1;
 }
 
-message DeleteEndpointResponse {}
+message DeleteEndpointResponse {
+  common.v1.Result result = 100;
+}
 
 // DeliverySummary is one attempt log of a delivery.
 message DeliverySummary {
@@ -82,6 +87,7 @@ message ListDeliveriesRequest {
 
 message ListDeliveriesResponse {
   repeated DeliverySummary deliveries = 1;
+  common.v1.Result result = 100;
 }
 
 message ReplayDeliveryRequest {
@@ -91,4 +97,5 @@ message ReplayDeliveryRequest {
 message ReplayDeliveryResponse {
   string id = 1;
   string state = 2;
+  common.v1.Result result = 100;
 }

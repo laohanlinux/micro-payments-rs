@@ -10,7 +10,7 @@ pub enum ErrorKind {
     Forbidden,
     Validation(BTreeMap<String, String>),
     Rule { code: String, message: String },
-    Request { status: u16, code: String },
+    Request { code: String },
     Internal,
 }
 
@@ -51,9 +51,16 @@ impl AppError {
             "invalid input: {}",
             fields.keys().cloned().collect::<Vec<_>>().join(", ")
         );
+        Self::validation_with_message(fields, message)
+    }
+
+    pub fn validation_with_message(
+        fields: BTreeMap<String, String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             kind: ErrorKind::Validation(fields),
-            message,
+            message: message.into(),
             source: None,
         }
     }
@@ -70,12 +77,9 @@ impl AppError {
         }
     }
 
-    pub fn request(status: u16, code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub fn request(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            kind: ErrorKind::Request {
-                status,
-                code: code.into(),
-            },
+            kind: ErrorKind::Request { code: code.into() },
             message: message.into(),
             source: None,
         }
@@ -128,15 +132,7 @@ impl AppError {
     }
 
     pub fn status(&self) -> u16 {
-        match &self.kind {
-            ErrorKind::NotFound => 404,
-            ErrorKind::Conflict => 409,
-            ErrorKind::Unauthenticated => 401,
-            ErrorKind::Forbidden => 403,
-            ErrorKind::Validation(_) | ErrorKind::Rule { .. } => 422,
-            ErrorKind::Request { status, .. } => *status,
-            ErrorKind::Internal => 500,
-        }
+        status_for_code(self.code()).unwrap_or(500)
     }
 
     pub fn fields(&self) -> Option<&BTreeMap<String, String>> {
@@ -161,6 +157,26 @@ impl AppError {
         rust_micro::Error::new(id, status, self.client_message().to_owned(), status_text)
     }
 
+    pub fn from_micro_error(error: rust_micro::Error) -> Self {
+        let message = error.detail;
+        match error.code {
+            400 => Self::request("bad_request", message),
+            401 => Self::request("unauthenticated", message),
+            403 => Self::request("forbidden", message),
+            404 => Self::request("not_found", message),
+            409 => Self::request("conflict", message),
+            413 => Self::request("body_too_large", message),
+            422 => Self::request("failed_precondition", message),
+            429 => Self::request("rate_limited", message),
+            502 | 503 => Self::request(
+                "upstream_unavailable",
+                "the service is unavailable, try again later",
+            ),
+            504 => Self::request("upstream_timeout", "the service took too long to answer"),
+            _ => Self::internal(std::io::Error::other(message)),
+        }
+    }
+
     fn plain(kind: ErrorKind, message: &str) -> Self {
         Self {
             kind,
@@ -168,6 +184,39 @@ impl AppError {
             source: None,
         }
     }
+}
+
+/// The one place an RPC error code gets its HTTP status.
+pub fn status_for_code(code: &str) -> Option<u16> {
+    Some(match code {
+        "bad_request" | "idempotency_key_required" => 400,
+        "unauthenticated" => 401,
+        "forbidden" => 403,
+        "not_found" => 404,
+        "conflict" | "request_in_progress" => 409,
+        "body_too_large" => 413,
+        "invalid_input"
+        | "failed_precondition"
+        | "idempotency_key_reused"
+        | "insufficient_funds"
+        | "wallet_frozen"
+        | "hold_settled"
+        | "currency_mismatch"
+        | "wallet_required"
+        | "quote_expired"
+        | "quote_used"
+        | "stale"
+        | "rejected"
+        | "permanent"
+        | "undecodable"
+        | "webhook" => 422,
+        "rate_limited" => 429,
+        "internal" => 500,
+        "upstream_unavailable" => 502,
+        "transient" | "unavailable" => 503,
+        "upstream_timeout" => 504,
+        _ => return None,
+    })
 }
 
 impl fmt::Display for AppError {

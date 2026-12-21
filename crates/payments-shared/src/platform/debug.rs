@@ -107,20 +107,19 @@ fn parse_seconds(raw: Option<&str>, default: u64) -> Result<u64, AppError> {
     let Some(raw) = raw else {
         return Ok(default);
     };
-    let value: u64 = raw.trim().parse().map_err(|_| {
-        AppError::request(400, "invalid_input", "seconds must be a positive integer")
-    })?;
+    let value: u64 = raw
+        .trim()
+        .parse()
+        .map_err(|_| AppError::request("bad_request", "seconds must be a positive integer"))?;
     if value == 0 {
         return Err(AppError::request(
-            400,
-            "invalid_input",
+            "bad_request",
             "seconds must be a positive integer",
         ));
     }
     if value > MAX_PROFILE_SECONDS {
         return Err(AppError::request(
-            400,
-            "invalid_input",
+            "bad_request",
             format!("seconds must be at most {MAX_PROFILE_SECONDS}"),
         ));
     }

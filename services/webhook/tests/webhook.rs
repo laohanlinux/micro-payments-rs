@@ -28,7 +28,7 @@ use payments_shared::{
     db::migrations,
     events::{Event, transfer as transfer_events},
     money::Currency,
-    platform::{authn::Verifier, config::Env},
+    platform::{authn::Verifier, config::Env, errors::AppError, rpc},
 };
 use rust_micro::{
     Context, broker::memory::MemoryBroker, cmd::Config as MicroConfig,
@@ -597,6 +597,10 @@ fn anonymous() -> Context {
     Context::new(rust_micro::util::unique_id(""))
 }
 
+fn check<T: rpc::HasResult>(result: rust_micro::Result<T>) -> Result<T, AppError> {
+    rpc::check(result)
+}
+
 #[tokio::test]
 async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     let Some(database) = TestSchema::new("grpc-api").await else {
@@ -613,31 +617,38 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     let user = Uuid::new_v4();
     let user_token = token(user);
 
-    let anonymous_error = webhooks
-        .create_endpoint(
-            &anonymous(),
-            &pb::CreateEndpointRequest {
-                url: "https://example.com/hook".to_owned(),
-                event_types: vec![transfer_events::COMPLETED.to_owned()],
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(anonymous_error.code, 401);
+    let anonymous_error = check(
+        webhooks
+            .create_endpoint(
+                &anonymous(),
+                &pb::CreateEndpointRequest {
+                    url: "https://example.com/hook".to_owned(),
+                    event_types: vec![transfer_events::COMPLETED.to_owned()],
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(anonymous_error.status(), 401);
+    assert_eq!(anonymous_error.code(), "unauthenticated");
 
-    let bad = webhooks
-        .create_endpoint(
-            &authorized(&user_token),
-            &pb::CreateEndpointRequest {
-                url: "ftp://example.com/hook".to_owned(),
-                event_types: vec!["unknown.event".to_owned()],
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad.code, 422);
-    assert!(bad.detail.contains("url"), "{}", bad.detail);
-    assert!(bad.detail.contains("event_types"), "{}", bad.detail);
+    let bad = check(
+        webhooks
+            .create_endpoint(
+                &authorized(&user_token),
+                &pb::CreateEndpointRequest {
+                    url: "ftp://example.com/hook".to_owned(),
+                    event_types: vec!["unknown.event".to_owned()],
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad.status(), 422);
+    assert_eq!(bad.code(), "invalid_input");
+    let fields = bad.fields().expect("validation fields");
+    assert!(fields.contains_key("url"), "{fields:?}");
+    assert!(fields.contains_key("event_types"), "{fields:?}");
 
     let created = webhooks
         .create_endpoint(
@@ -703,20 +714,25 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     assert_eq!(log.len(), 1);
     let delivery_id = log[0].id.clone();
 
-    let bad_query = webhooks
-        .list_deliveries(
-            &authorized(&user_token),
-            &pb::ListDeliveriesRequest {
-                endpoint_id: "nope".to_owned(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad_query.code, 422);
+    let bad_query = check(
+        webhooks
+            .list_deliveries(
+                &authorized(&user_token),
+                &pb::ListDeliveriesRequest {
+                    endpoint_id: "nope".to_owned(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad_query.status(), 422);
+    assert_eq!(bad_query.code(), "invalid_input");
     assert!(
-        bad_query.detail.contains("endpoint"),
+        bad_query
+            .fields()
+            .is_some_and(|fields| fields.contains_key("endpoint")),
         "{}",
-        bad_query.detail
+        bad_query.message()
     );
 
     let replayed = webhooks
@@ -732,17 +748,20 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     assert_eq!(replayed.state, "pending");
     assert!(woke.load(Ordering::SeqCst));
 
-    let other_replay = webhooks
-        .replay_delivery(
-            &authorized(&token(Uuid::new_v4())),
-            &pb::ReplayDeliveryRequest {
-                delivery_id: delivery_id.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(other_replay.code, 404);
-    assert_eq!(other_replay.detail, "webhook delivery not found");
+    let other_replay = check(
+        webhooks
+            .replay_delivery(
+                &authorized(&token(Uuid::new_v4())),
+                &pb::ReplayDeliveryRequest {
+                    delivery_id: delivery_id.clone(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(other_replay.status(), 404);
+    assert_eq!(other_replay.code(), "not_found");
+    assert_eq!(other_replay.message(), "webhook delivery not found");
 
     webhooks
         .delete_endpoint(
@@ -753,17 +772,20 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
         )
         .await
         .unwrap();
-    let deleted_again = webhooks
-        .delete_endpoint(
-            &authorized(&user_token),
-            &pb::DeleteEndpointRequest {
-                endpoint_id: endpoint_id.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(deleted_again.code, 404);
-    assert_eq!(deleted_again.detail, "webhook endpoint not found");
+    let deleted_again = check(
+        webhooks
+            .delete_endpoint(
+                &authorized(&user_token),
+                &pb::DeleteEndpointRequest {
+                    endpoint_id: endpoint_id.clone(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(deleted_again.status(), 404);
+    assert_eq!(deleted_again.code(), "not_found");
+    assert_eq!(deleted_again.message(), "webhook endpoint not found");
 
     rpc.stop().await.unwrap();
     database.cleanup().await;

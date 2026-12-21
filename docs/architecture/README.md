@@ -73,12 +73,19 @@ flowchart LR
 
 | Proto | 服务 | 主要 RPC |
 | --- | --- | --- |
+| `common/v1/result.proto` | 所有 RPC 响应 | `Result { err_code, message, fields }`，字段号 `100` |
 | `auth/v1/auth.proto` | `AuthService` | `Register`、`Login`、`Refresh`、`Logout`、`Me`、`GetUser`、`ListUsers`、`SetUserRoles`、`ListAuditLog` |
 | `wallet/v1/wallet.proto` | `WalletService` | `CreateWallet`、`GetWallet`、`GetBalance`、`Deposit`、`Transfer`、`ListEntries`、`GetStatement`、`Quote`、`Convert` |
 | `wallet/v1/wallet.proto` | `HoldService` | `Hold`、`Capture`、`Release`、`DescribeWallet` |
 | `transfer/v1/transfer.proto` | `TransferService` | `CreateTransfer`、`GetTransfer`、`ApproveTransfer`、`RejectTransfer`、`ListReviewTransfers`、`ListTransfers`、`GetReviewTransferDetail`、`ListAuditLog` |
 | `webhook/v1/webhook.proto` | `WebhookService` | `CreateEndpoint`、`ListEndpoints`、`DeleteEndpoint`、`ListDeliveries`、`ReplayDelivery` |
 | `events/v1/events.proto` | 事件消息 | `EventMetadata`、`Transfer`、`Wallet`、`Deposit`、`WalletTransfer`、`Conversion` |
+
+### RPC 错误信封
+
+跨服务 RPC 的预期 4xx 错误放在响应体的 `common.v1.Result` 中：`err_code` 是稳定字符串错误码，`message` 是面向调用方的说明，`fields` 保存逐字段校验文案。每个响应消息都用字段号 `100` 携带可选的 `result`；未设置表示成功。
+
+5xx、内部错误、传输错误和框架错误继续使用 rust-micro 的 `Micro-Error`。这样正常的业务拒绝不会把节点标记为不健康，也避免前门通过匹配错误文案猜测业务码。`payments_shared::platform::rpc` 提供共享的 `HasResult`、服务端 `finish` 和客户端 `check`；`platform::errors::status_for_code` 是 `err_code` 到 HTTP 状态码的唯一注册表。详细决策见 [`docs/adr/0001-rpc-result-envelope.md`](../adr/0001-rpc-result-envelope.md)。
 
 ### mTLS 与授权矩阵
 
@@ -102,7 +109,7 @@ flowchart LR
 
 - 路由：`/v1/auth/*`、`/v1/wallets/*`、`/v1/transfers/*`、`/v1/webhooks/*`、`/v1/fx/*`。
 - 状态码、`Location`、`Cache-Control: no-store`、`WWW-Authenticate`、CSV 响应头与 `Idempotent-Replayed` 等 HTTP 细节由 gateway 保持。
-- gRPC 错误通过 `gateway::errors::from_rpc` 映射为公开 HTTP 状态码与错误码；具体业务错误详情来自服务返回值。
+- gRPC 响应中的 `Result` 和 `Micro-Error` 由共享 `platform::rpc::check` 转成 `AppError`，gateway 再按统一注册表映射为公开 HTTP 状态码与错误码；不再匹配错误文案。
 - 请求上下文（`x-request-id`、`traceparent`、调用方身份）通过 gRPC context/metadata 透传到下游。
 
 业务场景的详细 Mermaid 时序图见 [`sequences.md`](sequences.md)。

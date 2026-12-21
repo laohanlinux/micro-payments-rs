@@ -130,7 +130,6 @@ fn build(status: StatusCode, body: Vec<u8>) -> Response {
 pub fn decode_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
     if body.len() > MAX_BODY_BYTES {
         return Err(AppError::request(
-            413,
             "body_too_large",
             format!("body must be at most {MAX_BODY_BYTES} bytes"),
         ));
@@ -214,7 +213,7 @@ fn byte_offset(body: &[u8], line: usize, column: usize) -> usize {
 }
 
 fn bad_request(message: &str) -> AppError {
-    AppError::request(400, "bad_request", message)
+    AppError::request("bad_request", message)
 }
 
 /// A whole-number query parameter, or a validation error naming it.

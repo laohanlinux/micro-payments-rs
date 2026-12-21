@@ -11,8 +11,9 @@ use std::{
 use payments_shared::platform::{
     AppError, Env, MAX_ATTEMPTS, Retryable,
     config::{InvalidValue, parse_bool, parse_duration},
-    connect, retry,
+    connect, retry, rpc,
 };
+use payments_shared::proto::generated::auth::v1::MeResponse;
 
 #[test]
 fn env_collects_every_problem() {
@@ -245,7 +246,7 @@ fn app_errors_map_status_codes_messages_and_micro_envelopes() {
     assert_eq!(rule.status(), 422);
     assert_eq!(rule.code(), "insufficient_funds");
 
-    let request = AppError::request(429, "rate_limited", "slow down").detail("retry in 1s");
+    let request = AppError::request("rate_limited", "slow down").detail("retry in 1s");
     assert_eq!(request.status(), 429);
     assert_eq!(request.code(), "rate_limited");
     assert_eq!(request.message(), "slow down: retry in 1s");
@@ -260,6 +261,84 @@ fn app_errors_map_status_codes_messages_and_micro_envelopes() {
     assert_eq!(micro.code, 500);
     assert_eq!(micro.detail, "internal server error");
     assert_eq!(micro.status, "Internal Server Error");
+}
+
+#[test]
+fn rpc_results_round_trip_and_keep_fields() {
+    let mut fields = BTreeMap::new();
+    fields.insert("amount".to_owned(), "must be positive".to_owned());
+    let response = rpc::finish::<MeResponse>(Err(AppError::validation(fields)), "auth")
+        .expect("expected errors travel in the response");
+    let error = rpc::check(Ok::<_, rust_micro::Error>(response)).unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert_eq!(error.code(), "invalid_input");
+    assert_eq!(error.fields().unwrap()["amount"], "must be positive");
+
+    let internal = rpc::finish::<MeResponse>(
+        Err(AppError::internal(std::io::Error::other("secret"))),
+        "auth",
+    )
+    .unwrap_err();
+    assert_eq!(internal.code, 500);
+    assert_eq!(internal.detail, "internal server error");
+}
+
+#[test]
+fn rpc_result_rejects_unknown_and_server_codes() {
+    for code in ["", "unknown", "internal", "upstream_timeout"] {
+        let response = MeResponse {
+            user: None,
+            result: Some(rpc::RpcResult {
+                err_code: code.to_owned(),
+                message: "bad".to_owned(),
+                fields: Default::default(),
+            }),
+        };
+        let error = rpc::check(Ok::<_, rust_micro::Error>(response)).unwrap_err();
+        assert_eq!(error.status(), 500, "{code:?}");
+        assert_eq!(error.code(), "internal", "{code:?}");
+    }
+}
+
+#[test]
+fn every_registered_rpc_code_has_one_status() {
+    let cases = [
+        ("bad_request", 400),
+        ("idempotency_key_required", 400),
+        ("unauthenticated", 401),
+        ("forbidden", 403),
+        ("not_found", 404),
+        ("conflict", 409),
+        ("request_in_progress", 409),
+        ("body_too_large", 413),
+        ("invalid_input", 422),
+        ("failed_precondition", 422),
+        ("idempotency_key_reused", 422),
+        ("insufficient_funds", 422),
+        ("wallet_frozen", 422),
+        ("hold_settled", 422),
+        ("currency_mismatch", 422),
+        ("wallet_required", 422),
+        ("quote_expired", 422),
+        ("quote_used", 422),
+        ("stale", 422),
+        ("rejected", 422),
+        ("permanent", 422),
+        ("undecodable", 422),
+        ("webhook", 422),
+        ("rate_limited", 429),
+        ("upstream_unavailable", 502),
+        ("transient", 503),
+        ("unavailable", 503),
+        ("upstream_timeout", 504),
+    ];
+    for (code, status) in cases {
+        assert_eq!(
+            payments_shared::platform::errors::status_for_code(code),
+            Some(status),
+            "{code}"
+        );
+    }
 }
 
 #[tokio::test]

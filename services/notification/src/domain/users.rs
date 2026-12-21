@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use payments_shared::{
-    platform::{errors::AppError, micro},
+    platform::{errors::AppError, micro, rpc},
     proto::generated::{auth::v1 as pb, services::AuthServiceClient},
 };
 
@@ -31,17 +31,21 @@ impl AuthRpcUsers {
 #[rust_micro::async_trait]
 impl Users for AuthRpcUsers {
     async fn email(&self, id: Uuid) -> Result<String, AppError> {
-        let response = self
-            .client
-            .get_user(
-                &micro::call_context(),
-                &pb::GetUserRequest { id: id.to_string() },
-            )
-            .await
-            .map_err(|error| match error.code {
-                404 => permanent(format!("user {id} not found")),
-                _ => transient(format!("auth: {}", error.detail)),
-            })?;
+        let response = rpc::check(
+            self.client
+                .get_user(
+                    &micro::call_context(),
+                    &pb::GetUserRequest { id: id.to_string() },
+                )
+                .await,
+        )
+        .map_err(|error| {
+            if error.status() == 404 {
+                permanent(format!("user {id} not found"))
+            } else {
+                transient(format!("auth: {}", error.message()))
+            }
+        })?;
         response
             .user
             .map(|user| user.email)

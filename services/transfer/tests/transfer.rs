@@ -19,7 +19,7 @@ use chrono::Utc;
 use payments_shared::{
     db::migrations,
     money::provider::Static,
-    platform::{authn::Verifier, config::Env, errors::AppError, idempotency::REPLAYED_HEADER},
+    platform::{authn::Verifier, config::Env, errors::AppError, idempotency::REPLAYED_HEADER, rpc},
 };
 use rust_micro::{
     Context, broker::memory::MemoryBroker, cmd::Config as MicroConfig,
@@ -588,7 +588,7 @@ async fn saga_completes_rejects_and_recovers() {
         return;
     };
     let rejected = |reason: &str| rejection(reason);
-    let down = || AppError::request(503, "unavailable", "wallet unavailable");
+    let down = || AppError::request("unavailable", "wallet unavailable");
 
     let cases: Vec<SagaCase> = vec![
         (
@@ -905,6 +905,10 @@ fn anonymous() -> Context {
     Context::new(rust_micro::util::unique_id(""))
 }
 
+fn check<T: rpc::HasResult>(result: rust_micro::Result<T>) -> Result<T, AppError> {
+    rpc::check(result)
+}
+
 fn create_request(
     from: Uuid,
     to: Uuid,
@@ -935,24 +939,30 @@ async fn grpc_create_validates_fields_and_requires_auth_and_key() {
     let from = Uuid::new_v4();
     let to = Uuid::new_v4();
 
-    let anonymous_error = transfers
-        .create_transfer(&anonymous(), &create_request(from, to, 1500, "USD", "key"))
-        .await
-        .unwrap_err();
-    assert_eq!(anonymous_error.code, 401);
+    let anonymous_error = check(
+        transfers
+            .create_transfer(&anonymous(), &create_request(from, to, 1500, "USD", "key"))
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(anonymous_error.status(), 401);
+    assert_eq!(anonymous_error.code(), "unauthenticated");
 
-    let no_key = transfers
-        .create_transfer(
-            &authorized(&token),
-            &create_request(from, to, 1500, "USD", ""),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(no_key.code, 400);
+    let no_key = check(
+        transfers
+            .create_transfer(
+                &authorized(&token),
+                &create_request(from, to, 1500, "USD", ""),
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(no_key.status(), 400);
+    assert_eq!(no_key.code(), "idempotency_key_required");
     assert!(
-        no_key.detail.contains("Idempotency-Key"),
+        no_key.message().contains("Idempotency-Key"),
         "{}",
-        no_key.detail
+        no_key.message()
     );
 
     let base = || create_request(from, to, 1500, "USD", &Uuid::new_v4().to_string());
@@ -1006,21 +1016,25 @@ async fn grpc_create_validates_fields_and_requires_auth_and_key() {
         ),
     ];
     for (name, request, field) in cases {
-        match transfers
-            .create_transfer(&authorized(&token), &request)
-            .await
-        {
+        match check(
+            transfers
+                .create_transfer(&authorized(&token), &request)
+                .await,
+        ) {
             Ok(response) => {
                 assert_eq!(field, "", "{name}: unexpected success");
                 assert_eq!(response.transfer.unwrap().state, "pending");
             }
             Err(error) => {
                 assert!(!field.is_empty(), "{name}: expected success: {error:?}");
-                assert_eq!(error.code, 422, "{name}: {error:?}");
+                assert_eq!(error.status(), 422, "{name}: {error:?}");
+                assert_eq!(error.code(), "invalid_input", "{name}: {error:?}");
                 assert!(
-                    error.detail.contains(field),
+                    error
+                        .fields()
+                        .is_some_and(|fields| fields.contains_key(field)),
                     "{name}: {} misses {field}",
-                    error.detail
+                    error.message()
                 );
             }
         }
@@ -1069,18 +1083,21 @@ async fn grpc_create_is_idempotent_and_owner_scoped() {
         Some("true")
     );
 
-    let reused = transfers
-        .create_transfer(
-            &authorized(&user_token),
-            &create_request(from, to, 2500, "USD", "transfer-1"),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(reused.code, 422);
+    let reused = check(
+        transfers
+            .create_transfer(
+                &authorized(&user_token),
+                &create_request(from, to, 2500, "USD", "transfer-1"),
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(reused.status(), 422);
+    assert_eq!(reused.code(), "idempotency_key_reused");
     assert!(
-        reused.detail.contains("Idempotency-Key"),
+        reused.message().contains("Idempotency-Key"),
         "{}",
-        reused.detail
+        reused.message()
     );
 
     let owner_get = transfers
@@ -1094,29 +1111,35 @@ async fn grpc_create_is_idempotent_and_owner_scoped() {
         .unwrap();
     assert_eq!(owner_get.transfer.unwrap().id, created.id);
 
-    let other_get = transfers
-        .get_transfer(
-            &authorized(&token(other, &[])),
-            &pb::GetTransferRequest {
-                transfer_id: created.id.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(other_get.code, 404);
-    assert_eq!(other_get.detail, "transfer not found");
+    let other_get = check(
+        transfers
+            .get_transfer(
+                &authorized(&token(other, &[])),
+                &pb::GetTransferRequest {
+                    transfer_id: created.id.clone(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(other_get.status(), 404);
+    assert_eq!(other_get.code(), "not_found");
+    assert_eq!(other_get.message(), "transfer not found");
 
-    let invalid_get = transfers
-        .get_transfer(
-            &authorized(&user_token),
-            &pb::GetTransferRequest {
-                transfer_id: "nope".to_owned(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(invalid_get.code, 404);
-    assert_eq!(invalid_get.detail, "transfer not found");
+    let invalid_get = check(
+        transfers
+            .get_transfer(
+                &authorized(&user_token),
+                &pb::GetTransferRequest {
+                    transfer_id: "nope".to_owned(),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(invalid_get.status(), 404);
+    assert_eq!(invalid_get.code(), "not_found");
+    assert_eq!(invalid_get.message(), "transfer not found");
 
     rpc.stop().await.unwrap();
     database.cleanup().await;
@@ -1215,15 +1238,20 @@ async fn grpc_create_preflights_wallets() {
             .with_wallet(Arc::new(FakeWalletInfo { wallets }));
         let (rpc, transfers) = start(service).await;
         let request = create_request(from, to, 100, "USD", &Uuid::new_v4().to_string());
-        let error = transfers
-            .create_transfer(&authorized(&token(user, &[])), &request)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, 422, "{name}: {error:?}");
+        let error = check(
+            transfers
+                .create_transfer(&authorized(&token(user, &[])), &request)
+                .await,
+        )
+        .unwrap_err();
+        assert_eq!(error.status(), 422, "{name}: {error:?}");
+        assert_eq!(error.code(), "invalid_input", "{name}: {error:?}");
         assert!(
-            error.detail.contains(field),
+            error
+                .fields()
+                .is_some_and(|fields| fields.contains_key(field)),
             "{name}: {} misses {field}",
-            error.detail
+            error.message()
         );
         rpc.stop().await.unwrap();
     }
@@ -1270,30 +1298,38 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
         note: "called Alice".to_owned(),
     };
 
-    let forbidden = transfers
-        .approve_transfer(&authorized(&token(Uuid::new_v4(), &[])), &request)
-        .await
-        .unwrap_err();
-    assert_eq!(forbidden.code, 403);
+    let forbidden = check(
+        transfers
+            .approve_transfer(&authorized(&token(Uuid::new_v4(), &[])), &request)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(forbidden.status(), 403);
+    assert_eq!(forbidden.code(), "forbidden");
     assert!(
-        forbidden.detail.contains("only a reviewer may do this"),
+        forbidden.message().contains("only a reviewer may do this"),
         "{}",
-        forbidden.detail
+        forbidden.message()
     );
 
     let empty_note = pb::ApproveTransferRequest {
         note: String::new(),
         ..request.clone()
     };
-    let empty_error = transfers
-        .approve_transfer(&authorized(&reviewer_token), &empty_note)
-        .await
-        .unwrap_err();
-    assert_eq!(empty_error.code, 422);
+    let empty_error = check(
+        transfers
+            .approve_transfer(&authorized(&reviewer_token), &empty_note)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(empty_error.status(), 422);
+    assert_eq!(empty_error.code(), "invalid_input");
     assert!(
-        empty_error.detail.contains("note"),
+        empty_error
+            .fields()
+            .is_some_and(|fields| fields.contains_key("note")),
         "{}",
-        empty_error.detail
+        empty_error.message()
     );
 
     let approved = transfers
@@ -1315,11 +1351,14 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
     let detail_request = pb::GetReviewTransferDetailRequest {
         transfer_id: created.id.to_string(),
     };
-    let detail_denied = transfers
-        .get_review_transfer_detail(&authorized(&token(Uuid::new_v4(), &[])), &detail_request)
-        .await
-        .unwrap_err();
-    assert_eq!(detail_denied.code, 403);
+    let detail_denied = check(
+        transfers
+            .get_review_transfer_detail(&authorized(&token(Uuid::new_v4(), &[])), &detail_request)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(detail_denied.status(), 403);
+    assert_eq!(detail_denied.code(), "forbidden");
     let detail = transfers
         .get_review_transfer_detail(&authorized(&reviewer_token), &detail_request)
         .await
@@ -1346,11 +1385,14 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
         query: "APPROVE".to_owned(),
         ..Default::default()
     };
-    let audit_denied = transfers
-        .list_audit_log(&authorized(&reviewer_token), &audit_request)
-        .await
-        .unwrap_err();
-    assert_eq!(audit_denied.code, 403);
+    let audit_denied = check(
+        transfers
+            .list_audit_log(&authorized(&reviewer_token), &audit_request)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(audit_denied.status(), 403);
+    assert_eq!(audit_denied.code(), "forbidden");
     let audit_page = transfers
         .list_audit_log(
             &authorized(&token(Uuid::new_v4(), &["admin"])),
@@ -1407,25 +1449,34 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
         .await
         .unwrap();
     assert_eq!(in_range.entries.len(), 1);
-    let bad_range = transfers
-        .list_audit_log(
-            &admin_ctx,
-            &pb::ListAuditLogRequest {
-                from: Some(prost_types::Timestamp {
-                    seconds: now + 60,
-                    nanos: 0,
-                }),
-                to: Some(prost_types::Timestamp {
-                    seconds: now - 60,
-                    nanos: 0,
-                }),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad_range.code, 422);
-    assert!(bad_range.detail.contains("to"), "{}", bad_range.detail);
+    let bad_range = check(
+        transfers
+            .list_audit_log(
+                &admin_ctx,
+                &pb::ListAuditLogRequest {
+                    from: Some(prost_types::Timestamp {
+                        seconds: now + 60,
+                        nanos: 0,
+                    }),
+                    to: Some(prost_types::Timestamp {
+                        seconds: now - 60,
+                        nanos: 0,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad_range.status(), 422);
+    assert_eq!(bad_range.code(), "invalid_input");
+    assert!(
+        bad_range
+            .fields()
+            .is_some_and(|fields| fields.contains_key("to")),
+        "{}",
+        bad_range.message()
+    );
 
     rpc.stop().await.unwrap();
     database.cleanup().await;
@@ -1434,20 +1485,33 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
 #[test]
 fn wallet_errors_map_to_rejection_reasons() {
     let cases = [
-        (404, "wallet not found", "wallet_not_found"),
-        (422, "wallet 1: insufficient funds", "insufficient_funds"),
-        (422, "wallet 1: wallet is frozen", "wallet_frozen"),
-        (422, "invalid input: wallet_id", "invalid_request"),
         (
-            409,
-            "conflict: hold 1 has different terms",
+            AppError::not_found_message("wallet not found"),
+            "wallet_not_found",
+        ),
+        (
+            AppError::rule("insufficient_funds", "insufficient funds"),
+            "insufficient_funds",
+        ),
+        (
+            AppError::rule("wallet_frozen", "wallet is frozen"),
+            "wallet_frozen",
+        ),
+        (
+            AppError::validation(BTreeMap::from([(
+                "wallet_id".to_owned(),
+                "must be a UUID".to_owned(),
+            )])),
+            "invalid_request",
+        ),
+        (
+            AppError::conflict().detail("hold 1 has different terms"),
             "failed_precondition",
         ),
     ];
-    for (code, detail, reason) in cases {
-        let error = rust_micro::Error::with_code("wallet", code, detail);
+    for (error, reason) in cases {
         let mapped = transfer::domain::wallet::classify_wallet_error(error);
-        assert_eq!(rejection_reason(&mapped), Some(reason), "{code} {detail}");
+        assert_eq!(rejection_reason(&mapped), Some(reason));
     }
 }
 
@@ -1876,11 +1940,14 @@ async fn grpc_list_review_requires_reviewer_and_maps_queue() {
         limit: 0,
     };
 
-    let denied = client
-        .list_review_transfers(&authorized(&token(Uuid::new_v4(), &[])), &request)
-        .await
-        .unwrap_err();
-    assert_eq!(denied.code, 403);
+    let denied = check(
+        client
+            .list_review_transfers(&authorized(&token(Uuid::new_v4(), &[])), &request)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(denied.status(), 403);
+    assert_eq!(denied.code(), "forbidden");
 
     let page = client
         .list_review_transfers(&authorized(&token(Uuid::new_v4(), &["reviewer"])), &request)
@@ -1967,11 +2034,14 @@ async fn grpc_list_transfers_filters_history_and_pages() {
         user_id: String::new(),
     };
 
-    let denied = client
-        .list_transfers(&authorized(&admin_token), &request)
-        .await
-        .unwrap_err();
-    assert_eq!(denied.code, 403);
+    let denied = check(
+        client
+            .list_transfers(&authorized(&admin_token), &request)
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(denied.status(), 403);
+    assert_eq!(denied.code(), "forbidden");
 
     let all = client
         .list_transfers(&authorized(&reviewer_token), &request)
@@ -2062,30 +2132,48 @@ async fn grpc_list_transfers_filters_history_and_pages() {
         created[1].id.to_string()
     );
 
-    let bad_state = client
-        .list_transfers(
-            &authorized(&reviewer_token),
-            &pb::ListTransfersRequest {
-                state: "unknown".to_owned(),
-                ..request.clone()
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad_state.code, 422);
-    assert!(bad_state.detail.contains("state"), "{}", bad_state.detail);
-    let bad_user = client
-        .list_transfers(
-            &authorized(&reviewer_token),
-            &pb::ListTransfersRequest {
-                user_id: "nope".to_owned(),
-                ..request
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(bad_user.code, 422);
-    assert!(bad_user.detail.contains("user_id"), "{}", bad_user.detail);
+    let bad_state = check(
+        client
+            .list_transfers(
+                &authorized(&reviewer_token),
+                &pb::ListTransfersRequest {
+                    state: "unknown".to_owned(),
+                    ..request.clone()
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad_state.status(), 422);
+    assert_eq!(bad_state.code(), "invalid_input");
+    assert!(
+        bad_state
+            .fields()
+            .is_some_and(|fields| fields.contains_key("state")),
+        "{}",
+        bad_state.message()
+    );
+    let bad_user = check(
+        client
+            .list_transfers(
+                &authorized(&reviewer_token),
+                &pb::ListTransfersRequest {
+                    user_id: "nope".to_owned(),
+                    ..request
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(bad_user.status(), 422);
+    assert_eq!(bad_user.code(), "invalid_input");
+    assert!(
+        bad_user
+            .fields()
+            .is_some_and(|fields| fields.contains_key("user_id")),
+        "{}",
+        bad_user.message()
+    );
 
     rpc.stop().await.unwrap();
     database.cleanup().await;

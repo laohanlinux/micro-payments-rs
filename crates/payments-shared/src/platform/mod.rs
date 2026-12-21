@@ -16,6 +16,7 @@ pub mod postgres;
 pub mod profiling;
 pub mod redis;
 pub mod request_context;
+pub mod rpc;
 pub mod runtime;
 pub mod telemetry;
 

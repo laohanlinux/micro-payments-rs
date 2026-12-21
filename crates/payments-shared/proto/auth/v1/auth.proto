@@ -4,6 +4,7 @@ syntax = "proto3";
 // package, auth.v2, served next to this one until every client has moved.
 package auth.v1;
 
+import "common/v1/result.proto";
 import "google/protobuf/timestamp.proto";
 
 // AuthService is the auth API for our other services. Clients outside the closed
@@ -50,6 +51,7 @@ message RegisterRequest {
 
 message RegisterResponse {
   User user = 1;
+  common.v1.Result result = 100;
 }
 
 message LoginRequest {
@@ -59,6 +61,7 @@ message LoginRequest {
 
 message LoginResponse {
   Tokens tokens = 1;
+  common.v1.Result result = 100;
 }
 
 message RefreshRequest {
@@ -67,18 +70,22 @@ message RefreshRequest {
 
 message RefreshResponse {
   Tokens tokens = 1;
+  common.v1.Result result = 100;
 }
 
 message LogoutRequest {
   string refresh_token = 1;
 }
 
-message LogoutResponse {}
+message LogoutResponse {
+  common.v1.Result result = 100;
+}
 
 message MeRequest {}
 
 message MeResponse {
   User user = 1;
+  common.v1.Result result = 100;
 }
 
 message GetUserRequest {
@@ -87,6 +94,7 @@ message GetUserRequest {
 
 message GetUserResponse {
   User user = 1;
+  common.v1.Result result = 100;
 }
 
 // AdminUser is a user with the roles they hold, for the admin API.
@@ -112,6 +120,7 @@ message ListUsersResponse {
   repeated AdminUser users = 1;
   // Empty when there are no more users.
   string next_cursor = 2;
+  common.v1.Result result = 100;
 }
 
 message SetUserRolesRequest {
@@ -121,6 +130,7 @@ message SetUserRolesRequest {
 
 message SetUserRolesResponse {
   AdminUser user = 1;
+  common.v1.Result result = 100;
 }
 
 // AuditLogEntry is one sensitive action recorded by auth.
@@ -156,4 +166,5 @@ message ListAuditLogResponse {
   repeated AuditLogEntry entries = 1;
   // Empty when there are no more entries.
   string next_cursor = 2;
+  common.v1.Result result = 100;
 }

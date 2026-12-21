@@ -85,14 +85,12 @@ impl FanOut {
         };
         let consumer = stream.create_consumer(config).await.map_err(|error| {
             AppError::request(
-                503,
                 "transient",
                 format!("consumer on {}: {error}", transfer_events::STREAM),
             )
         })?;
         let mut messages = Box::pin(consumer.messages().await.map_err(|error| {
             AppError::request(
-                503,
                 "transient",
                 format!("consume {}: {error}", transfer_events::STREAM),
             )
@@ -154,7 +152,7 @@ impl FanOut {
     async fn handle_inner(&self, message: &async_nats::jetstream::Message) {
         let result = tokio::time::timeout(Duration::from_secs(15), self.fan_out(&message.payload))
             .await
-            .unwrap_or_else(|_| Err(AppError::request(503, "transient", "fan out timed out")));
+            .unwrap_or_else(|_| Err(AppError::request("transient", "fan out timed out")));
         match result {
             Ok(count) => {
                 if count > 0 {

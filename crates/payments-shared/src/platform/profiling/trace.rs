@@ -30,7 +30,6 @@ const RIGHT_ALIGNED: [bool; 12] = [
 pub async fn task_trace(seconds: u64) -> Result<String, AppError> {
     let addr = tokio_console_addr().ok_or_else(|| {
         AppError::request(
-            503,
             "unavailable",
             "tokio-console is disabled; unset TOKIO_CONSOLE_ENABLE=0 and restart the service",
         )

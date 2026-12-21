@@ -26,7 +26,7 @@ pub fn permanent(error: impl std::fmt::Display) -> AppError {
 
 /// A failure that might work on the next try.
 pub fn transient(error: impl std::fmt::Display) -> AppError {
-    AppError::request(503, "transient", error.to_string())
+    AppError::request("transient", error.to_string())
 }
 
 pub fn is_permanent(error: &AppError) -> bool {
