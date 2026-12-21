@@ -5,7 +5,9 @@ package common.v1;
 // Result is set only when an RPC returns an expected caller or domain error.
 // An unset result means the response succeeded.
 message Result {
-  string err_code = 1;
+  // Built-in business error code; the HTTP status is err_code / 100.
+  int32 err_code = 1;
+  // Human-readable error detail.
   string message = 2;
   map<string, string> fields = 3;
 }

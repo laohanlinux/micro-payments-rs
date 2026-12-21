@@ -31,7 +31,14 @@ use http_body_util::BodyExt;
 use notification::{AuthRpcUsers, Users as _, is_permanent};
 use payments_shared::{
     db::migrations,
-    platform::{authn::Verifier, config::Env, errors::AppError, micro, postgres::connect, rpc},
+    platform::{
+        authn::Verifier,
+        config::Env,
+        errors::{AppError, ErrorCode},
+        micro,
+        postgres::connect,
+        rpc,
+    },
 };
 use rust_micro::{
     broker::memory::MemoryBroker, cmd::Config as MicroConfig, registry::memory::MemoryRegistry,
@@ -292,7 +299,7 @@ async fn register_validates_the_email_and_password_length() {
         .await
         .unwrap_err();
     assert_eq!(error.status(), 422);
-    assert_eq!(error.code(), "invalid_input");
+    assert_eq!(error.code(), ErrorCode::InvalidInput.code());
     assert_eq!(
         error.fields().unwrap()["email"],
         "must be an email address, like alice@example.com"
@@ -329,7 +336,7 @@ async fn register_keeps_emails_unique_without_regard_to_case() {
         .await
         .unwrap_err();
     assert_eq!(error.status(), 409);
-    assert_eq!(error.code(), "conflict");
+    assert_eq!(error.code(), ErrorCode::Conflict.code());
     assert_eq!(error.message(), "conflict: email already registered");
 
     database.cleanup().await;
@@ -1147,7 +1154,7 @@ async fn admin_rpcs_require_current_admin_role() {
     )
     .unwrap_err();
     assert_eq!(denied.status(), 403);
-    assert_eq!(denied.code(), "forbidden");
+    assert_eq!(denied.code(), ErrorCode::Forbidden.code());
 
     let found = client
         .list_users(&bearer_ctx(&admin_tokens.access), &list())
@@ -1168,7 +1175,7 @@ async fn admin_rpcs_require_current_admin_role() {
     )
     .unwrap_err();
     assert_eq!(self_change.status(), 403);
-    assert_eq!(self_change.code(), "forbidden");
+    assert_eq!(self_change.code(), ErrorCode::Forbidden.code());
 
     let updated = client
         .set_user_roles(
@@ -1206,7 +1213,7 @@ async fn admin_rpcs_require_current_admin_role() {
     )
     .unwrap_err();
     assert_eq!(bad_role.status(), 422);
-    assert_eq!(bad_role.code(), "invalid_input");
+    assert_eq!(bad_role.code(), ErrorCode::InvalidInput.code());
     assert!(
         bad_role
             .fields()
@@ -1225,7 +1232,7 @@ async fn admin_rpcs_require_current_admin_role() {
     )
     .unwrap_err();
     assert_eq!(audit_denied.status(), 403);
-    assert_eq!(audit_denied.code(), "forbidden");
+    assert_eq!(audit_denied.code(), ErrorCode::Forbidden.code());
     let audit = client
         .list_audit_log(&bearer_ctx(&admin_tokens.access), &audit_req)
         .await
@@ -1269,7 +1276,7 @@ async fn admin_rpcs_require_current_admin_role() {
     )
     .unwrap_err();
     assert_eq!(revoked.status(), 403);
-    assert_eq!(revoked.code(), "forbidden");
+    assert_eq!(revoked.code(), ErrorCode::Forbidden.code());
     let revoked_audit = check(
         client
             .list_audit_log(&bearer_ctx(&admin_tokens.access), &audit_req)
@@ -1277,7 +1284,7 @@ async fn admin_rpcs_require_current_admin_role() {
     )
     .unwrap_err();
     assert_eq!(revoked_audit.status(), 403);
-    assert_eq!(revoked_audit.code(), "forbidden");
+    assert_eq!(revoked_audit.code(), ErrorCode::Forbidden.code());
 
     rpc.stop().await.unwrap();
     database.cleanup().await;

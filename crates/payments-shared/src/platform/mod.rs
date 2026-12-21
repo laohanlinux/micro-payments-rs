@@ -21,5 +21,5 @@ pub mod runtime;
 pub mod telemetry;
 
 pub use config::{ConfigError, Env, InvalidValue, parse_bool, parse_duration};
-pub use errors::{AppError, ErrorKind, Validation};
+pub use errors::{AppError, ErrorCode, Validation};
 pub use postgres::{MAX_ATTEMPTS, Retryable, connect, retry};

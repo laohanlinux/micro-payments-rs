@@ -22,7 +22,7 @@
 网关错误信封统一为：
 
 ```json
-{"error": {"code": "insufficient_funds", "message": "...", "request_id": "...", "fields": {"amount": "..."}}}
+{"error": {"code": 42203, "message": "insufficient funds", "request_id": "...", "fields": {"amount": "..."}}}
 ```
 
 `ApiException` 在边界解析该信封并把常见业务码映射成中文可操作提示（余额不足、冻结、币种不一致、报价过期、幂等键复用、限流等）。

@@ -24,7 +24,12 @@ use chrono::Utc;
 use gateway::{self, GatewayConfig, Limiter, ratelimit};
 use http_body_util::BodyExt;
 use payments_shared::{
-    platform::{authn::Verifier, config::Env, errors::AppError, rpc},
+    platform::{
+        authn::Verifier,
+        config::Env,
+        errors::{AppError, ErrorCode},
+        rpc,
+    },
     proto::generated::{
         auth::v1 as pb,
         services::{
@@ -97,21 +102,21 @@ fn config_reports_every_invalid_value() {
 
 #[test]
 fn service_errors_map_to_http_contracts() {
-    let response = |err_code: &str, message: &str| wallet_pb::CreateWalletResponse {
+    let response = |code: ErrorCode, message: &str| wallet_pb::CreateWalletResponse {
         wallet: None,
         result: Some(payments_shared::platform::rpc::RpcResult {
-            err_code: err_code.to_owned(),
+            err_code: code.code(),
             message: message.to_owned(),
             fields: Default::default(),
         }),
     };
     let mapped = rpc::check(Ok::<_, rust_micro::Error>(response(
-        "insufficient_funds",
+        ErrorCode::InsufficientFunds,
         "wallet 1: insufficient funds",
     )))
     .unwrap_err();
     assert_eq!(mapped.status(), 422);
-    assert_eq!(mapped.code(), "insufficient_funds");
+    assert_eq!(mapped.code(), ErrorCode::InsufficientFunds.code());
 
     let mut fields = BTreeMap::new();
     fields.insert("currency".to_owned(), "must be a currency code".to_owned());
@@ -119,7 +124,7 @@ fn service_errors_map_to_http_contracts() {
         wallet_pb::CreateWalletResponse {
             wallet: None,
             result: Some(payments_shared::platform::rpc::RpcResult {
-                err_code: "invalid_input".to_owned(),
+                err_code: ErrorCode::InvalidInput.code(),
                 message: "invalid input: currency".to_owned(),
                 fields: fields.into_iter().collect(),
             }),
@@ -137,7 +142,7 @@ fn service_errors_map_to_http_contracts() {
     )))
     .unwrap_err();
     assert_eq!(mapped.status(), 502);
-    assert_eq!(mapped.code(), "upstream_unavailable");
+    assert_eq!(mapped.code(), ErrorCode::UpstreamUnavailable.code());
 }
 
 // ---------- CORS and headers ----------
@@ -351,7 +356,7 @@ async fn private_routes_require_auth_and_limit_bodies() {
     assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
         read_body(oversized).await["error"]["code"],
-        "body_too_large"
+        ErrorCode::BodyTooLarge.code()
     );
 }
 
@@ -541,7 +546,10 @@ async fn gateway_auth_routes_translate_rust_micro_grpc() {
         .await
         .unwrap();
     assert_eq!(taken.status(), StatusCode::CONFLICT);
-    assert_eq!(read_body(taken).await["error"]["code"], "conflict");
+    assert_eq!(
+        read_body(taken).await["error"]["code"],
+        ErrorCode::Conflict.code()
+    );
 
     let login = gateway
         .clone()
@@ -581,7 +589,7 @@ async fn gateway_auth_routes_translate_rust_micro_grpc() {
         .unwrap();
     assert_eq!(bad_login.status(), StatusCode::UNAUTHORIZED);
     let body = read_body(bad_login).await;
-    assert_eq!(body["error"]["code"], "unauthenticated");
+    assert_eq!(body["error"]["code"], ErrorCode::Unauthenticated.code());
 
     let refreshed = gateway
         .clone()
@@ -1281,7 +1289,7 @@ async fn gateway_transfer_routes_translate_rust_micro_grpc() {
     assert_eq!(missing_key.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         read_body(missing_key).await["error"]["code"],
-        "idempotency_key_required"
+        ErrorCode::IdempotencyKeyRequired.code()
     );
 
     let invalid = gateway
@@ -1341,7 +1349,10 @@ async fn gateway_transfer_routes_translate_rust_micro_grpc() {
         .await
         .unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    assert_eq!(read_body(missing).await["error"]["code"], "not_found");
+    assert_eq!(
+        read_body(missing).await["error"]["code"],
+        ErrorCode::NotFound.code()
+    );
 
     rpc.stop().await.unwrap();
 }

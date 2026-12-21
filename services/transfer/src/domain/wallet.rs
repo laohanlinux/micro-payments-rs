@@ -4,7 +4,10 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use payments_shared::{
-    platform::{errors::AppError, request_context, rpc},
+    platform::{
+        errors::{AppError, ErrorCode},
+        request_context, rpc,
+    },
     proto::generated::{services::HoldServiceClient, wallet::v1 as pb},
 };
 
@@ -64,10 +67,13 @@ pub fn classify_wallet_error(error: AppError) -> AppError {
     match error.status() {
         404 => rejection("wallet_not_found"),
         409 => rejection("failed_precondition"),
-        422 => match error.code() {
-            "invalid_input" => rejection("invalid_request"),
-            code @ ("insufficient_funds" | "wallet_frozen" | "hold_settled"
-            | "currency_mismatch" | "wallet_required") => rejection(code),
+        422 => match error.error_code() {
+            ErrorCode::InvalidInput => rejection("invalid_request"),
+            ErrorCode::InsufficientFunds => rejection("insufficient_funds"),
+            ErrorCode::WalletFrozen => rejection("wallet_frozen"),
+            ErrorCode::HoldSettled => rejection("hold_settled"),
+            ErrorCode::CurrencyMismatch => rejection("currency_mismatch"),
+            ErrorCode::WalletRequired => rejection("wallet_required"),
             _ => rejection("failed_precondition"),
         },
         _ => AppError::internal(std::io::Error::other(error.to_string())),

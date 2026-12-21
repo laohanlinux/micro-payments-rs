@@ -14,7 +14,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt as _;
-use payments_shared::platform::{debug, profiling};
+use payments_shared::platform::{ErrorCode, debug, profiling};
 use pprof::protos::Message as _;
 use tower::ServiceExt as _;
 
@@ -79,6 +79,6 @@ async fn cpu_profile_returns_gzipped_pprof_samples() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     let conflict = profiling::cpu_profile(1).await.unwrap_err();
     assert_eq!(conflict.status(), 409);
-    assert_eq!(conflict.code(), "conflict");
+    assert_eq!(conflict.code(), ErrorCode::Conflict.code());
     assert!(!first.await.unwrap().unwrap().is_empty());
 }

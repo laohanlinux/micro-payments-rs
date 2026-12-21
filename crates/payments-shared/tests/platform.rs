@@ -9,7 +9,7 @@ use std::{
 };
 
 use payments_shared::platform::{
-    AppError, Env, MAX_ATTEMPTS, Retryable,
+    AppError, Env, ErrorCode, MAX_ATTEMPTS, Retryable,
     config::{InvalidValue, parse_bool, parse_duration},
     connect, retry, rpc,
 };
@@ -225,7 +225,7 @@ fn postgres_retry_classification_handles_sqlstate_and_wrapped_app_errors() {
 fn app_errors_map_status_codes_messages_and_micro_envelopes() {
     let not_found = AppError::not_found();
     assert_eq!(not_found.status(), 404);
-    assert_eq!(not_found.code(), "not_found");
+    assert_eq!(not_found.code(), ErrorCode::NotFound.code());
     assert_eq!(not_found.client_message(), "not found");
 
     let mut validation = payments_shared::platform::Validation::new();
@@ -233,7 +233,7 @@ fn app_errors_map_status_codes_messages_and_micro_envelopes() {
     validation.add("a", "must be positive");
     let validation_error = validation.finish().expect("validation error");
     assert_eq!(validation_error.status(), 422);
-    assert_eq!(validation_error.code(), "invalid_input");
+    assert_eq!(validation_error.code(), ErrorCode::InvalidInput.code());
     assert_eq!(validation_error.message(), "invalid input: a, b");
     assert_eq!(validation_error.fields().map(BTreeMap::len), Some(2));
     let micro = validation_error.to_micro_error("payments");
@@ -242,19 +242,19 @@ fn app_errors_map_status_codes_messages_and_micro_envelopes() {
     assert_eq!(micro.status, "Unprocessable Entity");
     assert_eq!(micro.detail, "invalid input: a, b");
 
-    let rule = AppError::rule("insufficient_funds", "wallet has too little money");
+    let rule = AppError::new(ErrorCode::InsufficientFunds, "wallet has too little money");
     assert_eq!(rule.status(), 422);
-    assert_eq!(rule.code(), "insufficient_funds");
+    assert_eq!(rule.code(), ErrorCode::InsufficientFunds.code());
 
-    let request = AppError::request("rate_limited", "slow down").detail("retry in 1s");
+    let request = AppError::new(ErrorCode::RateLimited, "slow down").detail("retry in 1s");
     assert_eq!(request.status(), 429);
-    assert_eq!(request.code(), "rate_limited");
+    assert_eq!(request.code(), ErrorCode::RateLimited.code());
     assert_eq!(request.message(), "slow down: retry in 1s");
 
     let internal = AppError::internal(std::io::Error::other("secret detail")).context("postgres");
     assert!(internal.is_internal());
     assert_eq!(internal.status(), 500);
-    assert_eq!(internal.code(), "internal");
+    assert_eq!(internal.code(), ErrorCode::Internal.code());
     assert_eq!(internal.client_message(), "internal server error");
     assert!(std::error::Error::source(&internal).is_some());
     let micro = internal.to_micro_error("payments");
@@ -271,7 +271,7 @@ fn rpc_results_round_trip_and_keep_fields() {
         .expect("expected errors travel in the response");
     let error = rpc::check(Ok::<_, rust_micro::Error>(response)).unwrap_err();
     assert_eq!(error.status(), 422);
-    assert_eq!(error.code(), "invalid_input");
+    assert_eq!(error.code(), ErrorCode::InvalidInput.code());
     assert_eq!(error.fields().unwrap()["amount"], "must be positive");
 
     let internal = rpc::finish::<MeResponse>(
@@ -279,65 +279,64 @@ fn rpc_results_round_trip_and_keep_fields() {
         "auth",
     )
     .unwrap_err();
-    assert_eq!(internal.code, 500);
+    assert_eq!(internal.code, ErrorCode::Internal.status() as i32);
     assert_eq!(internal.detail, "internal server error");
 }
 
 #[test]
 fn rpc_result_rejects_unknown_and_server_codes() {
-    for code in ["", "unknown", "internal", "upstream_timeout"] {
+    for err_code in [0, 99999, 50000, 50400] {
         let response = MeResponse {
             user: None,
             result: Some(rpc::RpcResult {
-                err_code: code.to_owned(),
+                err_code,
                 message: "bad".to_owned(),
                 fields: Default::default(),
             }),
         };
         let error = rpc::check(Ok::<_, rust_micro::Error>(response)).unwrap_err();
-        assert_eq!(error.status(), 500, "{code:?}");
-        assert_eq!(error.code(), "internal", "{code:?}");
+        assert_eq!(error.status(), 500, "{err_code}");
+        assert_eq!(error.code(), ErrorCode::Internal.code(), "{err_code}");
     }
 }
 
 #[test]
 fn every_registered_rpc_code_has_one_status() {
     let cases = [
-        ("bad_request", 400),
-        ("idempotency_key_required", 400),
-        ("unauthenticated", 401),
-        ("forbidden", 403),
-        ("not_found", 404),
-        ("conflict", 409),
-        ("request_in_progress", 409),
-        ("body_too_large", 413),
-        ("invalid_input", 422),
-        ("failed_precondition", 422),
-        ("idempotency_key_reused", 422),
-        ("insufficient_funds", 422),
-        ("wallet_frozen", 422),
-        ("hold_settled", 422),
-        ("currency_mismatch", 422),
-        ("wallet_required", 422),
-        ("quote_expired", 422),
-        ("quote_used", 422),
-        ("stale", 422),
-        ("rejected", 422),
-        ("permanent", 422),
-        ("undecodable", 422),
-        ("webhook", 422),
-        ("rate_limited", 429),
-        ("upstream_unavailable", 502),
-        ("transient", 503),
-        ("unavailable", 503),
-        ("upstream_timeout", 504),
+        (ErrorCode::BadRequest, 400),
+        (ErrorCode::IdempotencyKeyRequired, 400),
+        (ErrorCode::Unauthenticated, 401),
+        (ErrorCode::Forbidden, 403),
+        (ErrorCode::NotFound, 404),
+        (ErrorCode::Conflict, 409),
+        (ErrorCode::RequestInProgress, 409),
+        (ErrorCode::BodyTooLarge, 413),
+        (ErrorCode::InvalidInput, 422),
+        (ErrorCode::FailedPrecondition, 422),
+        (ErrorCode::IdempotencyKeyReused, 422),
+        (ErrorCode::InsufficientFunds, 422),
+        (ErrorCode::WalletFrozen, 422),
+        (ErrorCode::HoldSettled, 422),
+        (ErrorCode::CurrencyMismatch, 422),
+        (ErrorCode::WalletRequired, 422),
+        (ErrorCode::QuoteExpired, 422),
+        (ErrorCode::QuoteUsed, 422),
+        (ErrorCode::Stale, 422),
+        (ErrorCode::Rejected, 422),
+        (ErrorCode::Permanent, 422),
+        (ErrorCode::Undecodable, 422),
+        (ErrorCode::Webhook, 422),
+        (ErrorCode::RateLimited, 429),
+        (ErrorCode::Internal, 500),
+        (ErrorCode::UpstreamUnavailable, 502),
+        (ErrorCode::Transient, 503),
+        (ErrorCode::Unavailable, 503),
+        (ErrorCode::UpstreamTimeout, 504),
     ];
     for (code, status) in cases {
-        assert_eq!(
-            payments_shared::platform::errors::status_for_code(code),
-            Some(status),
-            "{code}"
-        );
+        assert_eq!(code.status(), status, "{code:?}");
+        assert_eq!(ErrorCode::from_code(code.code()), Some(code), "{code:?}");
+        assert_eq!(code.code() / 100, i32::from(status), "{code:?}");
     }
 }
 

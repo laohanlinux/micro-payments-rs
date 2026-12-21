@@ -12,7 +12,7 @@ use std::{
 use payments_shared::{
     db::migrations,
     platform::{
-        errors::AppError,
+        errors::{AppError, ErrorCode},
         idempotency::{self, Key, Response, Store},
     },
 };
@@ -95,7 +95,7 @@ fn keys_need_a_header_of_one_to_255_characters() {
         )
         .expect_err("a missing key");
         assert_eq!(error.status(), 400);
-        assert_eq!(error.code(), "idempotency_key_required");
+        assert_eq!(error.code(), ErrorCode::IdempotencyKeyRequired.code());
     }
 
     let too_long = "k".repeat(256);
@@ -252,7 +252,7 @@ async fn store_replays_completed_requests_and_refuses_reused_keys() {
         .await
         .expect_err("a reused key");
     assert_eq!(reused.status(), 422);
-    assert_eq!(reused.code(), "idempotency_key_reused");
+    assert_eq!(reused.code(), ErrorCode::IdempotencyKeyReused.code());
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 
     database.cleanup().await;
@@ -270,7 +270,7 @@ async fn a_failed_request_releases_its_key() {
         .run(
             &key("b", 500),
             async |_tx: &mut sqlx::Transaction<'_, sqlx::Postgres>| {
-                Err::<Response, _>(AppError::rule("insufficient_funds", "insufficient funds"))
+                Err::<Response, _>(AppError::from(ErrorCode::InsufficientFunds))
             },
         )
         .await;
@@ -325,7 +325,7 @@ async fn a_duplicate_while_the_first_is_running_is_in_progress() {
         .await
         .expect_err("a duplicate while running");
     assert_eq!(duplicate.status(), 409);
-    assert_eq!(duplicate.code(), "request_in_progress");
+    assert_eq!(duplicate.code(), ErrorCode::RequestInProgress.code());
 
     release.notify_one();
     let response = first.await.unwrap().unwrap();
@@ -408,7 +408,7 @@ async fn redis_cache_replays_completed_responses_and_refuses_reused_keys() {
         .await
         .expect_err("a reused key");
     assert_eq!(reused.status(), 422);
-    assert_eq!(reused.code(), "idempotency_key_reused");
+    assert_eq!(reused.code(), ErrorCode::IdempotencyKeyReused.code());
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 
     database.cleanup().await;

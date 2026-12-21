@@ -18,7 +18,7 @@ use uuid::Uuid;
 use payments_shared::{
     events::{self, transfer as transfer_events},
     platform::{
-        errors::AppError,
+        errors::{AppError, ErrorCode},
         nats::{self, ConsumeHandle, wait_for_stream},
         request_context,
         telemetry::{self, SpanKind},
@@ -44,11 +44,11 @@ pub struct Payload {
 }
 
 fn undecodable(message: impl Into<String>) -> AppError {
-    AppError::rule("undecodable", message.into())
+    AppError::new(ErrorCode::Undecodable, message)
 }
 
 fn is_undecodable(error: &AppError) -> bool {
-    error.code() == "undecodable"
+    error.error_code() == ErrorCode::Undecodable
 }
 
 /// Turns transfer events into deliveries, one for each endpoint that wants
@@ -84,14 +84,14 @@ impl FanOut {
             ..Default::default()
         };
         let consumer = stream.create_consumer(config).await.map_err(|error| {
-            AppError::request(
-                "transient",
+            AppError::new(
+                ErrorCode::Transient,
                 format!("consumer on {}: {error}", transfer_events::STREAM),
             )
         })?;
         let mut messages = Box::pin(consumer.messages().await.map_err(|error| {
-            AppError::request(
-                "transient",
+            AppError::new(
+                ErrorCode::Transient,
                 format!("consume {}: {error}", transfer_events::STREAM),
             )
         })?);
@@ -152,7 +152,7 @@ impl FanOut {
     async fn handle_inner(&self, message: &async_nats::jetstream::Message) {
         let result = tokio::time::timeout(Duration::from_secs(15), self.fan_out(&message.payload))
             .await
-            .unwrap_or_else(|_| Err(AppError::request("transient", "fan out timed out")));
+            .unwrap_or_else(|_| Err(AppError::new(ErrorCode::Transient, "fan out timed out")));
         match result {
             Ok(count) => {
                 if count > 0 {

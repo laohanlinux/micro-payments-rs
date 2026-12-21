@@ -19,7 +19,13 @@ use chrono::Utc;
 use payments_shared::{
     db::migrations,
     money::provider::Static,
-    platform::{authn::Verifier, config::Env, errors::AppError, idempotency::REPLAYED_HEADER, rpc},
+    platform::{
+        authn::Verifier,
+        config::Env,
+        errors::{AppError, ErrorCode},
+        idempotency::REPLAYED_HEADER,
+        rpc,
+    },
 };
 use rust_micro::{
     Context, broker::memory::MemoryBroker, cmd::Config as MicroConfig,
@@ -588,7 +594,7 @@ async fn saga_completes_rejects_and_recovers() {
         return;
     };
     let rejected = |reason: &str| rejection(reason);
-    let down = || AppError::request("unavailable", "wallet unavailable");
+    let down = || AppError::new(ErrorCode::Unavailable, "wallet unavailable");
 
     let cases: Vec<SagaCase> = vec![
         (
@@ -946,7 +952,7 @@ async fn grpc_create_validates_fields_and_requires_auth_and_key() {
     )
     .unwrap_err();
     assert_eq!(anonymous_error.status(), 401);
-    assert_eq!(anonymous_error.code(), "unauthenticated");
+    assert_eq!(anonymous_error.code(), ErrorCode::Unauthenticated.code());
 
     let no_key = check(
         transfers
@@ -958,7 +964,7 @@ async fn grpc_create_validates_fields_and_requires_auth_and_key() {
     )
     .unwrap_err();
     assert_eq!(no_key.status(), 400);
-    assert_eq!(no_key.code(), "idempotency_key_required");
+    assert_eq!(no_key.code(), ErrorCode::IdempotencyKeyRequired.code());
     assert!(
         no_key.message().contains("Idempotency-Key"),
         "{}",
@@ -1028,7 +1034,11 @@ async fn grpc_create_validates_fields_and_requires_auth_and_key() {
             Err(error) => {
                 assert!(!field.is_empty(), "{name}: expected success: {error:?}");
                 assert_eq!(error.status(), 422, "{name}: {error:?}");
-                assert_eq!(error.code(), "invalid_input", "{name}: {error:?}");
+                assert_eq!(
+                    error.code(),
+                    ErrorCode::InvalidInput.code(),
+                    "{name}: {error:?}"
+                );
                 assert!(
                     error
                         .fields()
@@ -1093,7 +1103,7 @@ async fn grpc_create_is_idempotent_and_owner_scoped() {
     )
     .unwrap_err();
     assert_eq!(reused.status(), 422);
-    assert_eq!(reused.code(), "idempotency_key_reused");
+    assert_eq!(reused.code(), ErrorCode::IdempotencyKeyReused.code());
     assert!(
         reused.message().contains("Idempotency-Key"),
         "{}",
@@ -1123,7 +1133,7 @@ async fn grpc_create_is_idempotent_and_owner_scoped() {
     )
     .unwrap_err();
     assert_eq!(other_get.status(), 404);
-    assert_eq!(other_get.code(), "not_found");
+    assert_eq!(other_get.code(), ErrorCode::NotFound.code());
     assert_eq!(other_get.message(), "transfer not found");
 
     let invalid_get = check(
@@ -1138,7 +1148,7 @@ async fn grpc_create_is_idempotent_and_owner_scoped() {
     )
     .unwrap_err();
     assert_eq!(invalid_get.status(), 404);
-    assert_eq!(invalid_get.code(), "not_found");
+    assert_eq!(invalid_get.code(), ErrorCode::NotFound.code());
     assert_eq!(invalid_get.message(), "transfer not found");
 
     rpc.stop().await.unwrap();
@@ -1245,7 +1255,11 @@ async fn grpc_create_preflights_wallets() {
         )
         .unwrap_err();
         assert_eq!(error.status(), 422, "{name}: {error:?}");
-        assert_eq!(error.code(), "invalid_input", "{name}: {error:?}");
+        assert_eq!(
+            error.code(),
+            ErrorCode::InvalidInput.code(),
+            "{name}: {error:?}"
+        );
         assert!(
             error
                 .fields()
@@ -1305,7 +1319,7 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
     )
     .unwrap_err();
     assert_eq!(forbidden.status(), 403);
-    assert_eq!(forbidden.code(), "forbidden");
+    assert_eq!(forbidden.code(), ErrorCode::Forbidden.code());
     assert!(
         forbidden.message().contains("only a reviewer may do this"),
         "{}",
@@ -1323,7 +1337,7 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
     )
     .unwrap_err();
     assert_eq!(empty_error.status(), 422);
-    assert_eq!(empty_error.code(), "invalid_input");
+    assert_eq!(empty_error.code(), ErrorCode::InvalidInput.code());
     assert!(
         empty_error
             .fields()
@@ -1358,7 +1372,7 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
     )
     .unwrap_err();
     assert_eq!(detail_denied.status(), 403);
-    assert_eq!(detail_denied.code(), "forbidden");
+    assert_eq!(detail_denied.code(), ErrorCode::Forbidden.code());
     let detail = transfers
         .get_review_transfer_detail(&authorized(&reviewer_token), &detail_request)
         .await
@@ -1392,7 +1406,7 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
     )
     .unwrap_err();
     assert_eq!(audit_denied.status(), 403);
-    assert_eq!(audit_denied.code(), "forbidden");
+    assert_eq!(audit_denied.code(), ErrorCode::Forbidden.code());
     let audit_page = transfers
         .list_audit_log(
             &authorized(&token(Uuid::new_v4(), &["admin"])),
@@ -1469,7 +1483,7 @@ async fn grpc_review_requires_the_reviewer_role_and_records_the_verdict() {
     )
     .unwrap_err();
     assert_eq!(bad_range.status(), 422);
-    assert_eq!(bad_range.code(), "invalid_input");
+    assert_eq!(bad_range.code(), ErrorCode::InvalidInput.code());
     assert!(
         bad_range
             .fields()
@@ -1490,13 +1504,10 @@ fn wallet_errors_map_to_rejection_reasons() {
             "wallet_not_found",
         ),
         (
-            AppError::rule("insufficient_funds", "insufficient funds"),
+            AppError::from(ErrorCode::InsufficientFunds),
             "insufficient_funds",
         ),
-        (
-            AppError::rule("wallet_frozen", "wallet is frozen"),
-            "wallet_frozen",
-        ),
+        (AppError::from(ErrorCode::WalletFrozen), "wallet_frozen"),
         (
             AppError::validation(BTreeMap::from([(
                 "wallet_id".to_owned(),
@@ -1947,7 +1958,7 @@ async fn grpc_list_review_requires_reviewer_and_maps_queue() {
     )
     .unwrap_err();
     assert_eq!(denied.status(), 403);
-    assert_eq!(denied.code(), "forbidden");
+    assert_eq!(denied.code(), ErrorCode::Forbidden.code());
 
     let page = client
         .list_review_transfers(&authorized(&token(Uuid::new_v4(), &["reviewer"])), &request)
@@ -2041,7 +2052,7 @@ async fn grpc_list_transfers_filters_history_and_pages() {
     )
     .unwrap_err();
     assert_eq!(denied.status(), 403);
-    assert_eq!(denied.code(), "forbidden");
+    assert_eq!(denied.code(), ErrorCode::Forbidden.code());
 
     let all = client
         .list_transfers(&authorized(&reviewer_token), &request)
@@ -2145,7 +2156,7 @@ async fn grpc_list_transfers_filters_history_and_pages() {
     )
     .unwrap_err();
     assert_eq!(bad_state.status(), 422);
-    assert_eq!(bad_state.code(), "invalid_input");
+    assert_eq!(bad_state.code(), ErrorCode::InvalidInput.code());
     assert!(
         bad_state
             .fields()
@@ -2166,7 +2177,7 @@ async fn grpc_list_transfers_filters_history_and_pages() {
     )
     .unwrap_err();
     assert_eq!(bad_user.status(), 422);
-    assert_eq!(bad_user.code(), "invalid_input");
+    assert_eq!(bad_user.code(), ErrorCode::InvalidInput.code());
     assert!(
         bad_user
             .fields()

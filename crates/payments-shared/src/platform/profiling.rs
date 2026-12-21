@@ -24,7 +24,7 @@ use pprof::protos::Message as _;
 
 use crate::platform::{
     config::{parse_bool, parse_duration},
-    errors::AppError,
+    errors::{AppError, ErrorCode},
 };
 
 mod trace;
@@ -115,7 +115,7 @@ fn try_cpu_profile() -> Option<CpuProfileGuard> {
 /// conflict error.
 pub async fn cpu_profile(seconds: u64) -> Result<Vec<u8>, AppError> {
     let guard = try_cpu_profile()
-        .ok_or_else(|| AppError::request("conflict", "cpu profiling is already in use"))?;
+        .ok_or_else(|| AppError::new(ErrorCode::Conflict, "cpu profiling is already in use"))?;
     match tokio::task::spawn_blocking(move || {
         let _guard = guard;
         collect_cpu_profile(seconds)

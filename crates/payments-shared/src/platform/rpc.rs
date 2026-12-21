@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    platform::errors::{AppError, status_for_code},
+    platform::errors::{AppError, ErrorCode},
     proto::generated::{
         auth::v1 as auth, common::v1, transfer::v1 as transfer, wallet::v1 as wallet,
         webhook::v1 as webhook,
@@ -104,7 +104,7 @@ pub fn check<T: HasResult>(response: rust_micro::Result<T>) -> Result<T, AppErro
 impl AppError {
     pub fn to_rpc_result(&self) -> RpcResult {
         RpcResult {
-            err_code: self.code().to_owned(),
+            err_code: self.code(),
             message: self.client_message().to_owned(),
             fields: self
                 .fields()
@@ -119,15 +119,15 @@ impl AppError {
     }
 
     pub fn from_rpc_result(result: &RpcResult) -> Self {
-        let Some(status) = status_for_code(&result.err_code) else {
+        let Some(code) = ErrorCode::from_code(result.err_code) else {
             return Self::internal(std::io::Error::other(format!(
-                "unknown RPC result code: {}",
+                "unknown RPC result err_code: {}",
                 result.err_code
             )));
         };
-        if status >= 500 {
+        if code.status() >= 500 {
             return Self::internal(std::io::Error::other(format!(
-                "unexpected RPC result code: {}",
+                "unexpected RPC result err_code: {}",
                 result.err_code
             )));
         }
@@ -136,9 +136,9 @@ impl AppError {
             .iter()
             .map(|(field, message)| (field.clone(), message.clone()))
             .collect();
-        if result.err_code == "invalid_input" && !fields.is_empty() {
+        if code == ErrorCode::InvalidInput && !fields.is_empty() {
             return Self::validation_with_message(fields, result.message.clone());
         }
-        Self::request(result.err_code.clone(), result.message.clone())
+        Self::new(code, result.message.clone())
     }
 }

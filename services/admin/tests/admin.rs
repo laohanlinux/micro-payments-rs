@@ -92,7 +92,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use payments_shared::{
     platform::{
         authn::{self, AUDIENCE, ISSUER, Verifier},
-        errors::AppError,
+        errors::{AppError, ErrorCode},
         rpc,
     },
     proto::generated::{
@@ -1077,7 +1077,10 @@ async fn login_rejects_users_without_console_roles_and_revokes_them() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(CookieJar::from_response(&response).pairs.is_empty());
     assert!(!h.fake.logged_out.lock().unwrap().is_empty());
-    assert_eq!(json_body(response).await["error"]["code"], "forbidden");
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        ErrorCode::Forbidden.code()
+    );
 }
 
 #[tokio::test]
@@ -1113,7 +1116,10 @@ async fn login_requires_origin_rejects_bad_json_and_limits_attempts() {
         .unwrap();
     let response = send(&h.router, bad_json).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(json_body(response).await["error"]["code"], "bad_request");
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        ErrorCode::BadRequest.code()
+    );
 
     let limited = harness(1, false).await;
     assert_eq!(
@@ -1124,7 +1130,10 @@ async fn login_requires_origin_rejects_bad_json_and_limits_attempts() {
     );
     let response = send(&limited.router, login_request("admin@example.com")).await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(json_body(response).await["error"]["code"], "rate_limited");
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        ErrorCode::RateLimited.code()
+    );
 }
 
 fn request_body() -> String {
@@ -1317,7 +1326,10 @@ async fn static_files_serve_spa_and_assets_but_reject_traversal() {
     )
     .await;
     assert_eq!(api_missing.status(), StatusCode::NOT_FOUND);
-    assert_eq!(json_body(api_missing).await["error"]["code"], "not_found");
+    assert_eq!(
+        json_body(api_missing).await["error"]["code"],
+        ErrorCode::NotFound.code()
+    );
 
     for path in [
         "/../Cargo.toml",
@@ -1396,7 +1408,7 @@ async fn role_gates_and_review_queue_proxy() {
     assert_eq!(forbidden_reviews.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         json_body(forbidden_reviews).await["error"]["code"],
-        "forbidden"
+        ErrorCode::Forbidden.code()
     );
 
     let forbidden_users = send(&h.router, authed(Method::GET, "/api/users", &reviewer)).await;
@@ -1459,7 +1471,7 @@ async fn role_gates_and_review_queue_proxy() {
     .await;
     assert_eq!(bad_role.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = json_body(bad_role).await;
-    assert_eq!(body["error"]["code"], "invalid_input");
+    assert_eq!(body["error"]["code"], ErrorCode::InvalidInput.code());
     assert!(body["error"]["fields"]["role"].is_string());
 }
 
@@ -1520,7 +1532,7 @@ async fn review_actions_forward_note_and_map_errors() {
     .await;
     assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = json_body(empty).await;
-    assert_eq!(body["error"]["code"], "invalid_input");
+    assert_eq!(body["error"]["code"], ErrorCode::InvalidInput.code());
     assert!(body["error"]["fields"]["note"].is_string());
     assert_eq!(h.fake_transfer.action_seen.lock().unwrap().len(), 2);
 
@@ -1535,7 +1547,10 @@ async fn review_actions_forward_note_and_map_errors() {
     )
     .await;
     assert_eq!(conflict.status(), StatusCode::CONFLICT);
-    assert_eq!(json_body(conflict).await["error"]["code"], "conflict");
+    assert_eq!(
+        json_body(conflict).await["error"]["code"],
+        ErrorCode::Conflict.code()
+    );
 
     let upstream_forbidden = send(
         &h.router,
@@ -1550,7 +1565,7 @@ async fn review_actions_forward_note_and_map_errors() {
     assert_eq!(upstream_forbidden.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         json_body(upstream_forbidden).await["error"]["code"],
-        "forbidden"
+        ErrorCode::Forbidden.code()
     );
 
     let no_csrf = Request::builder()
@@ -1608,7 +1623,7 @@ async fn user_role_updates_validate_forward_and_map_errors() {
     .await;
     assert_eq!(bad_roles.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = json_body(bad_roles).await;
-    assert_eq!(body["error"]["code"], "invalid_input");
+    assert_eq!(body["error"]["code"], ErrorCode::InvalidInput.code());
     assert!(body["error"]["fields"]["roles"].is_string());
 
     let missing = send(
@@ -1622,7 +1637,10 @@ async fn user_role_updates_validate_forward_and_map_errors() {
     )
     .await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    assert_eq!(json_body(missing).await["error"]["code"], "not_found");
+    assert_eq!(
+        json_body(missing).await["error"]["code"],
+        ErrorCode::NotFound.code()
+    );
 
     let forbidden = send(
         &h.router,
@@ -1642,7 +1660,10 @@ async fn user_role_updates_validate_forward_and_map_errors() {
     )
     .await;
     assert_eq!(revoked.status(), StatusCode::FORBIDDEN);
-    assert_eq!(json_body(revoked).await["error"]["code"], "forbidden");
+    assert_eq!(
+        json_body(revoked).await["error"]["code"],
+        ErrorCode::Forbidden.code()
+    );
 
     let no_csrf = Request::builder()
         .method(Method::PUT)
@@ -1684,7 +1705,10 @@ async fn missing_transfer_client_returns_internal_error() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(json_body(response).await["error"]["code"], "internal");
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        ErrorCode::Internal.code()
+    );
 }
 
 #[tokio::test]
@@ -1728,7 +1752,10 @@ async fn refresh_revokes_a_user_whose_roles_were_removed() {
     .await;
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert_eq!(json_body(response).await["error"]["code"], "forbidden");
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        ErrorCode::Forbidden.code()
+    );
     let logged_out = h.fake.logged_out.lock().unwrap().clone();
     assert_eq!(logged_out.len(), 1);
     assert!(logged_out[0].starts_with("refresh-"));
@@ -1840,7 +1867,10 @@ async fn review_detail_requires_reviewer_and_returns_history() {
     )
     .await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    assert_eq!(json_body(missing).await["error"]["code"], "not_found");
+    assert_eq!(
+        json_body(missing).await["error"]["code"],
+        ErrorCode::NotFound.code()
+    );
 
     let forbidden = send(
         &h.router,
@@ -1925,7 +1955,7 @@ async fn audit_log_requires_admin_and_forwards_source() {
     .await;
     assert_eq!(bad_source.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = json_body(bad_source).await;
-    assert_eq!(body["error"]["code"], "invalid_input");
+    assert_eq!(body["error"]["code"], ErrorCode::InvalidInput.code());
     assert!(body["error"]["fields"]["source"].is_string());
 
     let upstream_forbidden = send(
@@ -1936,7 +1966,7 @@ async fn audit_log_requires_admin_and_forwards_source() {
     assert_eq!(upstream_forbidden.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         json_body(upstream_forbidden).await["error"]["code"],
-        "forbidden"
+        ErrorCode::Forbidden.code()
     );
 
     let no_store = send(&h.router, authed(Method::GET, "/api/audit", &admin)).await;
@@ -2001,7 +2031,7 @@ async fn transfer_history_requires_reviewer_and_forwards_filters() {
     .await;
     assert_eq!(bad_state.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = json_body(bad_state).await;
-    assert_eq!(body["error"]["code"], "invalid_input");
+    assert_eq!(body["error"]["code"], ErrorCode::InvalidInput.code());
     assert!(body["error"]["fields"]["state"].is_string());
 
     let bad_user = send(
@@ -2069,7 +2099,7 @@ async fn audit_log_forwards_action_and_time_filters() {
     .await;
     assert_eq!(bad_from.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = json_body(bad_from).await;
-    assert_eq!(body["error"]["code"], "invalid_input");
+    assert_eq!(body["error"]["code"], ErrorCode::InvalidInput.code());
     assert!(body["error"]["fields"]["from"].is_string());
 
     let bad_to = send(

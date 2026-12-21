@@ -16,6 +16,7 @@ use payments_shared::{
     money::provider::Static,
     platform::{
         authn::Verifier,
+        errors::ErrorCode,
         idempotency::{REPLAYED_HEADER, Store as KeyStore},
         rpc,
     },
@@ -267,7 +268,7 @@ async fn grpc_wallets_deposits_and_ids_round_trip() {
     )
     .unwrap_err();
     assert_eq!(unknown.status(), 422);
-    assert_eq!(unknown.code(), "invalid_input");
+    assert_eq!(unknown.code(), ErrorCode::InvalidInput.code());
     assert_eq!(unknown.fields().unwrap()["wallet_id"], "must be a UUID");
 
     let missing = rpc::check(
@@ -283,7 +284,7 @@ async fn grpc_wallets_deposits_and_ids_round_trip() {
     )
     .unwrap_err();
     assert_eq!(missing.status(), 401);
-    assert_eq!(missing.code(), "unauthenticated");
+    assert_eq!(missing.code(), ErrorCode::Unauthenticated.code());
     assert_eq!(missing.message(), "unauthenticated: missing bearer token");
 
     let absent = rpc::check(
@@ -299,7 +300,7 @@ async fn grpc_wallets_deposits_and_ids_round_trip() {
     )
     .unwrap_err();
     assert_eq!(absent.status(), 404);
-    assert_eq!(absent.code(), "not_found");
+    assert_eq!(absent.code(), ErrorCode::NotFound.code());
     assert_eq!(absent.message(), "wallet not found");
 
     harness.service.stop().await.unwrap();
@@ -394,7 +395,7 @@ async fn grpc_transfers_are_idempotent_and_report_insufficient_funds() {
     )
     .unwrap_err();
     assert_eq!(broke.status(), 422);
-    assert_eq!(broke.code(), "insufficient_funds");
+    assert_eq!(broke.code(), ErrorCode::InsufficientFunds.code());
     assert!(
         broke.message().contains("insufficient funds"),
         "{}",
@@ -419,7 +420,7 @@ async fn grpc_transfers_are_idempotent_and_report_insufficient_funds() {
     )
     .unwrap_err();
     assert_eq!(no_key.status(), 422);
-    assert_eq!(no_key.code(), "invalid_input");
+    assert_eq!(no_key.code(), ErrorCode::InvalidInput.code());
     assert_eq!(
         no_key.fields().unwrap()["idempotency_key"],
         "must be 1 to 255 characters"
@@ -547,7 +548,7 @@ async fn grpc_holds_capture_and_describe_wallets() {
     )
     .unwrap_err();
     assert_eq!(released.status(), 422);
-    assert_eq!(released.code(), "hold_settled");
+    assert_eq!(released.code(), ErrorCode::HoldSettled.code());
     assert!(
         released
             .message()
@@ -721,7 +722,7 @@ async fn grpc_entries_and_statements_round_trip() {
     )
     .unwrap_err();
     assert_eq!(invalid.status(), 422);
-    assert_eq!(invalid.code(), "invalid_input");
+    assert_eq!(invalid.code(), ErrorCode::InvalidInput.code());
     assert_eq!(
         invalid.fields().unwrap()["to"],
         "must be on or after from, and at most a year later"
@@ -1008,7 +1009,7 @@ async fn grpc_list_conversions_is_scoped_and_paginated() {
     )
     .unwrap_err();
     assert_eq!(bad_cursor.status(), 422);
-    assert_eq!(bad_cursor.code(), "invalid_input");
+    assert_eq!(bad_cursor.code(), ErrorCode::InvalidInput.code());
     assert_eq!(bad_cursor.fields().unwrap()["cursor"], "invalid cursor");
 
     let bad_limit = rpc::check(
@@ -1025,7 +1026,7 @@ async fn grpc_list_conversions_is_scoped_and_paginated() {
     )
     .unwrap_err();
     assert_eq!(bad_limit.status(), 422);
-    assert_eq!(bad_limit.code(), "invalid_input");
+    assert_eq!(bad_limit.code(), ErrorCode::InvalidInput.code());
     assert_eq!(
         bad_limit.fields().unwrap()["limit"],
         "must be between 1 and 100"

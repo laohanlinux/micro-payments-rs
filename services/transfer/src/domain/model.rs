@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use payments_shared::platform::errors::AppError;
+use payments_shared::platform::errors::{AppError, ErrorCode};
 
 use crate::{dao::TransferRow, domain::state::State};
 
@@ -140,18 +140,18 @@ pub fn not_in_review() -> AppError {
 
 /// Someone else changed the transfer since we read it.
 pub fn stale() -> AppError {
-    AppError::rule("stale", "transfer changed since it was read")
+    AppError::from(ErrorCode::Stale)
 }
 
 pub fn is_stale(error: &AppError) -> bool {
-    error.code() == "stale"
+    error.error_code() == ErrorCode::Stale
 }
 
 /// A step the wallet refused for good, like insufficient funds.
 pub fn rejection(reason: impl Into<String>) -> AppError {
-    AppError::rule("rejected", reason)
+    AppError::new(ErrorCode::Rejected, reason)
 }
 
 pub fn rejection_reason(error: &AppError) -> Option<&str> {
-    (error.code() == "rejected").then(|| error.message())
+    (error.error_code() == ErrorCode::Rejected).then(|| error.message())
 }

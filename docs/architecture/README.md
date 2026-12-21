@@ -83,9 +83,9 @@ flowchart LR
 
 ### RPC 错误信封
 
-跨服务 RPC 的预期 4xx 错误放在响应体的 `common.v1.Result` 中：`err_code` 是稳定字符串错误码，`message` 是面向调用方的说明，`fields` 保存逐字段校验文案。每个响应消息都用字段号 `100` 携带可选的 `result`；未设置表示成功。
+跨服务 RPC 的预期 4xx 错误放在响应体的 `common.v1.Result` 中：`err_code` 是 `int32` 公共业务错误码（`HTTP status * 100 + subcode`），`message` 保存面向调用方的具体错误信息，`fields` 保存逐字段校验文案。每个响应消息都用字段号 `100` 携带可选的 `result`；未设置表示成功。
 
-5xx、内部错误、传输错误和框架错误继续使用 rust-micro 的 `Micro-Error`。这样正常的业务拒绝不会把节点标记为不健康，也避免前门通过匹配错误文案猜测业务码。`payments_shared::platform::rpc` 提供共享的 `HasResult`、服务端 `finish` 和客户端 `check`；`platform::errors::status_for_code` 是 `err_code` 到 HTTP 状态码的唯一注册表。详细决策见 [`docs/adr/0001-rpc-result-envelope.md`](../adr/0001-rpc-result-envelope.md)。
+5xx、内部错误、传输错误和框架错误继续使用 rust-micro 的 `Micro-Error`。这样正常的业务拒绝不会把节点标记为不健康，也避免前门通过匹配错误文案猜测业务码。`payments_shared::platform::rpc` 提供共享的 `HasResult`、服务端 `finish` 和客户端 `check`；`platform::errors::ErrorCode` 统一枚举内置公共业务错误、默认消息和 HTTP 状态推导。详细决策见 [`docs/adr/0001-rpc-result-envelope.md`](../adr/0001-rpc-result-envelope.md)。
 
 ### mTLS 与授权矩阵
 

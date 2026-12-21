@@ -17,7 +17,7 @@ use axum::{
 use http_body_util::BodyExt as _;
 use payments_shared::platform::{
     debug,
-    errors::AppError,
+    errors::{AppError, ErrorCode},
     http,
     metrics::{self, CounterVec, HistogramVec},
     micro,
@@ -338,7 +338,10 @@ async fn debug_endpoints_report_process_info_and_profiler_status() {
         .await
         .unwrap();
     assert_eq!(bad_profile.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(read_body(bad_profile).await["error"]["code"], "bad_request");
+    assert_eq!(
+        read_body(bad_profile).await["error"]["code"],
+        ErrorCode::BadRequest.code()
+    );
 
     let bad_trace = app
         .oneshot(
@@ -349,7 +352,10 @@ async fn debug_endpoints_report_process_info_and_profiler_status() {
         .await
         .unwrap();
     assert_eq!(bad_trace.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(read_body(bad_trace).await["error"]["code"], "bad_request");
+    assert_eq!(
+        read_body(bad_trace).await["error"]["code"],
+        ErrorCode::BadRequest.code()
+    );
 }
 #[tokio::test]
 async fn request_context_middleware_sets_ids_traces_and_error_ids() {
@@ -449,7 +455,10 @@ async fn request_context_middleware_sets_ids_traces_and_error_ids() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(read_body(response).await["error"]["code"], "not_found");
+    assert_eq!(
+        read_body(response).await["error"]["code"],
+        ErrorCode::NotFound.code()
+    );
 }
 
 #[tokio::test]

@@ -5,17 +5,20 @@ use axum::{
     http::{HeaderValue, header},
     response::Response,
 };
-use payments_shared::platform::{errors::AppError, http::error_response};
+use payments_shared::platform::{
+    errors::{AppError, ErrorCode},
+    http::error_response,
+};
 
 pub fn rate_limited() -> AppError {
-    AppError::request(
-        "rate_limited",
+    AppError::new(
+        ErrorCode::RateLimited,
         "too many requests, try again after Retry-After seconds",
     )
 }
 
 pub fn upstream_timeout() -> AppError {
-    AppError::request("upstream_timeout", "the service took too long to answer")
+    AppError::from(ErrorCode::UpstreamTimeout)
 }
 
 pub fn rpc_error(error: AppError) -> Response {

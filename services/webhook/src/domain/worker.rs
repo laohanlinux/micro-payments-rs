@@ -10,7 +10,7 @@ use chrono::Utc;
 use tokio::sync::Notify;
 
 use payments_shared::platform::{
-    errors::AppError,
+    errors::{AppError, ErrorCode},
     metrics::{self, CounterVec},
 };
 use sqlx::PgPool;
@@ -229,7 +229,7 @@ impl Worker {
             } else {
                 format!("receiver answered {status} {reason}")
             };
-            return (status, Err(AppError::rule("webhook", message)));
+            return (status, Err(AppError::new(ErrorCode::Webhook, message)));
         }
         (status, Ok(()))
     }

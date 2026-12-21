@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use payments_shared::{
     events::{self, transfer as transfer_events, wallet as wallet_events},
-    platform::errors::AppError,
+    platform::errors::{AppError, ErrorCode},
 };
 
 /// An email to one user, about one event.
@@ -21,16 +21,16 @@ pub struct Message {
 /// A failure retries can't fix, like an event that doesn't decode, or a user
 /// who doesn't exist.
 pub fn permanent(error: impl std::fmt::Display) -> AppError {
-    AppError::rule("permanent", error.to_string())
+    AppError::new(ErrorCode::Permanent, error.to_string())
 }
 
 /// A failure that might work on the next try.
 pub fn transient(error: impl std::fmt::Display) -> AppError {
-    AppError::request("transient", error.to_string())
+    AppError::new(ErrorCode::Transient, error.to_string())
 }
 
 pub fn is_permanent(error: &AppError) -> bool {
-    error.code() == "permanent"
+    error.error_code() == ErrorCode::Permanent
 }
 
 /// Writes the message an event deserves. Returns `None` for events we don't

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use payments_shared::{
     money::{Currency, Money as FxMoney, Provider, Rounding, convert, cost, fee},
-    platform::errors::{AppError, Validation},
+    platform::errors::{AppError, ErrorCode, Validation},
 };
 
 use crate::{
@@ -98,7 +98,7 @@ impl Service {
             .system_account(SETTLEMENT_ACCOUNT, currency)
             .await
         {
-            if error.code() == "not_found" {
+            if error.error_code() == ErrorCode::NotFound {
                 validation.add("currency", "unsupported currency");
                 return Err(validation.finish().expect("a recorded field"));
             }
@@ -117,7 +117,7 @@ impl Service {
             .await
         {
             Ok(account) => Ok(account),
-            Err(error) if error.code() == "conflict" => {
+            Err(error) if error.error_code() == ErrorCode::Conflict => {
                 Err(AppError::conflict()
                     .detail(format!("owner already has a wallet in {currency}")))
             }
@@ -128,7 +128,9 @@ impl Service {
     pub async fn wallet(&self, id: Uuid) -> Result<Account, AppError> {
         let account = match self.store.account(id).await {
             Ok(account) => account,
-            Err(error) if error.code() == "not_found" => return Err(store::wallet_not_found()),
+            Err(error) if error.error_code() == ErrorCode::NotFound => {
+                return Err(store::wallet_not_found());
+            }
             Err(error) => return Err(error),
         };
         if !self.sees(&account) {
@@ -352,7 +354,7 @@ impl Service {
         for (field, code) in [("from", &request.from), ("to", &request.to)] {
             match self.store.system_account(FX_ACCOUNT, code).await {
                 Ok(_) => {}
-                Err(error) if error.code() == "not_found" => {
+                Err(error) if error.error_code() == ErrorCode::NotFound => {
                     validation.add(field, "unsupported currency");
                 }
                 Err(error) => return Err(error),
@@ -540,7 +542,7 @@ impl Service {
         };
         match self.wallet(id).await {
             Ok(wallet) => Ok(Some(wallet)),
-            Err(error) if error.code() == "not_found" => {
+            Err(error) if error.error_code() == ErrorCode::NotFound => {
                 validation.add(field, "no such wallet");
                 Ok(None)
             }

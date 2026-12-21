@@ -11,7 +11,11 @@ use std::{
 };
 
 use chrono::{Duration as ChronoDuration, TimeZone as _, Utc};
-use payments_shared::{db::migrations, money::provider::Static, platform::config::Env};
+use payments_shared::{
+    db::migrations,
+    money::provider::Static,
+    platform::{ErrorCode, config::Env},
+};
 use serde_json::{Value, json};
 use sqlx::{
     PgPool,
@@ -358,7 +362,7 @@ async fn deposits_are_balanced_and_emit_an_event() {
     assert_eq!(amount, 1050);
 
     let error = service.deposit(wallet, usd_money(0)).await.unwrap_err();
-    assert_eq!(error.code(), "invalid_input");
+    assert_eq!(error.code(), ErrorCode::InvalidInput.code());
     let error = service
         .deposit(
             wallet,
@@ -414,7 +418,7 @@ async fn transfers_move_money_between_wallets_in_the_same_currency() {
         .transfer(&from.to_string(), &to.to_string(), usd_money(5000))
         .await
         .unwrap_err();
-    assert_eq!(broke.code(), "insufficient_funds");
+    assert_eq!(broke.code(), ErrorCode::InsufficientFunds.code());
     assert_eq!(broke.status(), 422);
 
     let same = service
@@ -461,12 +465,12 @@ async fn a_frozen_wallet_cannot_send_or_receive() {
         .unwrap();
 
     let error = service.deposit(from, usd_money(10)).await.unwrap_err();
-    assert_eq!(error.code(), "wallet_frozen");
+    assert_eq!(error.code(), ErrorCode::WalletFrozen.code());
     let error = service
         .transfer(&from.to_string(), &to.to_string(), usd_money(10))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "wallet_frozen");
+    assert_eq!(error.code(), ErrorCode::WalletFrozen.code());
 
     sqlx::query("UPDATE accounts SET frozen = true WHERE id = $1")
         .bind(to)
@@ -482,7 +486,7 @@ async fn a_frozen_wallet_cannot_send_or_receive() {
         .transfer(&from.to_string(), &to.to_string(), usd_money(10))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "wallet_frozen");
+    assert_eq!(error.code(), ErrorCode::WalletFrozen.code());
 
     database.cleanup().await;
 }
@@ -529,9 +533,9 @@ async fn holds_are_idempotent_and_settle_once() {
     assert_eq!(repeat.status, HoldStatus::Captured);
 
     let released = service.release(Uuid::new_v4()).await.unwrap_err();
-    assert_eq!(released.code(), "not_found");
+    assert_eq!(released.code(), ErrorCode::NotFound.code());
     let settled = service.release(hold_id).await.unwrap_err();
-    assert_eq!(settled.code(), "hold_settled");
+    assert_eq!(settled.code(), ErrorCode::HoldSettled.code());
 
     let second = Uuid::new_v4();
     service
@@ -560,7 +564,7 @@ async fn overdrawing_a_hold_is_refused() {
         .hold(Uuid::new_v4(), wallet, usd_money(500))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "insufficient_funds");
+    assert_eq!(error.code(), ErrorCode::InsufficientFunds.code());
     assert_eq!(service.balance(wallet).await.unwrap().balance, 100);
 
     database.cleanup().await;
@@ -624,7 +628,7 @@ async fn owners_only_see_their_own_wallets() {
 
     assert!(service.as_user(alice).wallet(alice_wallet).await.is_ok());
     let hidden = service.as_user(alice).wallet(bob_wallet).await.unwrap_err();
-    assert_eq!(hidden.code(), "not_found");
+    assert_eq!(hidden.code(), ErrorCode::NotFound.code());
     assert_eq!(hidden.message(), "wallet not found");
 
     let settlement = service
@@ -637,7 +641,7 @@ async fn owners_only_see_their_own_wallets() {
         .wallet(settlement.id)
         .await
         .unwrap_err();
-    assert_eq!(system_hidden.code(), "not_found");
+    assert_eq!(system_hidden.code(), ErrorCode::NotFound.code());
 
     service.deposit(alice_wallet, usd_money(100)).await.unwrap();
     let error = service
@@ -728,7 +732,7 @@ async fn a_quote_prices_a_sale_and_converts_both_currencies() {
     assert_eq!(service.balance(eur).await.unwrap().balance, 9_215);
 
     let reused = service.convert(owner, quote.id).await.unwrap_err();
-    assert_eq!(reused.code(), "quote_used");
+    assert_eq!(reused.code(), ErrorCode::QuoteUsed.code());
 
     let types: Vec<String> = sqlx::query_scalar("SELECT payload->>'type' FROM outbox ORDER BY seq")
         .fetch_all(&database.pool)
@@ -935,7 +939,7 @@ async fn conversion_needs_both_wallets_and_the_fee() {
         .await
         .unwrap();
     let missing = service.convert(owner, quote.id).await.unwrap_err();
-    assert_eq!(missing.code(), "wallet_required");
+    assert_eq!(missing.code(), ErrorCode::WalletRequired.code());
 
     let _ = open_wallet(&service, owner, "EUR").await;
     let quote = service
@@ -943,11 +947,11 @@ async fn conversion_needs_both_wallets_and_the_fee() {
         .await
         .unwrap();
     let poor = service.convert(owner, quote.id).await.unwrap_err();
-    assert_eq!(poor.code(), "insufficient_funds");
+    assert_eq!(poor.code(), ErrorCode::InsufficientFunds.code());
 
     service.deposit(usd, usd_money(10_049)).await.unwrap();
     let still_poor = service.convert(owner, quote.id).await.unwrap_err();
-    assert_eq!(still_poor.code(), "insufficient_funds");
+    assert_eq!(still_poor.code(), ErrorCode::InsufficientFunds.code());
 
     service.deposit(usd, usd_money(1)).await.unwrap();
     service.convert(owner, quote.id).await.unwrap();
@@ -978,7 +982,7 @@ async fn an_expired_quote_is_refused() {
         .unwrap();
 
     let expired = service.convert(owner, quote.id).await.unwrap_err();
-    assert_eq!(expired.code(), "quote_expired");
+    assert_eq!(expired.code(), ErrorCode::QuoteExpired.code());
 
     database.cleanup().await;
 }

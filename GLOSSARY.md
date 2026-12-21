@@ -2,7 +2,7 @@
 
 ## RPC Result
 
-`common.v1.Result` 是跨服务 RPC 响应体中的统一错误信封，字段为 `err_code`、`message` 和 `fields`。每个响应消息都用字段号 `100` 携带可选的 `result`；未设置表示成功，设置表示调用方或业务域可以处理的 4xx 错误。
+`common.v1.Result` 是跨服务 RPC 响应体中的统一错误信封，字段为 `int32 err_code`、`message` 和 `fields`。每个响应消息都用字段号 `100` 携带可选的 `result`；未设置表示成功，设置表示调用方或业务域可以处理的 4xx 错误。
 
 ## 预期错误
 
@@ -14,15 +14,19 @@
 
 ## `err_code`
 
-稳定的字符串错误码，例如 `unauthenticated`、`insufficient_funds`、`quote_expired` 和 `invalid_input`。`err_code` 是跨 RPC、HTTP 与移动端共享的契约标识，不随展示文案变化。
+稳定的 `int32` 公共业务错误码，由 `payments_shared::platform::errors::ErrorCode` 统一枚举和映射。前三位是 HTTP 状态码，后两位是同类错误内的稳定子码：例如 `40100` 表示未认证，`42200` 表示参数校验失败，`42203` 表示余额不足，`42208` 表示报价过期。`err_code / 100` 即 HTTP 状态码。
+
+## `message`
+
+`message` 保存面向调用方的可读错误信息或具体原因；`err_code` 只表达稳定的错误分类，不承载展示文案。
 
 ## 字段错误
 
 `Result.fields` 保存字段名到具体校验文案的映射，例如 `{"amount": "must be positive"}`。它避免跨 RPC 后只剩 `invalid input: amount` 而丢失具体原因。
 
-## 状态码注册表
+## `ErrorCode` 注册表
 
-`payments_shared::platform::errors::status_for_code` 是 `err_code` 到 HTTP 状态码的唯一映射。未知或空的 `err_code` 视为内部错误；5xx 错误码不应出现在 `Result` 中。
+`ErrorCode` 是内置公共业务错误的唯一来源，负责 `code()`、`status()`、默认 `message()` 和 `from_code()`。未知或空的 `err_code` 视为内部错误；5xx 错误码不应出现在 `Result` 中。
 
 ## 前门翻译
 
@@ -30,7 +34,7 @@ gateway 和 admin 是 HTTP 前门。它们把 `Result` 或 `Micro-Error` 转成�
 
 ## RPC 错误边界
 
-`payments_shared::platform::rpc` 提供共享边界：
+`payments_shared::platform::rpc` 提供共享边界，内部 `AppError` 持有 `ErrorCode`、`message`、可选字段错误和错误源：
 
 - `HasResult`：响应类型携带错误信封的能力。
 - `finish`：服务端把 `Result<T, AppError>` 转成响应或 `Micro-Error`。

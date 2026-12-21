@@ -15,7 +15,7 @@ rust-micro 的 `Micro-Error` 只有 `id`、`code`、`detail` 和 `status`，无�
 
 ```proto
 message Result {
-  string err_code = 1;
+  int32 err_code = 1;
   string message = 2;
   map<string, string> fields = 3;
 }
@@ -27,9 +27,9 @@ message Result {
 
 - 4xx 预期错误（参数校验、认证、权限、不存在、冲突、业务规则拒绝）写入响应体的 `Result`。
 - 5xx、内部错误、传输错误和框架错误继续使用 `rust_micro::Error`。
-- `err_code` 保持字符串，冻结现有移动端和 HTTP 契约使用的错误码。
-- `fields` 保存逐字段校验文案。
-- `platform::errors::status_for_code` 是 `err_code` 到 HTTP 状态码的唯一注册表；未知或空错误码、以及出现在 `Result` 中的 5xx 错误码都按内部错误处理。
+- `err_code` 使用 `int32`，由共享 `ErrorCode` 枚举统一抽象内置公共业务错误；前三位是 HTTP 状态码，后两位是稳定子码（如 `42203 = insufficient_funds`、`42208 = quote_expired`）。
+- 具体错误信息写入 `message`，字段级校验文案写入 `fields`。
+- `ErrorCode::{code, status, message, from_code}` 是错误码、HTTP 状态码和默认消息的唯一来源；未知或空错误码、以及出现在 `Result` 中的 5xx 错误码都按内部错误处理。
 - `platform::rpc` 提供 `HasResult`、`finish` 和 `check`，服务端和客户端不各自实现信封逻辑。
 
 由于服务尚未上线，本次直接切换所有 36 个响应消息、服务端 handler、客户端和测试，不保留 `Micro-Error` 文案兼容层或 `v2` proto 包。
@@ -39,9 +39,9 @@ gateway 与 admin 保留各自的 HTTP 前门职责，但删除基于文案的�
 ## 后果
 
 - 业务拒绝不再触发 rust-micro 节点不健康标记。
-- 调用方可以依赖稳定的 `err_code` 和逐字段 `fields`，不需要解析英文文案。
-- 新增错误码时必须同时更新 `status_for_code` 和测试；否则服务端会把它视为内部错误。
-- 5xx 仍通过 `Micro-Error` 传输，前门按状态码统一映射为 `upstream_unavailable`、`upstream_timeout` 或 `internal`。
+- 调用方可以依赖稳定的数值 `err_code`、`message` 和逐字段 `fields`，不需要解析英文文案。
+- 新增内置业务错误时必须增加 `ErrorCode` 枚举项及其编号、默认消息和状态推导测试；未知编号会按内部错误处理。
+- 5xx 仍通过 `Micro-Error` 传输，前门按状态码统一映射为 `ErrorCode::UpstreamUnavailable`、`ErrorCode::UpstreamTimeout` 或 `ErrorCode::Internal`。
 - 所有 RPC 响应都多出一个可选的字段 `100`，线协议体积在成功路径上只增加空字段开销。
 
 ## 考虑过的替代方案
@@ -53,6 +53,10 @@ gateway 与 admin 保留各自的 HTTP 前门职责，但删除基于文案的�
 ### 保留 `Micro-Error` 并继续匹配文案
 
 文案会随展示语言和措辞变化，字段校验信息仍会丢失，并且每个前门都需要维护一套重复且容易漂移的分类逻辑。
+
+### 使用字符串业务错误码
+
+字符串错误码在跨语言边界需要重复维护常量，容易拼写漂移；数值枚举更紧凑，配合 `message` 保留可读信息。
 
 ### 在 `Result` 中同时保留 `status` 和 `code`
 

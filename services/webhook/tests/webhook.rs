@@ -28,7 +28,12 @@ use payments_shared::{
     db::migrations,
     events::{Event, transfer as transfer_events},
     money::Currency,
-    platform::{authn::Verifier, config::Env, errors::AppError, rpc},
+    platform::{
+        authn::Verifier,
+        config::Env,
+        errors::{AppError, ErrorCode},
+        rpc,
+    },
 };
 use rust_micro::{
     Context, broker::memory::MemoryBroker, cmd::Config as MicroConfig,
@@ -452,7 +457,7 @@ async fn fan_out_writes_deliveries_once_per_endpoint_and_event() {
     assert!(stored["created_at"].is_string());
 
     let error = fanout.fan_out(b"not json").await.unwrap_err();
-    assert_eq!(error.code(), "undecodable");
+    assert_eq!(error.code(), ErrorCode::Undecodable.code());
 
     database.cleanup().await;
 }
@@ -630,7 +635,7 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     )
     .unwrap_err();
     assert_eq!(anonymous_error.status(), 401);
-    assert_eq!(anonymous_error.code(), "unauthenticated");
+    assert_eq!(anonymous_error.code(), ErrorCode::Unauthenticated.code());
 
     let bad = check(
         webhooks
@@ -645,7 +650,7 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     )
     .unwrap_err();
     assert_eq!(bad.status(), 422);
-    assert_eq!(bad.code(), "invalid_input");
+    assert_eq!(bad.code(), ErrorCode::InvalidInput.code());
     let fields = bad.fields().expect("validation fields");
     assert!(fields.contains_key("url"), "{fields:?}");
     assert!(fields.contains_key("event_types"), "{fields:?}");
@@ -726,7 +731,7 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     )
     .unwrap_err();
     assert_eq!(bad_query.status(), 422);
-    assert_eq!(bad_query.code(), "invalid_input");
+    assert_eq!(bad_query.code(), ErrorCode::InvalidInput.code());
     assert!(
         bad_query
             .fields()
@@ -760,7 +765,7 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     )
     .unwrap_err();
     assert_eq!(other_replay.status(), 404);
-    assert_eq!(other_replay.code(), "not_found");
+    assert_eq!(other_replay.code(), ErrorCode::NotFound.code());
     assert_eq!(other_replay.message(), "webhook delivery not found");
 
     webhooks
@@ -784,7 +789,7 @@ async fn grpc_api_manages_endpoints_deliveries_and_replays() {
     )
     .unwrap_err();
     assert_eq!(deleted_again.status(), 404);
-    assert_eq!(deleted_again.code(), "not_found");
+    assert_eq!(deleted_again.code(), ErrorCode::NotFound.code());
     assert_eq!(deleted_again.message(), "webhook endpoint not found");
 
     rpc.stop().await.unwrap();

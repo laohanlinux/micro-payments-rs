@@ -13,7 +13,7 @@ use console_api::{
     tasks,
 };
 
-use crate::platform::errors::AppError;
+use crate::platform::errors::{AppError, ErrorCode};
 
 use super::tokio_console_addr;
 
@@ -29,8 +29,8 @@ const RIGHT_ALIGNED: [bool; 12] = [
 /// tokio-console task list view.
 pub async fn task_trace(seconds: u64) -> Result<String, AppError> {
     let addr = tokio_console_addr().ok_or_else(|| {
-        AppError::request(
-            "unavailable",
+        AppError::new(
+            ErrorCode::Unavailable,
             "tokio-console is disabled; unset TOKIO_CONSOLE_ENABLE=0 and restart the service",
         )
     })?;
