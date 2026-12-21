@@ -130,8 +130,26 @@ export default function Users() {
 
   return (
     <section className="panel">
-      <div className="toolbar">
-        <h2>用户角色管理</h2>
+      <header className="page-head">
+        <div className="page-head-copy">
+          <p className="eyebrow">Access control</p>
+          <h2>用户角色管理</h2>
+          <p className="page-subtitle">
+            搜索内部账号、维护管理员与审核员角色，并从用户行直接追踪审计记录。
+          </p>
+        </div>
+        <div className="page-head-actions">
+          <span className="meta-chip">本页 {users.length} 条</span>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setReloadKey((key) => key + 1)}
+          >
+            刷新
+          </button>
+        </div>
+      </header>
+      <div className="filter-bar" aria-label="用户筛选">
         <div className="search-field">
           <label htmlFor="user-search">搜索邮箱</label>
           <input
@@ -155,9 +173,6 @@ export default function Users() {
             <option value="none">无角色</option>
           </select>
         </div>
-        <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>
-          刷新
-        </button>
       </div>
       {status && (
         <p role="status" className="notice">
@@ -170,79 +185,92 @@ export default function Users() {
         </p>
       )}
       {loading && users.length === 0 ? (
-        <p className="muted">加载中…</p>
+        <p className="muted empty-state">加载中…</p>
       ) : users.length === 0 ? (
-        <p className="muted">暂无用户</p>
+        <p className="muted empty-state">暂无用户</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>邮箱</th>
-              <th>用户 ID</th>
-              <th>角色</th>
-              <th>创建时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((user) => {
-              const isSelf = currentUser?.id === user.id;
-              return (
-                <tr key={user.id}>
-                  <td>{user.email}</td>
-                  <td>
-                    <code>{user.id}</code>
-                  </td>
-                  <td>
-                    {user.roles.length > 0
-                      ? user.roles.map(roleLabel).join(' / ')
-                      : '—'}
-                  </td>
-                  <td>{formatTime(user.created_at)}</td>
-                  <td>
-                    <div className="actions">
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => edit(user)}
-                        disabled={isSelf}
-                        title={isSelf ? '不能修改自己的角色' : undefined}
-                      >
-                        编辑角色
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() =>
-                          navigate(`/audit?source=auth&query=${encodeURIComponent(user.id)}`)
-                        }
-                      >
-                        审计记录
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>邮箱</th>
+                <th>用户 ID</th>
+                <th>角色</th>
+                <th>创建时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((user) => {
+                const isSelf = currentUser?.id === user.id;
+                return (
+                  <tr key={user.id}>
+                    <td>{user.email}</td>
+                    <td>
+                      <code>{user.id}</code>
+                    </td>
+                    <td>
+                      {user.roles.length > 0 ? (
+                        <div className="role-list">
+                          {user.roles.map((role) => (
+                            <span key={role} className="role-chip">
+                              {roleLabel(role)}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="cell-time">{formatTime(user.created_at)}</td>
+                    <td>
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => edit(user)}
+                          disabled={isSelf}
+                          title={isSelf ? '不能修改自己的角色' : undefined}
+                        >
+                          编辑角色
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() =>
+                            navigate(`/audit?source=auth&query=${encodeURIComponent(user.id)}`)
+                          }
+                        >
+                          审计记录
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
       <div className="pagination">
-        <button
-          type="button"
-          className="secondary"
-          onClick={previousPage}
-          disabled={pageIndex === 0}
-        >
-          上一页
-        </button>
-        <button type="button" className="secondary" onClick={nextPage} disabled={!nextCursor}>
-          下一页
-        </button>
+        <span className="page-index">第 {pageIndex + 1} 页</span>
+        <div className="pager-actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={previousPage}
+            disabled={pageIndex === 0}
+          >
+            上一页
+          </button>
+          <button type="button" className="secondary" onClick={nextPage} disabled={!nextCursor}>
+            下一页
+          </button>
+        </div>
       </div>
       {editing && (
         <Modal title="编辑角色" onClose={() => setEditing(null)}>
-          <p className="muted">{editing.email}</p>
+          <p className="muted modal-id">{editing.email}</p>
           <div className="role-options">
             {ROLE_OPTIONS.map((option) => (
               <label key={option.value} className="checkbox-label">
@@ -263,7 +291,7 @@ export default function Users() {
               {modalError}
             </p>
           )}
-          <div className="pagination">
+          <div className="modal-actions">
             <button type="button" className="secondary" onClick={() => setEditing(null)}>
               取消
             </button>

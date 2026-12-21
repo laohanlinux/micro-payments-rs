@@ -49,7 +49,7 @@ export default function TransferDetailModal({
 
   return (
     <Modal title="转账详情" onClose={onClose} wide>
-      <p className="muted">转账 {id}</p>
+      <p className="muted modal-id">转账 {id}</p>
       {loading && <p className="muted">加载中…</p>}
       {error && (
         <p role="alert" className="error">
@@ -88,58 +88,62 @@ export default function TransferDetailModal({
           {detail.risk_decisions.length === 0 ? (
             <p className="muted">暂无风险决策</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>时间</th>
-                  <th>决策</th>
-                  <th>决策者</th>
-                  <th>原因</th>
-                  <th>备注</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detail.risk_decisions.map((decision, index) => (
-                  <tr key={`${decision.created_at}-${index}`}>
-                    <td>{formatTime(decision.created_at)}</td>
-                    <td>{decisionLabel(decision.decision)}</td>
-                    <td>{decision.decided_by}</td>
-                    <td>{decision.reasons.length > 0 ? decision.reasons.join('、') : '—'}</td>
-                    <td>{decision.note || '—'}</td>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>决策</th>
+                    <th>决策者</th>
+                    <th>原因</th>
+                    <th>备注</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {detail.risk_decisions.map((decision, index) => (
+                    <tr key={`${decision.created_at}-${index}`}>
+                      <td className="cell-time">{formatTime(decision.created_at)}</td>
+                      <td>{decisionLabel(decision.decision)}</td>
+                      <td>{decision.decided_by}</td>
+                      <td>{decision.reasons.length > 0 ? decision.reasons.join('、') : '—'}</td>
+                      <td>{decision.note || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           <h3>执行步骤</h3>
           {detail.steps.length === 0 ? (
             <p className="muted">暂无执行步骤</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>时间</th>
-                  <th>步骤</th>
-                  <th>结果</th>
-                  <th>详情</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detail.steps.map((step, index) => (
-                  <tr key={`${step.created_at}-${index}`}>
-                    <td>{formatTime(step.created_at)}</td>
-                    <td>{step.step}</td>
-                    <td>{outcomeLabel(step.outcome)}</td>
-                    <td>{step.detail || '—'}</td>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>步骤</th>
+                    <th>结果</th>
+                    <th>详情</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {detail.steps.map((step, index) => (
+                    <tr key={`${step.created_at}-${index}`}>
+                      <td className="cell-time">{formatTime(step.created_at)}</td>
+                      <td>{step.step}</td>
+                      <td>{outcomeLabel(step.outcome)}</td>
+                      <td>{step.detail || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}
       {detail && detail.state === 'in_review' && (onApprove || onReject) && (
-        <div className="pagination">
+        <div className="modal-actions">
           {onReject && (
             <button type="button" className="secondary" onClick={onReject}>
               拒绝

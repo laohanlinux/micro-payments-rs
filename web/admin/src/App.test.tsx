@@ -97,6 +97,49 @@ describe('admin app shell', () => {
       expect.objectContaining({ credentials: 'same-origin' }),
     );
   });
+
+  it('filters sidebar navigation and collapses into an icon rail', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.startsWith('/api/reviews')) {
+        return reply(200, { transfers: [], next_cursor: '' });
+      }
+      return reply(200, {
+        user: {
+          id: 'u3',
+          email: 'ops@example.com',
+          roles: ['admin', 'reviewer'],
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/reviews']}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('ops@example.com');
+    expect(screen.getByRole('link', { name: '转账审核' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: '审计日志' })).toBeInTheDocument();
+
+    const search = screen.getByLabelText('搜索导航');
+    await user.type(search, '审计');
+    expect(screen.getByRole('link', { name: '审计日志' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '转账审核' })).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.click(screen.getByRole('button', { name: '折叠侧边栏' }));
+    expect(screen.getByRole('button', { name: '展开侧边栏' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.getByRole('link', { name: '用户角色' })).toBeInTheDocument();
+  });
 });
 
 

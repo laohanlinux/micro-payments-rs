@@ -85,8 +85,26 @@ export default function Transfers() {
 
   return (
     <section className="panel">
-      <div className="toolbar">
-        <h2>转账记录</h2>
+      <header className="page-head">
+        <div className="page-head-copy">
+          <p className="eyebrow">Transfer ledger</p>
+          <h2>转账记录</h2>
+          <p className="page-subtitle">
+            按状态与用户筛选历史转账，查看风险决策与 saga 执行步骤。
+          </p>
+        </div>
+        <div className="page-head-actions">
+          <span className="meta-chip">本页 {transfers.length} 条</span>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setReloadKey((key) => key + 1)}
+          >
+            刷新
+          </button>
+        </div>
+      </header>
+      <div className="filter-bar" aria-label="转账筛选">
         <div className="search-field">
           <label htmlFor="transfer-state">状态</label>
           <select
@@ -112,12 +130,11 @@ export default function Transfers() {
             placeholder="输入完整用户 UUID"
           />
         </div>
-        <button type="button" className="secondary" onClick={clearFilters}>
-          清空筛选
-        </button>
-        <button type="button" className="secondary" onClick={() => setReloadKey((key) => key + 1)}>
-          刷新
-        </button>
+        <div className="filter-actions">
+          <button type="button" className="secondary" onClick={clearFilters}>
+            清空筛选
+          </button>
+        </div>
       </div>
       {error && (
         <p role="alert" className="error">
@@ -125,63 +142,74 @@ export default function Transfers() {
         </p>
       )}
       {loading && transfers.length === 0 ? (
-        <p className="muted">加载中…</p>
+        <p className="muted empty-state">加载中…</p>
       ) : transfers.length === 0 ? (
-        <p className="muted">暂无转账记录</p>
+        <p className="muted empty-state">暂无转账记录</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>创建时间</th>
-              <th>转账 ID</th>
-              <th>用户 ID</th>
-              <th>状态</th>
-              <th>金额</th>
-              <th>钱包</th>
-              <th>风险原因</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {transfers.map((item) => (
-              <tr key={item.id}>
-                <td>{formatTime(item.created_at)}</td>
-                <td>{item.id}</td>
-                <td>{item.user_id}</td>
-                <td>{stateLabel(item.state)}</td>
-                <td>{formatAmount(item.amount, item.currency)}</td>
-                <td>
-                  {item.from_wallet_id}
-                  <br />
-                  → {item.to_wallet_id}
-                </td>
-                <td>{item.risk_reasons.length > 0 ? item.risk_reasons.join('、') : '—'}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => setDetailTarget(item)}
-                  >
-                    详情
-                  </button>
-                </td>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>创建时间</th>
+                <th>转账 ID</th>
+                <th>用户 ID</th>
+                <th>状态</th>
+                <th>金额</th>
+                <th>钱包</th>
+                <th>风险原因</th>
+                <th>操作</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {transfers.map((item) => (
+                <tr key={item.id}>
+                  <td className="cell-time">{formatTime(item.created_at)}</td>
+                  <td className="cell-id">{item.id}</td>
+                  <td className="cell-id">{item.user_id}</td>
+                  <td>
+                    <span className="state-chip" data-state={item.state}>
+                      {stateLabel(item.state)}
+                    </span>
+                  </td>
+                  <td className="amount-cell">{formatAmount(item.amount, item.currency)}</td>
+                  <td className="wallet-cell">
+                    {item.from_wallet_id}
+                    <br />
+                    → {item.to_wallet_id}
+                  </td>
+                  <td className="risk-cell">
+                    {item.risk_reasons.length > 0 ? item.risk_reasons.join('、') : '—'}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => setDetailTarget(item)}
+                    >
+                      详情
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <div className="pagination">
-        <button
-          type="button"
-          className="secondary"
-          onClick={previousPage}
-          disabled={pageIndex === 0}
-        >
-          上一页
-        </button>
-        <button type="button" className="secondary" onClick={nextPage} disabled={!nextCursor}>
-          下一页
-        </button>
+        <span className="page-index">第 {pageIndex + 1} 页</span>
+        <div className="pager-actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={previousPage}
+            disabled={pageIndex === 0}
+          >
+            上一页
+          </button>
+          <button type="button" className="secondary" onClick={nextPage} disabled={!nextCursor}>
+            下一页
+          </button>
+        </div>
       </div>
       {detailTarget && (
         <TransferDetailModal
