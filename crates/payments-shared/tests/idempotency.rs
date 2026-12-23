@@ -335,6 +335,77 @@ async fn a_duplicate_while_the_first_is_running_is_in_progress() {
 }
 
 #[tokio::test]
+async fn an_expired_claim_cannot_release_a_newer_workers_claim() {
+    let Some(database) = TestSchema::new("lease-race").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let store = Store::new(database.pool.clone());
+    let first_started = Arc::new(tokio::sync::Notify::new());
+    let first_release = Arc::new(tokio::sync::Notify::new());
+    let second_started = Arc::new(tokio::sync::Notify::new());
+    let second_release = Arc::new(tokio::sync::Notify::new());
+
+    let first = {
+        let store = store.clone();
+        let started = first_started.clone();
+        let release = first_release.clone();
+        tokio::spawn(async move {
+            store
+                .run(&key("e", 500), async move |_tx| {
+                    started.notify_one();
+                    release.notified().await;
+                    Err::<Response, _>(AppError::from(ErrorCode::InsufficientFunds))
+                })
+                .await
+        })
+    };
+    first_started.notified().await;
+
+    // Simulate the first request outliving its lease while still running.
+    sqlx::query(
+        "UPDATE idempotency_keys SET locked_at = now() - interval '2 minutes' WHERE key = 'e'",
+    )
+    .execute(&database.pool)
+    .await
+    .unwrap();
+
+    let second = {
+        let store = store.clone();
+        let started = second_started.clone();
+        let release = second_release.clone();
+        tokio::spawn(async move {
+            store
+                .run(&key("e", 500), async move |_tx| {
+                    started.notify_one();
+                    release.notified().await;
+                    Response::json(201, &json!({"run": "second"}))
+                })
+                .await
+        })
+    };
+    second_started.notified().await;
+
+    // The first worker fails and releases its expired claim. It must not
+    // delete the live claim owned by the second worker.
+    first_release.notify_one();
+    assert!(first.await.unwrap().is_err());
+    let live: Option<String> =
+        sqlx::query_scalar("SELECT status FROM idempotency_keys WHERE key = 'e'")
+            .fetch_optional(&database.pool)
+            .await
+            .unwrap();
+    assert_eq!(live.as_deref(), Some("in_progress"));
+
+    second_release.notify_one();
+    let response = second.await.unwrap().unwrap();
+    assert_eq!(response.body, b"{\"run\":\"second\"}\n");
+    assert!(!response.replayed);
+
+    database.cleanup().await;
+}
+
+#[tokio::test]
 async fn expired_keys_are_cleaned_up() {
     let Some(database) = TestSchema::new("cleanup").await else {
         eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");

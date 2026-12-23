@@ -4,6 +4,7 @@
 use std::{future::Future, time::Duration};
 
 use axum::{body::Body, response::Response as HttpResponse};
+use chrono::{DateTime, Utc};
 use http::{StatusCode, header::CONTENT_TYPE};
 use rand::Rng as _;
 use redis::aio::ConnectionManager;
@@ -145,7 +146,7 @@ fn cache_key(key: &Key) -> String {
 }
 
 enum Claim {
-    Claimed,
+    Claimed(DateTime<Utc>),
     Replayed(Response),
 }
 
@@ -177,17 +178,17 @@ impl Store {
             return Ok(response);
         }
 
-        match self.claim(key).await? {
+        let token = match self.claim(key).await? {
             Claim::Replayed(response) => {
                 self.remember(key, &response).await;
                 return Ok(response);
             }
-            Claim::Claimed => {}
-        }
+            Claim::Claimed(token) => token,
+        };
 
         let mut backoff = Duration::from_millis(10);
         for attempt in 1..=postgres::MAX_ATTEMPTS {
-            match self.attempt(key, &mut work).await {
+            match self.attempt(key, &token, &mut work).await {
                 Ok(response) => {
                     self.remember(key, &response).await;
                     return Ok(response);
@@ -200,7 +201,7 @@ impl Store {
                         backoff = backoff.saturating_mul(2);
                         continue;
                     }
-                    self.release(key).await;
+                    self.release(key, &token).await;
                     return Err(error);
                 }
             }
@@ -302,33 +303,46 @@ impl Store {
 
     async fn claim(&self, key: &Key) -> Result<Claim, AppError> {
         let mut transaction = self.pool.begin().await.map_err(AppError::internal)?;
-        let inserted = sqlx::query(
+        let inserted: Option<DateTime<Utc>> = sqlx::query_scalar(
             r#"
             INSERT INTO idempotency_keys (scope, key, fingerprint, expires_at)
             VALUES ($1, $2, $3, now() + make_interval(secs => $4))
             ON CONFLICT (scope, key) DO NOTHING
+            RETURNING locked_at
             "#,
         )
         .bind(&key.scope)
         .bind(&key.value)
         .bind(key.fingerprint.as_slice())
         .bind(TTL_SECONDS)
-        .execute(&mut *transaction)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(AppError::internal)?;
 
-        if inserted.rows_affected() == 0
-            && let Some(response) = existing(&mut transaction, key).await?
-        {
+        if let Some(token) = inserted {
             transaction.commit().await.map_err(AppError::internal)?;
-            return Ok(Claim::Replayed(response));
+            return Ok(Claim::Claimed(token));
         }
 
-        transaction.commit().await.map_err(AppError::internal)?;
-        Ok(Claim::Claimed)
+        match existing(&mut transaction, key).await? {
+            Existing::Completed(response) => {
+                transaction.commit().await.map_err(AppError::internal)?;
+                Ok(Claim::Replayed(response))
+            }
+            Existing::Claimed(token) => {
+                transaction.commit().await.map_err(AppError::internal)?;
+                Ok(Claim::Claimed(token))
+            }
+            Existing::InProgress => Err(in_progress()),
+        }
     }
 
-    async fn attempt<F>(&self, key: &Key, work: &mut F) -> Result<Response, AppError>
+    async fn attempt<F>(
+        &self,
+        key: &Key,
+        token: &DateTime<Utc>,
+        work: &mut F,
+    ) -> Result<Response, AppError>
     where
         F: AsyncFnMut(&mut sqlx::Transaction<'_, Postgres>) -> Result<Response, AppError>,
     {
@@ -339,13 +353,14 @@ impl Store {
             r#"
             UPDATE idempotency_keys
             SET status = 'completed', response_code = $3, response_body = $4, completed_at = now()
-            WHERE scope = $1 AND key = $2 AND status = 'in_progress'
+            WHERE scope = $1 AND key = $2 AND status = 'in_progress' AND locked_at = $5
             "#,
         )
         .bind(&key.scope)
         .bind(&key.value)
         .bind(i32::from(response.status))
         .bind(response.body.as_slice())
+        .bind(token)
         .execute(&mut *transaction)
         .await
         .map_err(AppError::internal)?;
@@ -357,14 +372,16 @@ impl Store {
         Ok(response)
     }
 
-    async fn release(&self, key: &Key) {
+    async fn release(&self, key: &Key, token: &DateTime<Utc>) {
         let released = tokio::time::timeout(
             Duration::from_secs(5),
             sqlx::query(
-                "DELETE FROM idempotency_keys WHERE scope = $1 AND key = $2 AND status = 'in_progress'",
+                "DELETE FROM idempotency_keys
+                 WHERE scope = $1 AND key = $2 AND status = 'in_progress' AND locked_at = $3",
             )
             .bind(&key.scope)
             .bind(&key.value)
+            .bind(token)
             .execute(&self.pool),
         )
         .await;
@@ -376,10 +393,16 @@ impl Store {
     }
 }
 
+enum Existing {
+    Completed(Response),
+    Claimed(DateTime<Utc>),
+    InProgress,
+}
+
 async fn existing(
     transaction: &mut sqlx::Transaction<'_, Postgres>,
     key: &Key,
-) -> Result<Option<Response>, AppError> {
+) -> Result<Existing, AppError> {
     let row: Option<PgRow> = sqlx::query(
         r#"
         SELECT fingerprint, status, response_code, response_body,
@@ -410,7 +433,7 @@ async fn existing(
     if status == "completed" {
         let code: Option<i32> = row.try_get("response_code").map_err(AppError::internal)?;
         let body: Option<Vec<u8>> = row.try_get("response_body").map_err(AppError::internal)?;
-        return Ok(Some(Response {
+        return Ok(Existing::Completed(Response {
             status: code.unwrap_or(500) as u16,
             body: body.unwrap_or_default(),
             replayed: true,
@@ -419,14 +442,18 @@ async fn existing(
 
     let abandoned: bool = row.try_get("abandoned").map_err(AppError::internal)?;
     if !abandoned {
-        return Err(in_progress());
+        return Ok(Existing::InProgress);
     }
 
-    sqlx::query("UPDATE idempotency_keys SET locked_at = now() WHERE scope = $1 AND key = $2")
-        .bind(&key.scope)
-        .bind(&key.value)
-        .execute(&mut **transaction)
-        .await
-        .map_err(AppError::internal)?;
-    Ok(None)
+    let locked_at: DateTime<Utc> = sqlx::query_scalar(
+        "UPDATE idempotency_keys SET locked_at = now()
+         WHERE scope = $1 AND key = $2
+         RETURNING locked_at",
+    )
+    .bind(&key.scope)
+    .bind(&key.value)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(Existing::Claimed(locked_at))
 }

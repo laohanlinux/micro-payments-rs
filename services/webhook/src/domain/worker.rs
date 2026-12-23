@@ -7,6 +7,7 @@ use std::{
 };
 
 use chrono::Utc;
+use futures_util::StreamExt as _;
 use tokio::sync::Notify;
 
 use payments_shared::platform::{
@@ -85,6 +86,11 @@ impl Worker {
         tokio::pin!(shutdown);
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => break,
+                _ = std::future::ready(()) => {}
+            }
             match self.deliver_due().await {
                 Ok(n) if n == self.batch_size => continue, // there may be more
                 Ok(_) => {}
@@ -111,10 +117,11 @@ impl Worker {
         let due = dbw::claim_due(&self.pool, self.batch_size as i32)
             .await
             .map_err(|error| AppError::internal(error).context("claim deliveries"))?;
-        for delivery in &due {
-            self.deliver(delivery).await;
-        }
-        Ok(due.len())
+        let count = due.len();
+        futures_util::stream::iter(due.iter())
+            .for_each_concurrent(self.batch_size.max(1), |delivery| self.deliver(delivery))
+            .await;
+        Ok(count)
     }
 
     /// Makes one attempt, and records it: done, retry later, or give up.

@@ -28,7 +28,7 @@ use crate::{
         model::{
             Account, AccountBalance, AccountKind, Conversion, Direction, Discrepancy, Entry,
             FxQuote, Hold, HoldStatus, NewTransaction, PostedTransaction, Posting, Reconciliation,
-            StatementLine, TrialBalanceRow,
+            StatementLine, TransactionDescription, TrialBalanceRow,
         },
     },
 };
@@ -176,7 +176,7 @@ impl Store {
         let posted = insert_transaction(
             connection,
             &NewTransaction {
-                description: "deposit".to_owned(),
+                description: TransactionDescription::Deposit,
                 postings: vec![
                     Posting {
                         account_id: settlement.id,
@@ -256,7 +256,7 @@ impl Store {
         let posted = insert_transaction(
             connection,
             &NewTransaction {
-                description: "transfer".to_owned(),
+                description: TransactionDescription::Transfer,
                 postings: vec![
                     Posting {
                         account_id: from.id,
@@ -293,14 +293,13 @@ impl Store {
     pub async fn place_hold(
         &self,
         id: Uuid,
-        wallet: Account,
+        wallet_id: Uuid,
         amount: i64,
     ) -> Result<Hold, AppError> {
         let store = self.clone();
         self.in_tx(move |connection| {
             let store = store.clone();
-            let wallet = wallet.clone();
-            Box::pin(async move { store.place_hold_in(connection, id, wallet, amount).await })
+            Box::pin(async move { store.place_hold_in(connection, id, wallet_id, amount).await })
         })
         .await
     }
@@ -309,17 +308,20 @@ impl Store {
         &self,
         connection: &mut PgConnection,
         id: Uuid,
-        wallet: Account,
+        wallet_id: Uuid,
         amount: i64,
     ) -> Result<Hold, AppError> {
-        let wallet_id = wallet.id;
-
         lock_account(connection, wallet_id).await?;
         if let Some(hold) = get_hold(connection, id).await? {
             if hold.wallet_id != wallet_id || hold.amount != amount {
                 return Err(hold_conflict().context(format!("hold {id}")));
             }
             return Ok(hold);
+        }
+
+        let wallet = get_account(connection, wallet_id).await?;
+        if wallet.frozen {
+            return Err(wallet_frozen().context(format!("wallet {}", wallet.id)));
         }
 
         let balance = get_balance(connection, wallet_id).await?;
@@ -331,7 +333,7 @@ impl Store {
         let posted = insert_transaction(
             connection,
             &NewTransaction {
-                description: "hold".to_owned(),
+                description: TransactionDescription::Hold,
                 postings: vec![
                     Posting {
                         account_id: wallet_id,
@@ -415,7 +417,7 @@ impl Store {
         let posted = insert_transaction(
             connection,
             &NewTransaction {
-                description: format!("hold {}", status.as_str()),
+                description: status.into(),
                 postings: vec![
                     Posting {
                         account_id: holds.id,
@@ -577,7 +579,7 @@ impl Store {
         let posted = insert_transaction(
             connection,
             &NewTransaction {
-                description: "fx conversion".to_owned(),
+                description: TransactionDescription::FxConversion,
                 postings,
             },
         )
@@ -846,7 +848,7 @@ async fn insert_transaction(
     connection: &mut PgConnection,
     new: &NewTransaction,
 ) -> Result<PostedTransaction, AppError> {
-    let transaction = dbw::create_transaction(&mut *connection, &new.description)
+    let transaction = dbw::create_transaction(&mut *connection, new.description.as_str())
         .await
         .map_err(|error| AppError::internal(error).context("insert transaction"))?;
 

@@ -131,9 +131,43 @@ pub struct Posting {
     pub currency: String,
 }
 
+/// What a ledger transaction is for; stored as text in `transactions.description`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransactionDescription {
+    Deposit,
+    Transfer,
+    Hold,
+    HoldCaptured,
+    HoldReleased,
+    FxConversion,
+}
+
+impl TransactionDescription {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Deposit => "deposit",
+            Self::Transfer => "transfer",
+            Self::Hold => "hold",
+            Self::HoldCaptured => "hold captured",
+            Self::HoldReleased => "hold released",
+            Self::FxConversion => "fx conversion",
+        }
+    }
+}
+
+impl From<HoldStatus> for TransactionDescription {
+    fn from(status: HoldStatus) -> Self {
+        match status {
+            HoldStatus::Held => Self::Hold,
+            HoldStatus::Captured => Self::HoldCaptured,
+            HoldStatus::Released => Self::HoldReleased,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct NewTransaction {
-    pub description: String,
+    pub description: TransactionDescription,
     pub postings: Vec<Posting>,
 }
 

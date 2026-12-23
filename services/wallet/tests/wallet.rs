@@ -33,7 +33,10 @@ use wallet::{
         StatementPageParams, UseQuoteParams,
     },
     domain::{
-        model::{NewTransaction, PostedTransaction, Posting, STATEMENT_HEADER, StatementLine},
+        model::{
+            NewTransaction, PostedTransaction, Posting, STATEMENT_HEADER, StatementLine,
+            TransactionDescription,
+        },
         service::{QuoteRequest, SETTLEMENT_ACCOUNT},
     },
     jobs::{Elector, Job, Runner},
@@ -278,6 +281,33 @@ fn statement_records_format_like_go() {
         currency: "XYZ".to_owned(),
     };
     assert!(unknown.record().is_err());
+}
+
+#[test]
+fn transaction_descriptions_keep_their_stored_text() {
+    let cases = [
+        (TransactionDescription::Deposit, "deposit"),
+        (TransactionDescription::Transfer, "transfer"),
+        (TransactionDescription::Hold, "hold"),
+        (TransactionDescription::HoldCaptured, "hold captured"),
+        (TransactionDescription::HoldReleased, "hold released"),
+        (TransactionDescription::FxConversion, "fx conversion"),
+    ];
+    for (description, expected) in cases {
+        assert_eq!(description.as_str(), expected);
+    }
+    assert_eq!(
+        TransactionDescription::from(HoldStatus::Held),
+        TransactionDescription::Hold
+    );
+    assert_eq!(
+        TransactionDescription::from(HoldStatus::Captured),
+        TransactionDescription::HoldCaptured
+    );
+    assert_eq!(
+        TransactionDescription::from(HoldStatus::Released),
+        TransactionDescription::HoldReleased
+    );
 }
 
 // ---------- service rules ----------
@@ -679,7 +709,7 @@ async fn the_ledger_rejects_an_unbalanced_transaction() {
     let result = service
         .store()
         .post_transaction(NewTransaction {
-            description: "unbalanced".to_owned(),
+            description: TransactionDescription::Deposit,
             postings: vec![Posting {
                 account_id: wallet,
                 direction: wallet::domain::model::Direction::Debit,
@@ -1556,4 +1586,43 @@ async fn elector_keeps_one_leader_and_hands_over() {
     let _ = tx2.send(true);
     task2.await.unwrap();
     assert_eq!(active.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn elector_recampaigns_when_its_leader_exits() {
+    let Some(dsn) = std::env::var("MICRO_PAYMENTS_TEST_DATABASE_URL").ok() else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let lock = format!("test-jobs-lead-exit-{}", Uuid::new_v4());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counter = starts.clone();
+    let lead = move |_stop: watch::Receiver<bool>| {
+        let counter = counter.clone();
+        Box::pin(async move {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    };
+
+    let mut elector = Elector::new(&dsn, &lock);
+    elector.retry = Duration::from_millis(10);
+    let (tx, rx) = watch::channel(false);
+    let task = tokio::spawn(async move { elector.run_until(lead, rx).await });
+
+    for _ in 0..200 {
+        if starts.load(Ordering::SeqCst) >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        starts.load(Ordering::SeqCst) >= 2,
+        "the elector kept a dead leader instead of campaigning again"
+    );
+
+    let _ = tx.send(true);
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("elector did not stop")
+        .unwrap();
 }

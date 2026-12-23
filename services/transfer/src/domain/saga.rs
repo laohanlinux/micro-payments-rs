@@ -3,6 +3,7 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use chrono::Utc;
+use futures_util::StreamExt as _;
 use tokio::sync::Notify;
 
 use tracing::Instrument as _;
@@ -13,55 +14,10 @@ use crate::domain::{
     model::{Step, Transfer, is_stale, rejection, rejection_reason},
     risk::Decision,
     screener::Screener,
-    state::State,
+    state::{Action, State},
     store::Store,
     wallet::Wallet,
 };
-
-#[derive(Clone, Copy)]
-enum Action {
-    Hold,
-    Capture,
-    Release,
-    TimedOut,
-}
-
-struct SagaStep {
-    name: &'static str,
-    action: Action,
-    next: Option<State>,
-    rejected: Option<State>,
-}
-
-fn saga(state: State) -> Option<SagaStep> {
-    Some(match state {
-        State::Pending => SagaStep {
-            name: "hold",
-            action: Action::Hold,
-            next: Some(State::FundsHeld),
-            rejected: Some(State::Failed),
-        },
-        State::InReview => SagaStep {
-            name: "review",
-            action: Action::TimedOut,
-            next: None,
-            rejected: Some(State::Compensating),
-        },
-        State::FundsHeld => SagaStep {
-            name: "capture",
-            action: Action::Capture,
-            next: Some(State::Completed),
-            rejected: Some(State::Compensating),
-        },
-        State::Compensating => SagaStep {
-            name: "release",
-            action: Action::Release,
-            next: Some(State::Reversed),
-            rejected: None,
-        },
-        State::Completed | State::Failed | State::Reversed => return None,
-    })
-}
 
 /// Drives transfers through the saga, one step at a time. Any number can run:
 /// claims and versions keep them out of each other's way.
@@ -87,7 +43,7 @@ impl Orchestrator {
             screener,
             wake: Arc::new(Notify::new()),
             batch_size: 10,
-            lease: Duration::from_secs(10),
+            lease: Duration::from_secs(30),
             poll: Duration::from_secs(1),
             backoff: Duration::from_secs(1),
         }
@@ -113,6 +69,11 @@ impl Orchestrator {
         );
         tokio::pin!(shutdown);
         loop {
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => break,
+                _ = std::future::ready(()) => {}
+            }
             match self.run_once().await {
                 Ok(n) if n > 0 => continue,
                 Ok(_) => {}
@@ -137,9 +98,9 @@ impl Orchestrator {
     pub async fn run_once(&self) -> Result<usize, AppError> {
         let batch = self.store.claim(self.batch_size, self.lease).await?;
         let count = batch.len();
-        for transfer in batch {
-            self.step(transfer).await;
-        }
+        futures_util::stream::iter(batch)
+            .for_each_concurrent(self.batch_size.max(1), |transfer| self.step(transfer))
+            .await;
         Ok(count)
     }
 
@@ -154,7 +115,11 @@ impl Orchestrator {
             .as_ref()
             .map(|trace| trace.trace_id_hex())
             .unwrap_or_default();
-        let step_name = saga(transfer.state).map(|step| step.name).unwrap_or("none");
+        let step_name = transfer
+            .state
+            .transition()
+            .map(|step| step.name)
+            .unwrap_or("none");
         let trace = context
             .trace
             .clone()
@@ -186,7 +151,7 @@ impl Orchestrator {
     }
 
     async fn step_inner(&self, mut transfer: Transfer) -> bool {
-        let Some(step) = saga(transfer.state) else {
+        let Some(step) = transfer.state.transition() else {
             return true;
         };
         let name = step.name;

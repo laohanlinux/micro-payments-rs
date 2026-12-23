@@ -431,6 +431,103 @@ async fn grpc_transfers_are_idempotent_and_report_insufficient_funds() {
 }
 
 #[tokio::test]
+async fn grpc_deposit_cannot_credit_another_users_wallet() {
+    let Some(database) = TestSchema::new("deposit_owner").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let harness = start(&database.pool).await;
+    let service = wallet_service(&database.pool);
+    let foreign = service
+        .create_wallet(&Uuid::new_v4().to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+
+    let error = rpc::check(
+        harness
+            .wallet
+            .deposit(
+                &authorized(&harness.token),
+                &pb::DepositRequest {
+                    idempotency_key: "foreign-deposit".to_owned(),
+                    wallet_id: foreign.to_string(),
+                    amount: Some(pb::Money {
+                        amount_minor: 1_000,
+                        currency: "USD".to_owned(),
+                    }),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 404);
+    assert_eq!(error.code(), ErrorCode::NotFound.code());
+    assert_eq!(error.message(), "wallet not found");
+    assert_eq!(service.balance(foreign).await.unwrap().balance, 0);
+
+    harness.service.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn grpc_transfer_cannot_debit_another_users_wallet() {
+    let Some(database) = TestSchema::new("transfer_owner").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let harness = start(&database.pool).await;
+    let service = wallet_service(&database.pool);
+    let victim = service
+        .create_wallet(&Uuid::new_v4().to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    service
+        .deposit(
+            victim,
+            wallet::domain::Money {
+                amount: 5_000,
+                currency: "USD".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let attacker = service
+        .create_wallet(&harness.user.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+
+    let error = rpc::check(
+        harness
+            .wallet
+            .transfer(
+                &authorized(&harness.token),
+                &pb::TransferRequest {
+                    idempotency_key: "foreign-transfer".to_owned(),
+                    from_wallet_id: victim.to_string(),
+                    to_wallet_id: attacker.to_string(),
+                    amount: Some(pb::Money {
+                        amount_minor: 1_000,
+                        currency: "USD".to_owned(),
+                    }),
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 422);
+    assert_eq!(error.code(), ErrorCode::InvalidInput.code());
+    assert_eq!(error.fields().unwrap()["from"], "no such wallet");
+    assert_eq!(service.balance(victim).await.unwrap().balance, 5_000);
+    assert_eq!(service.balance(attacker).await.unwrap().balance, 0);
+
+    harness.service.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
 async fn grpc_holds_capture_and_describe_wallets() {
     let Some(database) = TestSchema::new("holds").await else {
         eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
@@ -556,6 +653,104 @@ async fn grpc_holds_capture_and_describe_wallets() {
         "{}",
         released.message()
     );
+
+    harness.service.stop().await.unwrap();
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn grpc_hold_retry_returns_existing_hold_after_wallet_freeze() {
+    let Some(database) = TestSchema::new("hold_freeze").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let harness = start(&database.pool).await;
+    let service = wallet_service(&database.pool);
+    let wallet = service
+        .create_wallet(&harness.user.to_string(), "USD")
+        .await
+        .unwrap()
+        .id;
+    service
+        .deposit(
+            wallet,
+            wallet::domain::Money {
+                amount: 1_000,
+                currency: "USD".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let request = pb::HoldRequest {
+        hold_id: Uuid::new_v4().to_string(),
+        owner_id: harness.user.to_string(),
+        wallet_id: wallet.to_string(),
+        amount: Some(pb::Money {
+            amount_minor: 300,
+            currency: "USD".to_owned(),
+        }),
+    };
+    let first = harness
+        .holds
+        .hold(&anonymous(), &request)
+        .await
+        .unwrap()
+        .hold
+        .unwrap();
+    assert_eq!(first.status, "held");
+    assert_eq!(service.balance(wallet).await.unwrap().balance, 700);
+
+    sqlx::query("UPDATE accounts SET frozen = true WHERE id = $1")
+        .bind(wallet)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    let retried = harness
+        .holds
+        .hold(&anonymous(), &request)
+        .await
+        .unwrap()
+        .hold
+        .unwrap();
+    assert_eq!(retried.id, request.hold_id);
+    assert_eq!(retried.status, "held");
+    assert_eq!(service.balance(wallet).await.unwrap().balance, 700);
+
+    let fresh = rpc::check(
+        harness
+            .holds
+            .hold(
+                &anonymous(),
+                &pb::HoldRequest {
+                    hold_id: Uuid::new_v4().to_string(),
+                    ..request.clone()
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(fresh.code(), ErrorCode::WalletFrozen.code());
+    assert_eq!(service.balance(wallet).await.unwrap().balance, 700);
+
+    let conflict = rpc::check(
+        harness
+            .holds
+            .hold(
+                &anonymous(),
+                &pb::HoldRequest {
+                    amount: Some(pb::Money {
+                        amount_minor: 400,
+                        currency: "USD".to_owned(),
+                    }),
+                    ..request
+                },
+            )
+            .await,
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code(), ErrorCode::Conflict.code());
 
     harness.service.stop().await.unwrap();
     database.cleanup().await;

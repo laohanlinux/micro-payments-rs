@@ -271,7 +271,7 @@ impl WalletServiceService for WalletServiceHandler {
                     &request,
                 )?;
                 let amount = from_money(request.amount.as_ref());
-                let service = self.service.clone();
+                let service = self.service.as_user(scope);
                 let stored = self
                     .keys
                     .run(&key, async move |transaction| {
@@ -316,7 +316,7 @@ impl WalletServiceService for WalletServiceHandler {
                 let amount = from_money(request.amount.as_ref());
                 let from = request.from_wallet_id.clone();
                 let to = request.to_wallet_id.clone();
-                let service = self.service.clone();
+                let service = self.service.as_user(scope);
                 let stored = self
                     .keys
                     .run(&key, async move |transaction| {
