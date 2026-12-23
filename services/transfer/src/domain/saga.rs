@@ -3,6 +3,7 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use chrono::Utc;
+use futures_util::StreamExt as _;
 use tokio::sync::Notify;
 
 use tracing::Instrument as _;
@@ -42,7 +43,7 @@ impl Orchestrator {
             screener,
             wake: Arc::new(Notify::new()),
             batch_size: 10,
-            lease: Duration::from_secs(10),
+            lease: Duration::from_secs(30),
             poll: Duration::from_secs(1),
             backoff: Duration::from_secs(1),
         }
@@ -68,6 +69,11 @@ impl Orchestrator {
         );
         tokio::pin!(shutdown);
         loop {
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => break,
+                _ = std::future::ready(()) => {}
+            }
             match self.run_once().await {
                 Ok(n) if n > 0 => continue,
                 Ok(_) => {}
@@ -92,9 +98,9 @@ impl Orchestrator {
     pub async fn run_once(&self) -> Result<usize, AppError> {
         let batch = self.store.claim(self.batch_size, self.lease).await?;
         let count = batch.len();
-        for transfer in batch {
-            self.step(transfer).await;
-        }
+        futures_util::stream::iter(batch)
+            .for_each_concurrent(self.batch_size.max(1), |transfer| self.step(transfer))
+            .await;
         Ok(count)
     }
 

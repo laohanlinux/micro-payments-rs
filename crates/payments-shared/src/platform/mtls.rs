@@ -26,10 +26,19 @@ use rustls::{
     server::WebPkiClientVerifier,
 };
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use x509_parser::extensions::GeneralName;
 
 use crate::platform::{errors::AppError, http::error_response};
+
+/// A peer that connects but never completes the TLS handshake must not hold
+/// the listener. Five seconds is ample for an internal service handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound the number of handshakes in flight, so half-open peers cannot grow
+/// an unbounded set of tasks.
+const MAX_HANDSHAKES: usize = 128;
 
 /// A service's credentials: its certificate and key, and the CA every
 /// certificate it accepts must come from.
@@ -337,14 +346,21 @@ pub fn grpc_authorizer(rules: &[(&str, &[&str])]) -> rust_micro::server::Handler
 pub struct TlsListener {
     inner: TcpListener,
     acceptor: TlsAcceptor,
+    ready: mpsc::Receiver<(TlsStream<TcpStream>, PeerAddr)>,
+    ready_tx: mpsc::Sender<(TlsStream<TcpStream>, PeerAddr)>,
+    handshakes: JoinSet<()>,
 }
 
 impl TlsListener {
     pub async fn bind(addr: &str, config: Arc<ServerConfig>) -> io::Result<Self> {
         let listener = TcpListener::bind(crate::platform::runtime::bind_address(addr)).await?;
+        let (ready_tx, ready) = mpsc::channel(MAX_HANDSHAKES);
         Ok(Self {
             inner: listener,
             acceptor: TlsAcceptor::from(config),
+            ready,
+            ready_tx,
+            handshakes: JoinSet::new(),
         })
     }
 
@@ -352,30 +368,53 @@ impl TlsListener {
         self.inner.local_addr()
     }
 
-    /// Accepts the next connection and completes its TLS handshake, retrying
-    /// after accept or handshake errors.
+    /// Accepts the next completed TLS connection. Handshakes run concurrently
+    /// with a bounded timeout, so one stalled peer cannot block other clients.
     pub async fn accept(&mut self) -> (TlsStream<TcpStream>, PeerAddr) {
         loop {
-            let (stream, addr) = match self.inner.accept().await {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    tracing::warn!(%error, "tls accept failed");
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    continue;
+            while let Some(result) = self.handshakes.try_join_next() {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "tls handshake task failed");
                 }
-            };
-            match self.acceptor.accept(stream).await {
-                Ok(tls) => {
-                    let peer = tls
-                        .get_ref()
-                        .1
-                        .peer_certificates()
-                        .and_then(|certs| certs.first())
-                        .and_then(peer_from_cert);
-                    return (tls, PeerAddr { addr, peer });
+            }
+            tokio::select! {
+                biased;
+                Some(ready) = self.ready.recv() => return ready,
+                Some(result) = self.handshakes.join_next(), if !self.handshakes.is_empty() => {
+                    if let Err(error) = result {
+                        tracing::warn!(%error, "tls handshake task failed");
+                    }
                 }
-                Err(error) => {
-                    tracing::warn!(%error, %addr, "tls handshake failed");
+                accepted = self.inner.accept(), if self.handshakes.len() < MAX_HANDSHAKES => {
+                    let (stream, addr) = match accepted {
+                        Ok(accepted) => accepted,
+                        Err(error) => {
+                            tracing::warn!(%error, "tls accept failed");
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            continue;
+                        }
+                    };
+                    let acceptor = self.acceptor.clone();
+                    let ready = self.ready_tx.clone();
+                    self.handshakes.spawn(async move {
+                        match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                            Ok(Ok(tls)) => {
+                                let peer = tls
+                                    .get_ref()
+                                    .1
+                                    .peer_certificates()
+                                    .and_then(|certs| certs.first())
+                                    .and_then(peer_from_cert);
+                                let _ = ready.send((tls, PeerAddr { addr, peer })).await;
+                            }
+                            Ok(Err(error)) => {
+                                tracing::warn!(%error, %addr, "tls handshake failed");
+                            }
+                            Err(_) => {
+                                tracing::warn!(%addr, "tls handshake timed out");
+                            }
+                        }
+                    });
                 }
             }
         }

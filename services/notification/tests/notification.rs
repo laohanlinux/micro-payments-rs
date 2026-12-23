@@ -627,6 +627,77 @@ async fn consume_retries_and_dead_letters_like_go() {
     database.cleanup().await;
 }
 
+#[tokio::test]
+async fn consume_recovers_after_its_consumer_is_deleted() {
+    let Some(url) = nats_url() else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_NATS_URL is not set");
+        return;
+    };
+    let Some(database) = TestSchema::new("consume-recover").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let client = connect_nats(&url, "notification-recover-test")
+        .await
+        .unwrap();
+    let jetstream = jetstream::new(client);
+    let stream_name = format!("TEST_{}", Uuid::new_v4().simple());
+    jetstream
+        .create_stream(StreamConfig {
+            name: stream_name.clone(),
+            subjects: vec![stream_name.clone()],
+            storage: async_nats::jetstream::stream::StorageType::Memory,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let sender = Arc::new(FakeSender::new(Vec::new()));
+    let notifier = Notifier::new(
+        Store::new(database.pool.clone()),
+        Arc::new(FixedUsersForNotify),
+        sender.clone(),
+    );
+    let handle = notifier
+        .consume(&jetstream, &stream_name, &[stream_name.as_str()])
+        .await
+        .unwrap();
+
+    let stream = jetstream.get_stream(&stream_name).await.unwrap();
+    assert_eq!(
+        stream
+            .consumer_info("notification")
+            .await
+            .unwrap()
+            .config
+            .max_deliver,
+        -1
+    );
+
+    let first = transfer_event(transfer_events::COMPLETED, "");
+    publish(&jetstream, &stream_name, &first).await;
+    wait_for(|| sender.count() == 1).await;
+
+    stream.delete_consumer("notification").await.unwrap();
+    for _ in 0..500 {
+        if stream.consumer_info("notification").await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        stream.consumer_info("notification").await.is_ok(),
+        "consumer was not recreated"
+    );
+
+    let second = transfer_event(transfer_events::COMPLETED, "");
+    publish(&jetstream, &stream_name, &second).await;
+    wait_for(|| sender.count() == 2).await;
+
+    handle.stop().await;
+    database.cleanup().await;
+}
+
 // ---------- auth RPC lookup ----------
 
 struct FakeAuth {

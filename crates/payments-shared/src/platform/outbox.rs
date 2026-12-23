@@ -188,6 +188,11 @@ impl Relay {
         let min_wait = Duration::from_millis(50);
         let mut wait = min_wait;
         loop {
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => break,
+                _ = std::future::ready(()) => {}
+            }
             match self.publish_batch().await {
                 Ok(count) if count == self.batch_size => {
                     wait = min_wait;

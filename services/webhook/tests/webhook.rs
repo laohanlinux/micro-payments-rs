@@ -285,6 +285,7 @@ fn urls_must_be_public_http_or_https() {
 struct ReceiverState {
     secret: String,
     fails: i32,
+    delay: Duration,
     got: AtomicI32,
 }
 
@@ -297,6 +298,9 @@ async fn receive(
         return (StatusCode::UNAUTHORIZED, format!("{error}")).into_response();
     }
     let count = state.got.fetch_add(1, Ordering::SeqCst) + 1;
+    if !state.delay.is_zero() {
+        tokio::time::sleep(state.delay).await;
+    }
     if count <= state.fails {
         StatusCode::SERVICE_UNAVAILABLE.into_response()
     } else {
@@ -307,10 +311,12 @@ async fn receive(
 async fn start_receiver(
     secret: String,
     fails: i32,
+    delay: Duration,
 ) -> (String, Arc<ReceiverState>, tokio::task::JoinHandle<()>) {
     let state = Arc::new(ReceiverState {
         secret,
         fails,
+        delay,
         got: AtomicI32::new(0),
     });
     let app = Router::new()
@@ -335,7 +341,7 @@ async fn worker_retries_then_succeeds_or_gives_up() {
         ("never works", 100, "failed", 503),
     ] {
         let secret = new_secret();
-        let (url, receiver, server) = start_receiver(secret.clone(), fails).await;
+        let (url, receiver, server) = start_receiver(secret.clone(), fails, Duration::ZERO).await;
         let user = Uuid::new_v4();
         let endpoint = webhook::dao::create_endpoint(
             &database.pool,
@@ -388,6 +394,65 @@ async fn worker_retries_then_succeeds_or_gives_up() {
         server.abort();
     }
 
+    database.cleanup().await;
+}
+
+#[tokio::test]
+async fn worker_sends_a_claimed_batch_concurrently() {
+    let Some(database) = TestSchema::new("worker-batch").await else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let secret = new_secret();
+    let (url, receiver, server) =
+        start_receiver(secret.clone(), 0, Duration::from_millis(300)).await;
+    let user = Uuid::new_v4();
+    webhook::dao::create_endpoint(
+        &database.pool,
+        CreateEndpointParams {
+            id: Uuid::new_v4(),
+            user_id: user,
+            url,
+            event_types: vec![transfer_events::COMPLETED.to_owned()],
+            secret,
+        },
+    )
+    .await
+    .unwrap();
+    for _ in 0..4 {
+        webhook::dao::fan_out(
+            &database.pool,
+            FanOutParams {
+                user_id: user,
+                event_id: Uuid::new_v4(),
+                event_type: transfer_events::COMPLETED.to_owned(),
+                payload: br#"{"amount":1500}"#.to_vec(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let mut worker = Worker::new(database.pool.clone(), new_client(false));
+    worker.batch_size = 4;
+    let started = std::time::Instant::now();
+    assert_eq!(worker.deliver_due().await.unwrap(), 4);
+    let elapsed = started.elapsed();
+    assert_eq!(receiver.got.load(Ordering::SeqCst), 4);
+    assert!(
+        elapsed < Duration::from_millis(900),
+        "batch was sent sequentially: {elapsed:?}"
+    );
+    let succeeded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM webhook_deliveries
+         WHERE state = 'succeeded' AND last_status = 204",
+    )
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(succeeded, 4);
+
+    server.abort();
     database.cleanup().await;
 }
 
@@ -476,10 +541,12 @@ async fn fan_out_consumes_transfer_events_from_jetstream() {
         .await
         .unwrap();
     let jetstream = jetstream::new(client);
+    let stream_name = format!("TEST_{}", Uuid::new_v4().simple());
+    let subject = format!("webhook.test.{}", Uuid::new_v4().simple());
     jetstream
         .get_or_create_stream(StreamConfig {
-            name: "TRANSFER".to_owned(),
-            subjects: vec!["transfer.events.>".to_owned()],
+            name: stream_name.clone(),
+            subjects: vec![subject.clone()],
             storage: async_nats::jetstream::stream::StorageType::Memory,
             ..Default::default()
         })
@@ -487,6 +554,8 @@ async fn fan_out_consumes_transfer_events_from_jetstream() {
         .unwrap();
 
     let event = transfer_event();
+    let mut second_event = event.clone();
+    second_event.id = Uuid::now_v7();
     let user_id = event.data.user_id;
     webhook::dao::create_endpoint(
         &database.pool,
@@ -507,11 +576,14 @@ async fn fan_out_consumes_transfer_events_from_jetstream() {
         database.pool.clone(),
         Arc::new(move || wake_flag.store(true, Ordering::SeqCst)),
     );
-    let handle = fanout.consume(&jetstream).await.unwrap();
+    let handle = fanout
+        .consume(&jetstream, &stream_name, &[subject.as_str()])
+        .await
+        .unwrap();
     let envelope = event.into_envelope().unwrap();
     let ack = jetstream
         .publish(
-            transfer_events::subject(transfer_events::COMPLETED),
+            subject.clone(),
             serde_json::to_vec(&envelope).unwrap().into(),
         )
         .await
@@ -534,6 +606,65 @@ async fn fan_out_consumes_transfer_events_from_jetstream() {
     }
     assert!(created, "delivery was not created");
     assert!(woke.load(Ordering::SeqCst));
+
+    let stream = jetstream.get_stream(&stream_name).await.unwrap();
+    assert_eq!(
+        stream
+            .consumer_info("webhook")
+            .await
+            .unwrap()
+            .config
+            .max_deliver,
+        -1
+    );
+    stream.delete_consumer("webhook").await.unwrap();
+    for _ in 0..500 {
+        if stream.consumer_info("webhook").await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        stream.consumer_info("webhook").await.is_ok(),
+        "consumer was not recreated"
+    );
+
+    woke.store(false, Ordering::SeqCst);
+    let second_envelope = second_event.into_envelope().unwrap();
+    let ack = jetstream
+        .publish(
+            subject.clone(),
+            serde_json::to_vec(&second_envelope).unwrap().into(),
+        )
+        .await
+        .unwrap();
+    ack.await.unwrap();
+    let mut recovered = false;
+    for _ in 0..500 {
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM webhook_deliveries WHERE event_id = $1")
+                .bind(second_envelope.id)
+                .fetch_one(&database.pool)
+                .await
+                .unwrap();
+        if count > 0 {
+            recovered = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        recovered,
+        "delivery after consumer recovery was not created"
+    );
+    for _ in 0..200 {
+        if woke.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(woke.load(Ordering::SeqCst));
+
     handle.stop().await;
 
     database.cleanup().await;

@@ -3,14 +3,13 @@
 use std::time::Duration;
 
 use async_nats::jetstream::{
-    self, AckKind, ErrorCode,
+    self, AckKind,
     consumer::{AckPolicy, DeliverPolicy, pull},
-    context::GetStreamErrorKind,
     message::Info,
 };
-use futures_util::StreamExt as _;
-use tokio::{sync::watch, task::JoinHandle};
 use tracing::Instrument as _;
+
+pub use payments_shared::platform::nats::ConsumeHandle;
 
 use payments_shared::platform::{
     errors::AppError,
@@ -42,35 +41,13 @@ fn dead_letters_metric() -> &'static std::sync::Arc<CounterVec> {
 /// How long the server waits for our answer before it delivers a message
 /// again. Handling one gets half of it.
 pub const ACK_WAIT: Duration = Duration::from_secs(30);
+/// How long to wait before retrying a dead-letter write that failed.
+const DEAD_LETTER_RETRY: Duration = Duration::from_secs(5);
 
 /// Connects to the NATS server at `url`. The name shows up in the server's
 /// list of connections, so we can tell who's who.
 pub async fn connect_nats(url: &str, name: &str) -> Result<async_nats::Client, AppError> {
-    async_nats::ConnectOptions::new()
-        .name(name)
-        .connection_timeout(Duration::from_secs(2))
-        .reconnect_delay_callback(|_| Duration::from_secs(1))
-        .connect(url)
-        .await
-        .map_err(|error| transient(format!("nats: connect to {url}: {error}")))
-}
-
-/// A running consumer. `stop` stops pulling, finishes the message in hand,
-/// and returns when the loop has ended.
-pub struct ConsumeHandle {
-    shutdown: watch::Sender<bool>,
-    task: JoinHandle<()>,
-}
-
-impl ConsumeHandle {
-    pub async fn stop(self) {
-        let _ = self.shutdown.send(true);
-        let _ = self.task.await;
-    }
-
-    pub async fn drain(self) {
-        self.stop().await;
-    }
+    nats::connect(url, name).await
 }
 
 impl Notifier {
@@ -82,7 +59,7 @@ impl Notifier {
         stream_name: &str,
         subjects: &[&str],
     ) -> Result<ConsumeHandle, AppError> {
-        let stream = wait_for_stream(jetstream, stream_name).await?;
+        let stream = nats::wait_for_stream(jetstream, stream_name).await?;
         let config = pull::Config {
             durable_name: Some("notification".to_owned()),
             description: Some("tells users what happened to their money".to_owned()),
@@ -93,47 +70,27 @@ impl Notifier {
             deliver_policy: DeliverPolicy::New,
             ack_policy: AckPolicy::Explicit,
             ack_wait: ACK_WAIT,
-            max_deliver: i64::from(self.max_attempts),
+            // The service dead-letters failures at its own bound; NATS drops
+            // messages past max_deliver, which would lose them while the
+            // database cannot record the dead letter.
+            max_deliver: -1,
             max_ack_pending: 100,
             ..Default::default()
         };
-        let consumer = stream
-            .create_consumer(config)
-            .await
-            .map_err(|error| transient(format!("consumer on {stream_name}: {error}")))?;
-        let mut messages = Box::pin(
-            consumer
-                .messages()
-                .await
-                .map_err(|error| transient(format!("consume {stream_name}: {error}")))?,
-        );
+        let messages = nats::pull_messages(stream_name, &stream, config.clone()).await?;
         tracing::info!(stream = stream_name, ?subjects, "consuming");
 
-        let (shutdown, mut stopped) = watch::channel(false);
         let notifier = self.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = stopped.changed() => {
-                        if *stopped.borrow() {
-                            break;
-                        }
-                    }
-                    next = messages.next() => {
-                        let Some(item) = next else {
-                            break;
-                        };
-                        match item {
-                            Ok(message) => notifier.handle_message(&message).await,
-                            Err(error) => {
-                                tracing::warn!(%error, "jetstream message error");
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        Ok(ConsumeHandle { shutdown, task })
+        Ok(nats::supervise_consumer(
+            jetstream.clone(),
+            stream_name.to_owned(),
+            config,
+            messages,
+            move |message| {
+                let notifier = notifier.clone();
+                async move { notifier.handle_message(&message).await }
+            },
+        ))
     }
 
     /// Processes one message, and tells the server how it went: done, try
@@ -234,7 +191,10 @@ impl Notifier {
         if let Err(error) = self.store.dead_letter(params).await {
             // Not kept: let the server deliver it again, if it still will.
             tracing::error!(%error, "keep dead letter");
-            if let Err(error) = message.ack_with(AckKind::Nak(None)).await {
+            if let Err(error) = message
+                .ack_with(AckKind::Nak(Some(DEAD_LETTER_RETRY)))
+                .await
+            {
                 tracing::warn!(%error, "nak notification");
             }
             return;
@@ -258,28 +218,5 @@ impl Notifier {
             0
         };
         Duration::from_millis(half + jitter)
-    }
-}
-
-async fn wait_for_stream(
-    jetstream: &jetstream::Context,
-    name: &str,
-) -> Result<async_nats::jetstream::stream::Stream, AppError> {
-    loop {
-        match jetstream.get_stream(name).await {
-            Ok(stream) => return Ok(stream),
-            Err(error) => {
-                let not_found = matches!(
-                    error.kind(),
-                    GetStreamErrorKind::JetStream(inner)
-                        if inner.error_code() == ErrorCode::STREAM_NOT_FOUND
-                );
-                if !not_found {
-                    return Err(transient(format!("nats: stream {name}: {error}")));
-                }
-                tracing::info!(stream = name, "waiting for stream");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        }
     }
 }

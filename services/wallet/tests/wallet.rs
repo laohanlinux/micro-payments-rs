@@ -1587,3 +1587,42 @@ async fn elector_keeps_one_leader_and_hands_over() {
     task2.await.unwrap();
     assert_eq!(active.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn elector_recampaigns_when_its_leader_exits() {
+    let Some(dsn) = std::env::var("MICRO_PAYMENTS_TEST_DATABASE_URL").ok() else {
+        eprintln!("skipping: MICRO_PAYMENTS_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let lock = format!("test-jobs-lead-exit-{}", Uuid::new_v4());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counter = starts.clone();
+    let lead = move |_stop: watch::Receiver<bool>| {
+        let counter = counter.clone();
+        Box::pin(async move {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    };
+
+    let mut elector = Elector::new(&dsn, &lock);
+    elector.retry = Duration::from_millis(10);
+    let (tx, rx) = watch::channel(false);
+    let task = tokio::spawn(async move { elector.run_until(lead, rx).await });
+
+    for _ in 0..200 {
+        if starts.load(Ordering::SeqCst) >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        starts.load(Ordering::SeqCst) >= 2,
+        "the elector kept a dead leader instead of campaigning again"
+    );
+
+    let _ = tx.send(true);
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("elector did not stop")
+        .unwrap();
+}

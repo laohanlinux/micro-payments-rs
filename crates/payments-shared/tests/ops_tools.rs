@@ -165,6 +165,55 @@ async fn mtls_allows_only_named_services_with_certificates_from_our_ca() {
 }
 
 #[tokio::test]
+async fn mtls_stalled_handshake_does_not_block_other_clients() {
+    let dir = temp_dir("mtls-stall");
+    let ca = Ca::new(Duration::from_secs(3600)).unwrap();
+    for name in ["transfer", "ops"] {
+        ca.write(&dir, name).unwrap();
+    }
+    let transfer = mtls::Config::load(dir.join("transfer")).unwrap();
+    let ops = mtls::Config::load(dir.join("ops")).unwrap();
+
+    async fn who(request: Request<Body>) -> String {
+        mtls::peer_from(&request)
+    }
+    let app = mtls::allow_router(Router::new().route("/", get(who)), &["ops"]);
+    let listener = mtls::TlsListener::bind("127.0.0.1:0", transfer.server_config().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<PeerAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    // A peer that opens TCP but never starts a TLS handshake.
+    let stalled = tokio::net::TcpStream::connect(addr).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let client = http_client(&ops, addr).unwrap();
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        client
+            .get(format!("https://transfer:{}/", addr.port()))
+            .send(),
+    )
+    .await
+    .expect("a stalled handshake must not block another client")
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.text().await.unwrap(), "ops");
+
+    drop(stalled);
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn metrics_render_counters_histograms_gauges_and_http_requests() {
     let suffix = Uuid::new_v4().simple().to_string();
     let counter: Arc<CounterVec> = metrics::counter_vec(

@@ -124,11 +124,7 @@ async fn run_once(pool: &PgPool, job: &Job, slot: DateTime<Utc>) {
     let Some(id) = claimed else {
         return;
     };
-    let deadline = job
-        .next(slot)
-        .signed_duration_since(Utc::now())
-        .to_std()
-        .unwrap_or(Duration::ZERO);
+    let deadline = job.every;
     let started = std::time::Instant::now();
     let outcome = tokio::time::timeout(deadline, (job.run)()).await;
     let (status, summary) = match outcome {
@@ -191,8 +187,8 @@ impl Elector {
                 return;
             }
             tokio::select! {
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
                         return;
                     }
                 }
@@ -223,10 +219,22 @@ impl Elector {
         tracing::info!(lock = %self.lock, "leading");
         leading_metric().set(1.0);
         let (stop, stop_rx) = watch::channel(false);
-        let lead_task = tokio::spawn(lead(stop_rx));
+        let mut lead_task = tokio::spawn(lead(stop_rx));
+        let mut lead_finished = false;
         let lost = loop {
             tokio::select! {
-                _ = shutdown.changed() => break None,
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break None;
+                    }
+                }
+                result = &mut lead_task => {
+                    lead_finished = true;
+                    break Some(AppError::internal(std::io::Error::other(match result {
+                        Ok(()) => "job runner exited".to_owned(),
+                        Err(error) => format!("job runner failed: {error}"),
+                    })));
+                }
                 _ = tokio::time::sleep(self.retry) => {}
             }
             let alive =
@@ -239,7 +247,9 @@ impl Elector {
             }
         };
         let _ = stop.send(true);
-        let _ = lead_task.await;
+        if !lead_finished {
+            let _ = lead_task.await;
+        }
         leading_metric().set(0.0);
         let _ = connection.close().await;
         lost.map_or(Ok(()), Err)

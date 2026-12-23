@@ -8,10 +8,8 @@ use async_nats::jetstream::{
     consumer::{AckPolicy, DeliverPolicy, pull},
 };
 use chrono::{DateTime, Utc};
-use futures_util::StreamExt as _;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::watch;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -19,7 +17,7 @@ use payments_shared::{
     events::{self, transfer as transfer_events},
     platform::{
         errors::{AppError, ErrorCode},
-        nats::{self, ConsumeHandle, wait_for_stream},
+        nats::{self, ConsumeHandle},
         request_context,
         telemetry::{self, SpanKind},
     },
@@ -57,69 +55,48 @@ fn is_undecodable(error: &AppError) -> bool {
 pub struct FanOut {
     pool: PgPool,
     wake: Arc<dyn Fn() + Send + Sync>,
-    /// Attempts before NATS stops redelivering a poison event.
-    pub max_deliver: i64,
 }
 
 impl FanOut {
     pub fn new(pool: PgPool, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self {
-            pool,
-            wake,
-            max_deliver: 10,
-        }
+        Self { pool, wake }
     }
 
-    /// Starts the durable consumer on the TRANSFER stream.
-    pub async fn consume(&self, jetstream: &jetstream::Context) -> Result<ConsumeHandle, AppError> {
-        let stream = wait_for_stream(jetstream, transfer_events::STREAM).await?;
+    /// Starts the durable consumer on `stream_name` for `subjects`.
+    pub async fn consume(
+        &self,
+        jetstream: &jetstream::Context,
+        stream_name: &str,
+        subjects: &[&str],
+    ) -> Result<ConsumeHandle, AppError> {
+        let stream = nats::wait_for_stream(jetstream, stream_name).await?;
         let config = pull::Config {
             durable_name: Some("webhook".to_owned()),
             description: Some("turns transfer events into webhook deliveries".to_owned()),
-            filter_subjects: vec!["transfer.events.>".to_owned()],
+            filter_subjects: subjects
+                .iter()
+                .map(|subject| (*subject).to_owned())
+                .collect(),
             deliver_policy: DeliverPolicy::New,
             ack_policy: AckPolicy::Explicit,
             ack_wait: ACK_WAIT,
-            max_deliver: self.max_deliver,
+            // Undecodable events are terminated explicitly. Transient
+            // failures retry until the database is reachable again.
+            max_deliver: -1,
             ..Default::default()
         };
-        let consumer = stream.create_consumer(config).await.map_err(|error| {
-            AppError::new(
-                ErrorCode::Transient,
-                format!("consumer on {}: {error}", transfer_events::STREAM),
-            )
-        })?;
-        let mut messages = Box::pin(consumer.messages().await.map_err(|error| {
-            AppError::new(
-                ErrorCode::Transient,
-                format!("consume {}: {error}", transfer_events::STREAM),
-            )
-        })?);
-        let (shutdown, mut stopped) = watch::channel(false);
+        let messages = nats::pull_messages(stream_name, &stream, config.clone()).await?;
         let fanout = self.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = stopped.changed() => {
-                        if *stopped.borrow() {
-                            break;
-                        }
-                    }
-                    next = messages.next() => {
-                        let Some(item) = next else {
-                            break;
-                        };
-                        match item {
-                            Ok(message) => fanout.handle(&message).await,
-                            Err(error) => {
-                                tracing::warn!(%error, "jetstream message error");
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        Ok(ConsumeHandle::new(shutdown, task))
+        Ok(nats::supervise_consumer(
+            jetstream.clone(),
+            stream_name.to_owned(),
+            config,
+            messages,
+            move |message| {
+                let fanout = fanout.clone();
+                async move { fanout.handle(&message).await }
+            },
+        ))
     }
 
     async fn handle(&self, message: &async_nats::jetstream::Message) {
